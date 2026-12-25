@@ -24,11 +24,13 @@ npm run build
 
 线上站点默认使用 Cloudflare Pages Functions + D1：
 
-- 数据库迁移：`migrations/0001_init.sql`、`migrations/0002_username_auth.sql`
+- 数据库迁移：`migrations/0001_init.sql`、`migrations/0002_username_auth.sql`、`migrations/0003_account_activity.sql`
 - Pages 绑定：`DB` → `lwas-db`
 - 配置：`wrangler.toml`
 - 注册只需用户名和密码，所有注册账号均为普通成员
 - 管理员从 `/admin-login` 独立入口登录，凭据由 `ADMIN_USERNAME` 与 `ADMIN_PASSWORD` 配置
+- 用户可在“我的主页 → 注销账号”自行永久注销，账号关联数据会被一并清理
+- 普通账号连续 90 天未登录或活跃会自动清理，管理员账号不参与自动清理（可通过 `ACCOUNT_RETENTION_DAYS` 调整）
 
 `npm run dev` 默认使用浏览器本地演示模式；需要本地联调云端接口时：
 

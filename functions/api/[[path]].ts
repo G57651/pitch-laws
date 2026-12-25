@@ -29,17 +29,20 @@ interface D1PreparedStatement {
 
 interface D1Database {
   prepare(query: string): D1PreparedStatement;
+  batch(statements: D1PreparedStatement[]): Promise<D1Result[]>;
 }
 
 interface Env {
   DB: D1Database;
   ADMIN_USERNAME?: string;
   ADMIN_PASSWORD?: string;
+  ACCOUNT_RETENTION_DAYS?: string;
 }
 
 interface PagesContext {
   request: Request;
   env: Env;
+  waitUntil?: (promise: Promise<unknown>) => void;
 }
 
 interface UserRow {
@@ -47,6 +50,7 @@ interface UserRow {
   email: string;
   username: string | null;
   password_hash: string;
+  last_login_at?: string | null;
   display_name: string;
   role: Role;
   bio: string;
@@ -117,6 +121,9 @@ type JsonRecord = Record<string, unknown>;
 
 const SESSION_COOKIE = 'lwas_session';
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
+const ACCOUNT_RETENTION_DAYS = 90;
+const CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const LAST_ACTIVE_TOUCH_MS = 15 * 60 * 1000;
 const PASSWORD_ITERATIONS = 50_000;
 const USERNAME_RE = /^[\p{L}\p{N}_-]{2,24}$/u;
 const REPORT_STATUSES = new Set<ReportStatus>(['resolved', 'dismissed']);
@@ -340,7 +347,12 @@ async function createSession(db: D1Database, request: Request, userId: string): 
   const token = base64Url(crypto.getRandomValues(new Uint8Array(32)));
   const now = new Date();
   const expires = new Date(now.getTime() + SESSION_SECONDS * 1000).toISOString();
+  await cleanupInactiveUsers(db).catch(() => undefined);
   await db.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(now.toISOString()).run();
+  await db
+    .prepare('UPDATE users SET last_login_at = ? WHERE id = ?')
+    .bind(now.toISOString(), userId)
+    .run();
   await db
     .prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
     .bind(await sha256(token), userId, expires, now.toISOString())
@@ -356,11 +368,105 @@ async function currentViewer(db: D1Database, request: Request): Promise<UserRow 
     .prepare(
       `SELECT u.* FROM sessions s
        JOIN users u ON u.id = s.user_id
-       WHERE s.token_hash = ? AND s.expires_at > ?`,
+       WHERE s.token_hash = ? AND s.expires_at > ?
+         AND (
+           u.role = 'admin'
+           OR datetime(COALESCE(u.last_login_at, u.created_at)) > datetime('now', '-90 days')
+         )`,
     )
     .bind(hash, new Date().toISOString())
     .first<UserRow>();
-  return row ?? null;
+  if (!row) {
+    await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(hash).run().catch(() => undefined);
+    return null;
+  }
+  const lastSeen = Date.parse(row.last_login_at || row.created_at || '');
+  const now = Date.now();
+  if (!Number.isFinite(lastSeen) || now - lastSeen >= LAST_ACTIVE_TOUCH_MS) {
+    const touched = new Date(now).toISOString();
+    row.last_login_at = touched;
+    await db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').bind(touched, row.id).run().catch(() => undefined);
+  }
+  return row;
+}
+
+async function cleanupInactiveUsers(db: D1Database, options: { force?: boolean; retentionDays?: number } = {}): Promise<number> {
+  const retentionDays = options.retentionDays && options.retentionDays > 0 ? options.retentionDays : ACCOUNT_RETENTION_DAYS;
+  if (!options.force) {
+    const marker = await db.prepare(`SELECT value FROM app_meta WHERE key = 'inactive_cleanup_at'`).first<{ value: string }>();
+    const lastRun = marker ? Date.parse(marker.value) : NaN;
+    if (Number.isFinite(lastRun) && Date.now() - lastRun < CLEANUP_INTERVAL_MS) return 0;
+    await db
+      .prepare(
+        `INSERT INTO app_meta (key, value) VALUES ('inactive_cleanup_at', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .bind(new Date().toISOString())
+      .run();
+  }
+
+  const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
+  await db.prepare('PRAGMA foreign_keys = ON').run();
+  const rows = await db
+    .prepare(
+      `SELECT id FROM users
+       WHERE role != 'admin'
+         AND datetime(COALESCE(last_login_at, created_at)) <= datetime(?)`,
+    )
+    .bind(cutoff)
+    .all<{ id: string }>();
+  const ids = (rows.results ?? []).map((row) => row.id);
+  if (!ids.length) return 0;
+
+  for (const id of ids) {
+    await deleteUserCompletely(db, id);
+  }
+  await db
+    .prepare(
+      `INSERT INTO app_meta (key, value) VALUES ('last_cleanup_count', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    )
+    .bind(String(ids.length))
+    .run();
+  return ids.length;
+}
+
+function retentionDaysFromEnv(env: Env): number {
+  const parsed = Number(env.ACCOUNT_RETENTION_DAYS);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : ACCOUNT_RETENTION_DAYS;
+}
+
+async function runCleanupIfDue(env: Env, request: Request): Promise<void> {
+  const url = new URL(request.url);
+  if (
+    url.pathname === '/api/health' ||
+    url.pathname.startsWith('/api/auth/') ||
+    url.pathname === '/api/cron/cleanup'
+  ) {
+    return;
+  }
+  await cleanupInactiveUsers(env.DB, { retentionDays: retentionDaysFromEnv(env) });
+}
+
+async function deleteOwnAccount(env: Env, request: Request, body: JsonRecord): Promise<Response> {
+  const viewer = await requireViewer(env.DB, request);
+  if (viewer.role === 'admin' || viewer.password_hash === 'external-admin') {
+    fail(403, '管理员账号不支持在个人主页注销，请通过站点配置管理');
+  }
+  const confirmation = normalizeUsername(body.confirmation);
+  if (confirmation.toLowerCase() !== usernameFromRow(viewer).toLowerCase()) {
+    fail(400, '确认用户名与当前账号不一致');
+  }
+  const password = readString(body, 'password');
+  if (!password || !(await verifyPassword(password, viewer.password_hash))) {
+    fail(401, '密码不正确，请确认后重试');
+  }
+  await deleteUserCompletely(env.DB, viewer.id);
+  const expires = sessionCookie(request, '', 0).replace(
+    /\s*Max-Age=0/,
+    '; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+  );
+  return json({ ok: true, deleted: true }, 200, { 'set-cookie': expires });
 }
 
 async function requireViewer(db: D1Database, request: Request): Promise<UserRow> {
@@ -389,6 +495,35 @@ async function first<T>(db: D1Database, sql: string, ...bindings: unknown[]): Pr
 async function run(db: D1Database, sql: string, ...bindings: unknown[]): Promise<void> {
   const statement = db.prepare(sql);
   await (bindings.length ? statement.bind(...bindings) : statement).run();
+}
+
+async function deleteUserCompletely(db: D1Database, userId: string): Promise<void> {
+  const statements = [
+    db
+      .prepare(
+        `DELETE FROM reactions
+         WHERE user_id = ?
+            OR (target_type = 'thread' AND target_id IN (SELECT id FROM threads WHERE user_id = ?))
+            OR (target_type = 'comment' AND target_id IN (SELECT id FROM comments WHERE user_id = ? OR thread_id IN (SELECT id FROM threads WHERE user_id = ?)))`,
+      )
+      .bind(userId, userId, userId, userId),
+    db
+      .prepare(
+        `DELETE FROM reports
+         WHERE reporter_id = ?
+            OR (target_type = 'thread' AND target_id IN (SELECT id FROM threads WHERE user_id = ?))
+            OR (target_type = 'comment' AND target_id IN (SELECT id FROM comments WHERE user_id = ? OR thread_id IN (SELECT id FROM threads WHERE user_id = ?)))`,
+      )
+      .bind(userId, userId, userId, userId),
+    db
+      .prepare('DELETE FROM comments WHERE user_id = ? OR thread_id IN (SELECT id FROM threads WHERE user_id = ?)')
+      .bind(userId, userId),
+    db.prepare('DELETE FROM threads WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM notes WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM users WHERE id = ?').bind(userId),
+  ];
+  await db.batch(statements);
 }
 
 function placeholders(count: number): string {
@@ -1186,6 +1321,9 @@ async function route(request: Request, env: Env): Promise<Response> {
   const viewer = await currentViewer(env.DB, request);
 
   if (path === '/health' && method === 'GET') return json({ ok: true, database: true });
+  if (path === '/account/retention' && method === 'GET') {
+    return json({ inactiveDays: retentionDaysFromEnv(env) });
+  }
   if (path === '/auth/me' && method === 'GET') {
     return json({ user: viewer ? publicUser(viewer) : null });
   }
@@ -1208,6 +1346,18 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (path === '/profile') {
     if (method !== 'PATCH') methodNotAllowed();
     return updateProfile(env, request, await readBody(request));
+  }
+  if (path === '/account/delete') {
+    if (method !== 'POST') methodNotAllowed();
+    return deleteOwnAccount(env, request, await readBody(request));
+  }
+  if (path === '/cron/cleanup') {
+    if (method !== 'POST') methodNotAllowed();
+    const secret = String(request.headers.get('x-cleanup-secret') ?? '');
+    const expected = String(env.ADMIN_PASSWORD ?? '');
+    if (!expected || !constantTimeTextEqual(secret, expected)) fail(401, '清理凭据无效');
+    const removed = await cleanupInactiveUsers(env.DB, { force: true, retentionDays: retentionDaysFromEnv(env) });
+    return json({ ok: true, removed });
   }
 
   if (path === '/notes/public' && method === 'GET') {
@@ -1416,7 +1566,11 @@ async function route(request: Request, env: Env): Promise<Response> {
 
 export async function onRequest(context: PagesContext): Promise<Response> {
   try {
-    return await route(context.request, context.env);
+    const response = await route(context.request, context.env);
+    const cleanup = runCleanupIfDue(context.env, context.request).catch(() => undefined);
+    if (context.waitUntil) context.waitUntil(cleanup);
+    else await cleanup;
+    return response;
   } catch (error) {
     if (error instanceof HttpError) return json({ error: error.message }, error.status);
     const message = error instanceof Error ? error.message : String(error);

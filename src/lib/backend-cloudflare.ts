@@ -85,6 +85,13 @@ export async function signOut(): Promise<void> {
   await post<{ ok: true }>('/auth/logout', {});
 }
 
+export async function deleteAccount(input: {
+  confirmation: string;
+  password?: string;
+}): Promise<void> {
+  await post<{ ok: true }>('/account/delete', input);
+}
+
 export async function updateProfile(patch: { displayName?: string; bio?: string }): Promise<AuthUser> {
   const data = await request<{ user: AuthUser }>('/profile', {
     method: 'PATCH',

@@ -536,6 +536,53 @@ export async function signOut(): Promise<void> {
   if (error) failSupabase(error, '退出登录失败，请稍后重试');
 }
 
+export async function deleteAccount(input: {
+  confirmation: string;
+  password?: string;
+}): Promise<void> {
+  const user = await requireUser();
+  const confirmation = normalizeUsername(input.confirmation || '');
+  if (!confirmation || confirmation.toLowerCase() !== user.username.toLowerCase()) {
+    throw new Error('确认用户名与当前账号不一致');
+  }
+  if (backendMode === 'cloudflare') {
+    await cloudflare.deleteAccount({ confirmation: user.username, password: input.password ?? '' });
+    notifyCloudAuth(null);
+    return;
+  }
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    const existing = db.users.find((u) => u.id === user.id);
+    if (!existing) throw new Error('账号不存在，请重新登录');
+    if ((await hashPassword(existing.email, input.password ?? '')) !== existing.passwordHash) {
+      throw new Error('密码不正确，请确认后重试');
+    }
+    const commentIds = new Set(db.comments.filter((c) => c.userId === user.id).map((c) => c.id));
+    const threadIds = new Set(db.threads.filter((t) => t.userId === user.id).map((t) => t.id));
+    db.users = db.users.filter((u) => u.id !== user.id);
+    db.notes = db.notes.filter((n) => n.userId !== user.id);
+    db.threads = db.threads.filter((t) => t.userId !== user.id);
+    db.comments = db.comments.filter((c) => c.userId !== user.id && !threadIds.has(c.threadId));
+    db.reactions = db.reactions.filter(
+      (r) =>
+        r.userId !== user.id &&
+        !(r.targetType === 'thread' && threadIds.has(r.targetId)) &&
+        !(r.targetType === 'comment' && commentIds.has(r.targetId)),
+    );
+    db.reports = db.reports.filter(
+      (r) =>
+        r.reporterId !== user.id &&
+        !(r.targetType === 'thread' && threadIds.has(r.targetId)) &&
+        !(r.targetType === 'comment' && commentIds.has(r.targetId)),
+    );
+    db.sessionUserId = null;
+    writeDemoDB(db);
+    notifyDemoAuth(db);
+    return;
+  }
+  throw new Error('当前后端暂不支持账号自助注销');
+}
+
 export async function updateProfile(patch: { displayName?: string; bio?: string }): Promise<AuthUser> {
   const user = await requireUser();
   const displayName =

@@ -13,12 +13,14 @@ import {
   RefreshCw,
   Shield,
   ThumbsUp,
+  Trash2,
   User,
+  X,
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './AuthProvider';
 import { Avatar, BackendBadge, DemoStrip, EmptyState, Spinner } from './ui';
 import type { ModeChapters, ProfileData } from '@/lib/types';
-import { getProfile, signOut, updateProfile } from '@/lib/backend';
+import { deleteAccount, getProfile, isDemoMode, signOut, updateProfile } from '@/lib/backend';
 import { chapterLabel } from '@/lib/chapters';
 import { errorMessage, excerpt, formatDate, timeAgo } from '@/lib/format';
 
@@ -41,6 +43,11 @@ function ProfileInner({ modes }: { modes: ModeChapters[] }) {
   const [bioInput, setBioInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const [loginHref, setLoginHref] = useState('/login');
 
   useEffect(() => {
@@ -133,6 +140,39 @@ function ProfileInner({ modes }: { modes: ModeChapters[] }) {
     }
   };
 
+  useEffect(() => {
+    if (!deleteOpen) return;
+    const previous = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !deleting) setDeleteOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.documentElement.style.overflow = previous;
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [deleteOpen, deleting]);
+
+  const handleDeleteAccount = async (event: React.SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!user) return;
+    const targetUsername = user.username || data?.profile.displayName || user.displayName;
+    setDeleteError('');
+    if (deleteConfirm.trim() !== targetUsername) {
+      setDeleteError(`请输入当前账号用户名「${targetUsername}」以确认注销`);
+      return;
+    }
+    setDeleting(true);
+    try {
+      await deleteAccount({ confirmation: targetUsername, password: deletePassword });
+      window.location.href = '/?account_deleted=1';
+    } catch (err) {
+      setDeleteError(errorMessage(err, '注销失败，请稍后重试'));
+      setDeleting(false);
+    }
+  };
+
   return (
     <div className="shell py-8 sm:py-10">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -209,13 +249,13 @@ function ProfileInner({ modes }: { modes: ModeChapters[] }) {
           {/* 资料卡 */}
           <section className="card overflow-hidden">
             <div className="h-24 hero-bg mood-11" style={{ backgroundColor: 'var(--color-forest-deep)' }} aria-hidden="true"></div>
-            <div className="px-5 pb-5 sm:px-7 sm:pb-6">
-              <div className="-mt-10 flex flex-wrap items-end justify-between gap-4">
-                <div className="flex items-end gap-4">
-                  <span className="rounded-full border-4 border-white bg-white leading-none shadow-sm">
+            <div className="relative z-10 px-5 pb-5 sm:px-7 sm:pb-6">
+              <div className="relative z-20 -mt-10 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  <span className="relative z-10 rounded-full border-4 border-white bg-white leading-none shadow-sm">
                     <Avatar name={data.profile.displayName} seed={data.profile.avatarSeed} size="lg" />
                   </span>
-                  <div className="pb-1">
+                  <div className="rounded-xl bg-white/95 px-2.5 py-1.5 shadow-sm backdrop-blur-sm">
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-[21px] font-extrabold leading-tight text-ink sm:text-[24px]">
                         {data.profile.displayName}
@@ -248,7 +288,7 @@ function ProfileInner({ modes }: { modes: ModeChapters[] }) {
                 </div>
 
                 {isSelf && !editing && (
-                  <div className="flex flex-wrap gap-2 pb-1">
+                  <div className="relative z-10 flex flex-wrap gap-2">
                     <button type="button" className="btn btn-primary btn-sm" onClick={() => setEditing(true)}>
                       <PenLine size={14} />
                       编辑资料
@@ -470,6 +510,134 @@ function ProfileInner({ modes }: { modes: ModeChapters[] }) {
               )}
             </section>
           </div>
+
+          {isSelf && user && user.role !== 'admin' && (
+            <section
+              id="account-danger"
+              className="scroll-mt-24 rounded-2xl border border-[#efcfcb] bg-[#fffafa] p-5 sm:p-6"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="max-w-2xl">
+                  <h2 className="flex items-center gap-2 text-[16px] font-bold text-[#8f2d25]">
+                    <Trash2 size={17} aria-hidden="true" />
+                    注销账号
+                  </h2>
+                  <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
+                    注销后，你的个人资料、笔记、讨论、回复、点赞、举报记录与登录状态都会被永久清除，无法恢复。
+                    {!isDemoMode && ' 90 天未登录或未活跃使用的普通账号也会被系统自动清理。'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={() => {
+                    setDeleteConfirm('');
+                    setDeletePassword('');
+                    setDeleteError('');
+                    setDeleteOpen(true);
+                  }}
+                >
+                  <Trash2 size={14} />
+                  注销我的账号
+                </button>
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+
+      {deleteOpen && user && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !deleting) setDeleteOpen(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-account-title"
+            className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl sm:p-6"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-[#9f3027]">
+                <Trash2 size={20} aria-hidden="true" />
+                <h2 id="delete-account-title" className="text-lg font-bold">
+                  确认注销账号
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="rounded-lg p-1 text-muted hover:bg-mist hover:text-ink disabled:opacity-50"
+                onClick={() => setDeleteOpen(false)}
+                disabled={deleting}
+                aria-label="关闭注销确认"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <p className="mt-3 text-[13px] leading-relaxed text-muted">
+              此操作不可撤销。注销后，你的账号、笔记、讨论、回复、点赞、举报记录和全部登录会话都会被永久删除。
+            </p>
+
+            <form className="mt-4 space-y-3.5" onSubmit={handleDeleteAccount}>
+              <div>
+                <label className="label" htmlFor="delete-confirm-name">
+                  请输入当前用户名确认
+                  <span className="label-note">@{user.username || user.displayName}</span>
+                </label>
+                <input
+                  id="delete-confirm-name"
+                  type="text"
+                  value={deleteConfirm}
+                  onChange={(event) => setDeleteConfirm(event.target.value)}
+                  className="input"
+                  autoComplete="off"
+                  maxLength={24}
+                  disabled={deleting}
+                />
+              </div>
+
+              <div>
+                <label className="label" htmlFor="delete-confirm-password">
+                  输入当前密码
+                  {isDemoMode && <span className="label-note">演示账号可留空</span>}
+                </label>
+                <input
+                  id="delete-confirm-password"
+                  type="password"
+                  value={deletePassword}
+                  onChange={(event) => setDeletePassword(event.target.value)}
+                  className="input"
+                  autoComplete="current-password"
+                  disabled={deleting}
+                  required={!isDemoMode}
+                />
+              </div>
+
+              {deleteError && (
+                <div className="notice notice-error" role="alert">
+                  {deleteError}
+                </div>
+              )}
+
+              <div className="flex flex-wrap justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => setDeleteOpen(false)}
+                  disabled={deleting}
+                >
+                  取消
+                </button>
+                <button type="submit" className="btn btn-danger btn-sm" disabled={deleting}>
+                  <Trash2 size={14} />
+                  {deleting ? '正在注销…' : '永久注销账号'}
+                </button>
+              </div>
+            </form>
+          </section>
         </div>
       )}
     </div>

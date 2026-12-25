@@ -132,6 +132,19 @@ const steps = [
   title="球场法则 Pitch Laws · 读懂每一次哨声"
   description="2026/27 足球与五人制竞赛规则在线查看：34 章规则要点、球场互动图、章节搜索、学习笔记与讨论区。免费使用，持续更新。"
 >
+  <div id="account-deleted-banner" hidden class="shell pt-5">
+    <div class="notice notice-success" role="status">
+      你的账号与相关数据已成功注销。现在可以使用新的用户名重新注册。
+    </div>
+  </div>
+  <script>
+    if (new URLSearchParams(window.location.search).get('account_deleted') === '1') {
+      const banner = document.getElementById('account-deleted-banner');
+      if (banner) banner.hidden = false;
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  </script>
+
   <!-- HERO -->
   <section class="hero-bg relative">
     <div class="shell relative grid items-center gap-10 py-12 lg:grid-cols-[minmax(0,1.02fr)_minmax(0,1fr)] lg:gap-12 lg:py-16">

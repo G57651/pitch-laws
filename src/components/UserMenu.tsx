@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, ChevronDown, LogOut, Shield, User } from 'lucide-react';
+import { BookOpen, ChevronDown, LogOut, Settings, Shield, User } from 'lucide-react';
 import { AuthProvider, useAuth } from './AuthProvider';
 import { Avatar } from './ui';
 import { isDemoMode, signOut } from '@/lib/backend';
@@ -103,6 +103,17 @@ function UserMenuInner() {
               <User size={16} className="text-grass" />
               我的主页
             </a>
+            {user.role !== 'admin' && (
+              <a
+                href={`/u?id=${encodeURIComponent(user.id)}#account-danger`}
+                role="menuitem"
+                className="flex items-center gap-2.5 px-4 py-2.5 text-sm font-medium text-ink transition-colors hover:bg-mist"
+                onClick={() => setOpen(false)}
+              >
+                <Settings size={16} className="text-grass" />
+                账号注销
+              </a>
+            )}
             {user.role === 'admin' && (
               <a
                 href="/admin"
