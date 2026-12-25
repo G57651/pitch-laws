@@ -12,9 +12,8 @@ type Mode = 'login' | 'register';
 function LoginInner() {
   const { user, loading, refresh } = useAuth();
   const [mode, setMode] = useState<Mode>('login');
-  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [displayName, setDisplayName] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -37,28 +36,39 @@ function LoginInner() {
     setError('');
     setInfo('');
 
-    const trimmedEmail = email.trim();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      setError('请输入有效的邮箱地址');
-      return;
+    const trimmedUsername = username.trim().normalize('NFKC');
+    if (backendMode === 'supabase') {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedUsername)) {
+        setError('请输入有效的邮箱地址');
+        return;
+      }
+    } else {
+      if (trimmedUsername.length < 2) {
+        setError('用户名至少需要 2 个字符');
+        return;
+      }
+      if (trimmedUsername.length > 24) {
+        setError('用户名不能超过 24 个字符');
+        return;
+      }
+      if (!/^[\p{L}\p{N}_-]+$/u.test(trimmedUsername)) {
+        setError('用户名仅支持中文、字母、数字、下划线和短横线');
+        return;
+      }
     }
     if (password.length < 6) {
       setError('密码至少需要 6 位');
-      return;
-    }
-    if (mode === 'register' && displayName.trim().length < 2) {
-      setError('昵称至少需要 2 个字');
       return;
     }
 
     setSubmitting(true);
     try {
       if (mode === 'login') {
-        await signIn(trimmedEmail, password);
+        await signIn(trimmedUsername, password);
         redirect(next);
         return;
       }
-      const result = await signUp(trimmedEmail, password, displayName.trim());
+      const result = await signUp(trimmedUsername, password);
       if (result.needsEmailConfirmation) {
         setInfo('注册成功！验证邮件已发送到你的邮箱，请完成验证后返回登录。');
         setMode('login');
@@ -165,7 +175,7 @@ function LoginInner() {
                         {user.role === 'admin' ? '管理员' : '成员'}
                       </span>
                     </div>
-                    <p className="mt-0.5 truncate text-[13px] text-muted">{user.email}</p>
+                    <p className="mt-0.5 truncate text-[13px] text-muted">@{user.username || user.email}</p>
                     {user.bio && <p className="mt-1 line-clamp-2 text-[12.5px] text-muted">{user.bio}</p>}
                   </div>
                 </div>
@@ -231,37 +241,20 @@ function LoginInner() {
                 </div>
 
                 <form className="mt-5 space-y-4" onSubmit={handleSubmit} noValidate>
-                  {mode === 'register' && (
-                    <div>
-                      <label className="label" htmlFor="login-name">
-                        昵称
-                      </label>
-                      <input
-                        id="login-name"
-                        type="text"
-                        value={displayName}
-                        onChange={(event) => setDisplayName(event.target.value)}
-                        placeholder="将显示在笔记与讨论中，例如：左后卫小陈"
-                        className="input"
-                        autoComplete="nickname"
-                        maxLength={24}
-                      />
-                    </div>
-                  )}
-
                   <div>
-                    <label className="label" htmlFor="login-email">
-                      邮箱
+                    <label className="label" htmlFor="login-username">
+                      {backendMode === 'supabase' ? '邮箱' : '用户名'}
                     </label>
                     <input
-                      id="login-email"
-                      type="email"
-                      value={email}
-                      onChange={(event) => setEmail(event.target.value)}
-                      placeholder="you@example.com"
+                      id="login-username"
+                      type={backendMode === 'supabase' ? 'email' : 'text'}
+                      value={username}
+                      onChange={(event) => setUsername(event.target.value)}
+                      placeholder={backendMode === 'supabase' ? 'you@example.com' : '2–24 位中文、字母、数字、下划线或短横线'}
                       className="input"
-                      autoComplete="email"
-                      inputMode="email"
+                      autoComplete={backendMode === 'supabase' ? 'email' : 'username'}
+                      inputMode={backendMode === 'supabase' ? 'email' : 'text'}
+                      maxLength={backendMode === 'supabase' ? undefined : 24}
                       required
                     />
                   </div>
@@ -361,7 +354,7 @@ function LoginInner() {
                       本地演示模式提示
                     </p>
                     <p className="mt-1.5 text-[12px] leading-relaxed text-[#7a5a1e]">
-                      数据只保存在当前浏览器。登录时输入新邮箱会自动注册（密码至少 6 位）；也可以一键使用下面的演示账号体验不同身份（统一密码{' '}
+                      数据只保存在当前浏览器。登录时输入新用户名会自动注册（密码至少 6 位）；也可以一键使用下面的演示账号体验不同身份（统一密码{' '}
                       <code className="rounded bg-black/5 px-1 font-mono">{DEMO_PASSWORD}</code>）。
                     </p>
                     <div className="mt-3 space-y-2">
@@ -394,7 +387,7 @@ function LoginInner() {
                     <Info size={14} className="mt-0.5 shrink-0" />
                     <span>
                       {backendMode === 'cloudflare'
-                        ? '云端账号使用邮箱 + 密码登录，数据会跨设备同步。站点首次启用云端时，第一个注册的账号会自动成为管理员。'
+                        ? '云端账号使用用户名 + 密码登录，数据会跨设备同步。所有注册用户均为普通成员，管理员从独立入口登录。'
                         : '账号使用邮箱 + 密码登录。如果站点开启了邮箱验证，注册后需要先查收验证邮件；请勿在公共设备勾选“记住我”类浏览器提示。'}
                     </span>
                   </div>
@@ -406,7 +399,10 @@ function LoginInner() {
           <p className="mt-4 flex items-start gap-2 px-2 text-[12px] leading-relaxed text-muted">
             <Info size={13} className="mt-0.5 shrink-0" />
             <span>
-              继续即表示你同意：在笔记与讨论中遵守公序良俗，不发布广告、侵权或人身攻击内容。你的邮箱只用于登录，不会公开展示。
+              继续即表示你同意：在笔记与讨论中遵守公序良俗，不发布广告、侵权或人身攻击内容。用户名仅用于登录与识别身份。
+              <a href="/admin-login" className="ml-2 font-semibold text-grass hover:underline">
+                管理员入口
+              </a>
             </span>
           </p>
         </section>

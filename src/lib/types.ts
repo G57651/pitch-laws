@@ -7,6 +7,7 @@ export type ReportStatus = 'open' | 'resolved' | 'dismissed';
 
 export interface AuthUser {
   id: string;
+  username: string;
   email: string;
   displayName: string;
   role: Role;

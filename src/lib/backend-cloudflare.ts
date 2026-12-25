@@ -64,16 +64,20 @@ export async function getSession(): Promise<AuthUser | null> {
 }
 
 export async function signUp(
-  email: string,
+  username: string,
   password: string,
-  displayName: string,
 ): Promise<AuthUser | null> {
-  const data = await post<{ user: AuthUser | null }>('/auth/register', { email, password, displayName });
+  const data = await post<{ user: AuthUser | null }>('/auth/register', { username, password });
   return data.user;
 }
 
-export async function signIn(email: string, password: string): Promise<AuthUser> {
-  const data = await post<{ user: AuthUser }>('/auth/login', { email, password });
+export async function signIn(username: string, password: string): Promise<AuthUser> {
+  const data = await post<{ user: AuthUser }>('/auth/login', { username, password });
+  return data.user;
+}
+
+export async function adminSignIn(username: string, password: string): Promise<AuthUser> {
+  const data = await post<{ user: AuthUser }>('/auth/admin/login', { username, password });
   return data.user;
 }
 

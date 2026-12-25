@@ -1,0 +1,12 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import AdminLoginApp from '@/components/AdminLoginApp';
+---
+
+<BaseLayout
+  title="管理员入口"
+  description="球场法则管理后台的独立管理员登录入口。"
+  noindex
+>
+  <AdminLoginApp client:load />
+</BaseLayout>

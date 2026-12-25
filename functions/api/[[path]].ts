@@ -33,7 +33,8 @@ interface D1Database {
 
 interface Env {
   DB: D1Database;
-  ADMIN_EMAIL?: string;
+  ADMIN_USERNAME?: string;
+  ADMIN_PASSWORD?: string;
 }
 
 interface PagesContext {
@@ -44,6 +45,7 @@ interface PagesContext {
 interface UserRow {
   id: string;
   email: string;
+  username: string | null;
   password_hash: string;
   display_name: string;
   role: Role;
@@ -116,7 +118,7 @@ type JsonRecord = Record<string, unknown>;
 const SESSION_COOKIE = 'lwas_session';
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
 const PASSWORD_ITERATIONS = 50_000;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const USERNAME_RE = /^[\p{L}\p{N}_-]{2,24}$/u;
 const REPORT_STATUSES = new Set<ReportStatus>(['resolved', 'dismissed']);
 const SORTS = new Set<ThreadSort>(['active', 'new', 'replies']);
 
@@ -148,8 +150,8 @@ function methodNotAllowed(): never {
   fail(405, '不支持的请求方法');
 }
 
-function normalizeEmail(value: unknown): string {
-  return String(value ?? '').trim().toLowerCase();
+function normalizeUsername(value: unknown): string {
+  return String(value ?? '').trim().normalize('NFKC');
 }
 
 function readString(body: JsonRecord, key: string, fallback = ''): string {
@@ -180,8 +182,22 @@ function parseTagColumn(value: string): string[] {
   }
 }
 
-function validateEmail(email: string): void {
-  if (!EMAIL_RE.test(email) || email.length > 254) fail(400, '请输入有效的邮箱地址');
+function validateUsername(value: unknown): string {
+  const username = normalizeUsername(value);
+  if (username.length < 2) fail(400, '用户名至少需要 2 个字符');
+  if (username.length > 24) fail(400, '用户名不能超过 24 个字符');
+  if (!USERNAME_RE.test(username)) fail(400, '用户名仅支持中文、字母、数字、下划线和短横线');
+  return username;
+}
+
+function usernameFromRow(row: Pick<UserRow, 'username' | 'email'>): string {
+  if (row.username) return row.username;
+  const email = row.email ?? '';
+  return email.includes('@') ? email.split('@')[0] : email;
+}
+
+function publicEmail(row: Pick<UserRow, 'email'>): string {
+  return row.email.startsWith('local:') ? '' : row.email;
 }
 
 function validatePassword(password: string): void {
@@ -382,7 +398,8 @@ function placeholders(count: number): string {
 function publicUser(row: UserRow): AuthUser {
   return {
     id: row.id,
-    email: row.email,
+    username: usernameFromRow(row),
+    email: publicEmail(row),
     displayName: row.display_name,
     role: row.role,
     bio: row.bio ?? '',
@@ -733,40 +750,44 @@ async function profileData(db: D1Database, id: string, viewer: UserRow | null): 
 }
 
 async function registerUser(env: Env, request: Request, body: JsonRecord): Promise<Response> {
-  const email = normalizeEmail(body.email);
+  const username = validateUsername(body.username ?? body.email);
   const password = readString(body, 'password');
-  const displayName = validateDisplayName(readString(body, 'displayName'));
-  validateEmail(email);
   validatePassword(password);
+  const loginKey = `local:${username.toLowerCase()}`;
+  const adminUsername = normalizeUsername(env.ADMIN_USERNAME || 'admin').toLowerCase();
+  if (username.toLowerCase() === adminUsername) {
+    fail(409, '该用户名为管理员保留名称，请换一个');
+  }
 
-  const existing = await first<{ id: string }>(env.DB, 'SELECT id FROM users WHERE email = ? COLLATE NOCASE', email);
-  if (existing) fail(409, '该邮箱已注册，请直接登录');
+  const existing = await first<{ id: string }>(
+    env.DB,
+    `SELECT id FROM users
+     WHERE username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE
+     LIMIT 1`,
+    username,
+    username,
+  );
+  if (existing) fail(409, '该用户名已被使用，请换一个');
 
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  const forceAdmin = env.ADMIN_EMAIL && normalizeEmail(env.ADMIN_EMAIL) === email ? 1 : 0;
   try {
     await run(
       env.DB,
       `INSERT INTO users (
-        id, email, password_hash, display_name, role, bio, avatar_seed, created_at
+        id, email, password_hash, display_name, username, role, bio, avatar_seed, created_at
       )
-      SELECT ?, ?, ?, ?,
-        CASE
-          WHEN ? = 1 OR NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin') THEN 'admin'
-          ELSE 'member'
-        END,
-        '', ?, ?`,
+      VALUES (?, ?, ?, ?, ?, 'member', '', ?, ?)`,
       id,
-      email,
+      loginKey,
       await hashPassword(password),
-      displayName,
-      forceAdmin,
-      email,
+      username,
+      username,
+      loginKey,
       now,
     );
   } catch (error) {
-    if (/unique|constraint/i.test(String(error))) fail(409, '该邮箱已注册，请直接登录');
+    if (/unique|constraint/i.test(String(error))) fail(409, '该用户名已被使用，请换一个');
     throw error;
   }
   const user = await first<UserRow>(env.DB, 'SELECT * FROM users WHERE id = ?', id);
@@ -776,14 +797,89 @@ async function registerUser(env: Env, request: Request, body: JsonRecord): Promi
 }
 
 async function loginUser(env: Env, request: Request, body: JsonRecord): Promise<Response> {
-  const email = normalizeEmail(body.email);
+  const rawIdentity = body.username ?? body.email;
+  const identity = normalizeUsername(rawIdentity);
   const password = readString(body, 'password');
-  validateEmail(email);
+  if (!identity) fail(400, '请输入用户名');
   if (!password) fail(400, '请输入密码');
-  const user = await first<UserRow>(env.DB, 'SELECT * FROM users WHERE email = ? COLLATE NOCASE', email);
+  const user = await first<UserRow>(
+    env.DB,
+    `SELECT * FROM users
+     WHERE username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE
+     LIMIT 1`,
+    identity,
+    identity,
+  );
   if (!user || !(await verifyPassword(password, user.password_hash))) {
-    fail(401, '邮箱或密码不正确');
+    fail(401, '用户名或密码不正确');
   }
+  const cookie = await createSession(env.DB, request, user.id);
+  return json({ user: publicUser(user) }, 200, { 'set-cookie': cookie });
+}
+
+function constantTimeTextEqual(left: string, right: string): boolean {
+  const encoder = new TextEncoder();
+  return equalBytes(encoder.encode(left), encoder.encode(right));
+}
+
+async function adminLoginUser(env: Env, request: Request, body: JsonRecord): Promise<Response> {
+  const adminUsername = normalizeUsername(env.ADMIN_USERNAME ?? '');
+  const adminPassword = String(env.ADMIN_PASSWORD ?? '');
+  if (!adminUsername || !adminPassword) {
+    fail(503, '管理员入口尚未配置，请联系站点维护者');
+  }
+  const username = normalizeUsername(body.username ?? body.email);
+  const password = readString(body, 'password');
+  if (
+    !constantTimeTextEqual(username.toLowerCase(), adminUsername.toLowerCase()) ||
+    !constantTimeTextEqual(password, adminPassword)
+  ) {
+    fail(401, '管理员用户名或密码不正确');
+  }
+
+  const loginKey = `local:${adminUsername.toLowerCase()}`;
+  const existing = await first<UserRow>(
+    env.DB,
+    `SELECT * FROM users
+     WHERE username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE
+     LIMIT 1`,
+    adminUsername,
+    loginKey,
+  );
+  if (existing) {
+    if (existing.role !== 'admin' || existing.password_hash !== 'external-admin') {
+      await run(
+        env.DB,
+        `UPDATE users
+         SET role = 'admin', password_hash = 'external-admin', username = ?
+         WHERE id = ?`,
+        adminUsername,
+        existing.id,
+      );
+    }
+  } else {
+    await run(
+      env.DB,
+      `INSERT INTO users (
+        id, email, password_hash, display_name, username, role, bio, avatar_seed, created_at
+      ) VALUES (?, ?, 'external-admin', ?, ?, 'admin', '', ?, ?)`,
+      crypto.randomUUID(),
+      loginKey,
+      adminUsername,
+      adminUsername,
+      loginKey,
+      new Date().toISOString(),
+    );
+  }
+  const user = await first<UserRow>(
+    env.DB,
+    `SELECT * FROM users
+     WHERE username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE
+     LIMIT 1`,
+    adminUsername,
+    loginKey,
+  );
+  if (!user) fail(500, '管理员登录失败，请稍后重试');
   const cookie = await createSession(env.DB, request, user.id);
   return json({ user: publicUser(user) }, 200, { 'set-cookie': cookie });
 }
@@ -1100,6 +1196,10 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (path === '/auth/login') {
     if (method !== 'POST') methodNotAllowed();
     return loginUser(env, request, await readBody(request));
+  }
+  if (path === '/auth/admin/login') {
+    if (method !== 'POST') methodNotAllowed();
+    return adminLoginUser(env, request, await readBody(request));
   }
   if (path === '/auth/logout') {
     if (method !== 'POST') methodNotAllowed();

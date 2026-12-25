@@ -24,16 +24,17 @@ npm run build
 
 线上站点默认使用 Cloudflare Pages Functions + D1：
 
-- 数据库迁移：`migrations/0001_init.sql`
+- 数据库迁移：`migrations/0001_init.sql`、`migrations/0002_username_auth.sql`
 - Pages 绑定：`DB` → `lwas-db`
 - 配置：`wrangler.toml`
-- 首个注册账号自动成为管理员
+- 注册只需用户名和密码，所有注册账号均为普通成员
+- 管理员从 `/admin-login` 独立入口登录，凭据由 `ADMIN_USERNAME` 与 `ADMIN_PASSWORD` 配置
 
 `npm run dev` 默认使用浏览器本地演示模式；需要本地联调云端接口时：
 
 ```bash
 npm run build
-npx wrangler d1 execute DB --local --file=migrations/0001_init.sql
+npm run db:migrate:local
 npm run dev:cloud
 ```
 
@@ -45,5 +46,6 @@ npm run dev:cloud
 - 输出目录：`dist`
 - 站点地址变量：`SITE_URL=https://lwas.pages.dev`
 - 数据库绑定：`DB` → `lwas-db`（D1）
+- 管理员凭据：`ADMIN_USERNAME`（变量）与 `ADMIN_PASSWORD`（Cloudflare Secret）
 
 推送到 `main` 分支后，Cloudflare Pages 会自动重新构建并发布。

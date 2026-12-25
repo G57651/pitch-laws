@@ -240,7 +240,7 @@ function ProfileInner({ modes }: { modes: ModeChapters[] }) {
                       {isSelf && user && (
                         <>
                           <span className="divider-dot" aria-hidden="true" />
-                          <span>{user.email}</span>
+                          <span>@{user.username || user.email}</span>
                         </>
                       )}
                     </p>

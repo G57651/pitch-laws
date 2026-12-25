@@ -61,6 +61,7 @@ type AuthListener = (user: AuthUser | null) => void;
 /* ------------------------------------------------------------------ */
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const USERNAME_RE = /^[\p{L}\p{N}_-]{2,24}$/u;
 const DEMO_KEY = 'pitchlaws_demo_v1';
 
 function uid(prefix: string): string {
@@ -73,6 +74,25 @@ function uid(prefix: string): string {
 
 function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
+}
+
+function normalizeUsername(username: string): string {
+  return username.trim().normalize('NFKC');
+}
+
+function usernameFromEmail(email: string): string {
+  return email.includes('@') ? email.split('@')[0] : email;
+}
+
+function withProfileIdentity(
+  profile: ProfileSummary,
+  email: string,
+): AuthUser {
+  return {
+    ...profile,
+    username: usernameFromEmail(email),
+    email,
+  };
 }
 
 function sanitizeTags(tags: unknown): string[] {
@@ -91,6 +111,14 @@ function sanitizeTags(tags: unknown): string[] {
 
 function validateEmail(email: string): void {
   if (!EMAIL_RE.test(email)) throw new Error('请输入有效的邮箱地址');
+}
+
+function validateUsername(username: string): string {
+  const value = normalizeUsername(username);
+  if (value.length < 2) throw new Error('用户名至少需要 2 个字符');
+  if (value.length > 24) throw new Error('用户名不能超过 24 个字符');
+  if (!USERNAME_RE.test(value)) throw new Error('用户名仅支持中文、字母、数字、下划线和短横线');
+  return value;
 }
 
 function validateTitle(title: string, label = '标题'): string {
@@ -185,6 +213,7 @@ function writeDemoDB(db: DemoDB): void {
 function mapDemoUser(user: DemoUser): AuthUser {
   return {
     id: user.id,
+    username: usernameFromEmail(user.email),
     email: user.email,
     displayName: user.displayName,
     role: user.role,
@@ -227,6 +256,7 @@ function fallbackAuthUser(user: User): AuthUser {
   const email = user.email ?? '';
   return {
     id: user.id,
+    username: email.split('@')[0] || '球员',
     email,
     displayName: metaName || email.split('@')[0] || '球员',
     role: 'member',
@@ -247,7 +277,7 @@ function startSupaAuth(): void {
       return;
     }
     void fetchProfileById(user.id).then((profile) => {
-      cachedUser = profile ? { ...profile, email: user.email ?? '' } : fallbackAuthUser(user);
+      cachedUser = profile ? withProfileIdentity(profile, user.email ?? '') : fallbackAuthUser(user);
       supaListeners.forEach((listener) => listener(cachedUser));
     });
   });
@@ -314,7 +344,7 @@ async function currentUser(): Promise<AuthUser | null> {
   if (!authUser) return null;
   if (cachedUser && cachedUser.id === authUser.id) return cachedUser;
   const profile = await fetchProfileById(authUser.id);
-  cachedUser = profile ? { ...profile, email: authUser.email ?? '' } : fallbackAuthUser(authUser);
+  cachedUser = profile ? withProfileIdentity(profile, authUser.email ?? '') : fallbackAuthUser(authUser);
   return cachedUser;
 }
 
@@ -343,29 +373,37 @@ export async function getSession(): Promise<AuthUser | null> {
   if (!authUser) return null;
   if (cachedUser && cachedUser.id === authUser.id) return cachedUser;
   const profile = await fetchProfileById(authUser.id);
-  cachedUser = profile ? { ...profile, email: authUser.email ?? '' } : fallbackAuthUser(authUser);
+  cachedUser = profile ? withProfileIdentity(profile, authUser.email ?? '') : fallbackAuthUser(authUser);
   return cachedUser;
 }
 
 export async function signUp(
-  emailInput: string,
+  identifierInput: string,
   password: string,
-  displayNameInput: string,
+  displayNameInput = '',
 ): Promise<{ user: AuthUser | null; needsEmailConfirmation: boolean }> {
-  const email = normalizeEmail(emailInput);
-  const displayName = displayNameInput.trim().slice(0, 24);
-  validateEmail(email);
   if (password.length < 6) throw new Error('密码至少需要 6 位');
-  if (!displayName) throw new Error('请填写昵称');
 
   if (backendMode === 'demo') {
+    const username = validateUsername(identifierInput);
+    const key = username.toLowerCase();
     const db = await readDemoDB();
-    if (db.users.some((u) => u.email === email)) throw new Error('该邮箱已注册，请直接登录');
+    if (
+      db.users.some(
+        (u) =>
+          u.email.toLowerCase() === key ||
+          usernameFromEmail(u.email).toLowerCase() === key ||
+          u.displayName.toLowerCase() === key,
+      )
+    ) {
+      throw new Error('该用户名已被使用，请换一个');
+    }
+    const email = `local:${key}`;
     const user: DemoUser = {
       id: uid('u'),
       email,
       passwordHash: await hashPassword(email, password),
-      displayName,
+      displayName: username,
       role: db.users.length === 0 ? 'admin' : 'member',
       bio: '',
       avatarSeed: email,
@@ -379,11 +417,16 @@ export async function signUp(
   }
 
   if (backendMode === 'cloudflare') {
-    const user = await cloudflare.signUp(email, password, displayName);
+    const username = validateUsername(identifierInput);
+    const user = await cloudflare.signUp(username, password);
     notifyCloudAuth(user);
     return { user, needsEmailConfirmation: false };
   }
 
+  const email = normalizeEmail(identifierInput);
+  validateEmail(email);
+  const displayName = (displayNameInput || usernameFromEmail(email)).trim().slice(0, 24);
+  if (!displayName) throw new Error('请填写昵称');
   const { data, error } = await sb().auth.signUp({
     email,
     password,
@@ -393,33 +436,40 @@ export async function signUp(
   if (!data.user) throw new Error('注册失败，请稍后重试');
   if (!data.session) return { user: null, needsEmailConfirmation: true };
   const profile = await fetchProfileById(data.user.id);
-  const user = profile ? { ...profile, email: data.user.email ?? email } : fallbackAuthUser(data.user);
+  const user = profile ? withProfileIdentity(profile, data.user.email ?? email) : fallbackAuthUser(data.user);
   cachedUser = user;
   return { user, needsEmailConfirmation: false };
 }
 
-export async function signIn(emailInput: string, password: string): Promise<AuthUser> {
-  const email = normalizeEmail(emailInput);
-  validateEmail(email);
+export async function signIn(identifierInput: string, password: string): Promise<AuthUser> {
   if (!password) throw new Error('请输入密码');
 
   if (backendMode === 'demo') {
+    const identifier = normalizeUsername(identifierInput).toLowerCase();
+    if (!identifier) throw new Error('请输入用户名');
     const db = await readDemoDB();
-    const existing = db.users.find((u) => u.email === email);
+    const existing = db.users.find(
+      (u) =>
+        u.email.toLowerCase() === identifier ||
+        usernameFromEmail(u.email).toLowerCase() === identifier ||
+        u.displayName.toLowerCase() === identifier,
+    );
     if (existing) {
-      const hash = await hashPassword(email, password);
+      const hash = await hashPassword(existing.email, password);
       if (hash !== existing.passwordHash) throw new Error('密码不正确，请重试');
       db.sessionUserId = existing.id;
       writeDemoDB(db);
       notifyDemoAuth(db);
       return mapDemoUser(existing);
     }
-    if (password.length < 6) throw new Error('演示模式下，新邮箱会自动注册，密码至少需要 6 位');
+    if (password.length < 6) throw new Error('演示模式下，新用户名会自动注册，密码至少需要 6 位');
+    const username = validateUsername(identifierInput);
+    const email = `local:${username.toLowerCase()}`;
     const user: DemoUser = {
       id: uid('u'),
       email,
       passwordHash: await hashPassword(email, password),
-      displayName: email.split('@')[0].slice(0, 24) || '新球员',
+      displayName: username,
       role: db.users.length === 0 ? 'admin' : 'member',
       bio: '',
       avatarSeed: email,
@@ -433,17 +483,38 @@ export async function signIn(emailInput: string, password: string): Promise<Auth
   }
 
   if (backendMode === 'cloudflare') {
-    const user = await cloudflare.signIn(email, password);
+    const username = normalizeUsername(identifierInput);
+    if (!username) throw new Error('请输入用户名');
+    const user = await cloudflare.signIn(username, password);
     notifyCloudAuth(user);
     return user;
   }
 
+  const email = normalizeEmail(identifierInput);
+  validateEmail(email);
   const { data, error } = await sb().auth.signInWithPassword({ email, password });
   if (error) failSupabase(error, '登录失败，请检查邮箱和密码');
   if (!data.user) throw new Error('登录失败，请检查邮箱和密码');
   const profile = await fetchProfileById(data.user.id);
-  const user = profile ? { ...profile, email: data.user.email ?? email } : fallbackAuthUser(data.user);
+  const user = profile ? withProfileIdentity(profile, data.user.email ?? email) : fallbackAuthUser(data.user);
   cachedUser = user;
+  return user;
+}
+
+export async function adminSignIn(usernameInput: string, password: string): Promise<AuthUser> {
+  const username = normalizeUsername(usernameInput);
+  if (!username) throw new Error('请输入管理员用户名');
+  if (!password) throw new Error('请输入管理员密码');
+  if (backendMode === 'cloudflare') {
+    const user = await cloudflare.adminSignIn(username, password);
+    notifyCloudAuth(user);
+    return user;
+  }
+  const user = await signIn(username, password);
+  if (user.role !== 'admin') {
+    await signOut();
+    throw new Error('该账号没有管理员权限，请使用管理员入口凭据登录');
+  }
   return user;
 }
 
@@ -498,7 +569,7 @@ export async function updateProfile(patch: { displayName?: string; bio?: string 
     .single();
   if (error || !data) failSupabase(error, '保存资料失败，请稍后重试');
   const mapped = mapProfileRow(data as Row);
-  cachedUser = { ...mapped, email: user.email };
+  cachedUser = withProfileIdentity(mapped, user.email);
   return cachedUser;
 }
 

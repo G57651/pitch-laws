@@ -82,7 +82,7 @@ function UserMenuInner() {
                 {user.role === 'admin' ? '管理员' : '成员'}
               </span>
             </div>
-            <p className="mt-0.5 truncate text-xs text-muted">{user.email}</p>
+            <p className="mt-0.5 truncate text-xs text-muted">@{user.username || user.email}</p>
           </div>
           <div className="py-1.5">
             <a

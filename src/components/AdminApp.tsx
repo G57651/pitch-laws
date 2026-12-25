@@ -26,6 +26,7 @@ import {
 } from '@/lib/backend';
 import { errorMessage, excerpt, timeAgo } from '@/lib/format';
 import { isDemoMode } from '@/lib/backend';
+import { DEMO_PASSWORD } from '@/lib/demo-data';
 
 interface Notice {
   type: 'success' | 'error' | 'info';
@@ -49,7 +50,7 @@ function AdminInner({ modes }: { modes: ModeChapters[] }) {
   const [actionKey, setActionKey] = useState<string | null>(null);
   const [tab, setTab] = useState<AdminTab>('reports');
   const [reportView, setReportView] = useState<ReportView>('all');
-  const [loginHref, setLoginHref] = useState('/login');
+  const [loginHref] = useState('/admin-login');
   const aliveRef = useRef(true);
 
   useEffect(() => {
@@ -57,10 +58,6 @@ function AdminInner({ modes }: { modes: ModeChapters[] }) {
     return () => {
       aliveRef.current = false;
     };
-  }, []);
-
-  useEffect(() => {
-    setLoginHref(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
   }, []);
 
   useEffect(() => {
@@ -166,7 +163,7 @@ function AdminInner({ modes }: { modes: ModeChapters[] }) {
   const handleSwitchAccount = async () => {
     try {
       await signOut();
-      window.location.href = '/login?next=%2Fadmin';
+      window.location.href = '/admin-login';
     } catch (err) {
       setNotice({ type: 'error', text: errorMessage(err, '退出登录失败，请稍后重试') });
     }
@@ -217,14 +214,14 @@ function AdminInner({ modes }: { modes: ModeChapters[] }) {
               <p className="mt-1 text-[13.5px] leading-relaxed text-muted">
                 管理后台只对管理员开放。{
                   isDemoMode
-                    ? '演示模式下可使用 admin@pitchlaws.local / demo1234 登录体验。'
-                    : '请使用管理员账号登录；站点首次启用云端时，第一个注册的账号会自动成为管理员。'
+                    ? `演示模式下可在管理员入口使用 admin / ${DEMO_PASSWORD} 登录体验。`
+                    : '请从独立的“管理员入口”使用管理员凭据登录。'
                 }
               </p>
             </div>
           </div>
           <a href={loginHref} className="btn btn-primary shrink-0">
-            去登录
+            前往管理员入口
             <ArrowRight size={15} />
           </a>
         </div>
@@ -237,10 +234,10 @@ function AdminInner({ modes }: { modes: ModeChapters[] }) {
             <div>
               <h2 className="text-[16px] font-bold text-ink">当前账号没有管理员权限</h2>
               <p className="mt-1 text-[13.5px] leading-relaxed text-muted">
-                你正在以「{user.displayName}」（{user.email}）登录，角色为普通成员。{
+                你正在以「{user.displayName}」（@{user.username || user.email}）登录，角色为普通成员。{
                   isDemoMode
-                    ? '可以退出后使用演示管理员账号 admin@pitchlaws.local 登录。'
-                    : '如需管理权限，请退出后使用站点管理员账号登录。'
+                    ? '可以退出后从管理员入口使用演示管理员账号登录。'
+                    : '请退出后从管理员入口使用管理员凭据登录。'
                 }
               </p>
               <div className="mt-4 flex flex-wrap gap-2">

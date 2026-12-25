@@ -12,7 +12,7 @@ export default defineConfig({
   integrations: [
     react(),
     sitemap({
-      filter: (page) => !/\/(notes|discussions|login|admin|u|404)\/?$/.test(new URL(page).pathname),
+      filter: (page) => !/\/(notes|discussions|login|admin-login|admin|u|404)\/?$/.test(new URL(page).pathname),
     }),
   ],
   vite: {
