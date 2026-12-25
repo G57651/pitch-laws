@@ -16,7 +16,7 @@ const {
   noindex = false,
 } = Astro.props;
 
-const site = Astro.site ?? new URL('https://pitch-laws.pages.dev');
+const site = Astro.site ?? new URL('https://lwas.pages.dev');
 const canonical = new URL(Astro.url.pathname, site);
 const fullTitle = title.includes('球场法则') ? title : `${title} · 球场法则 Pitch Laws`;
 ---

@@ -4,7 +4,7 @@ import sitemap from '@astrojs/sitemap';
 import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath } from 'node:url';
 
-const site = process.env.SITE_URL || 'https://pitch-laws.pages.dev';
+const site = process.env.SITE_URL || 'https://lwas.pages.dev';
 
 export default defineConfig({
   site,

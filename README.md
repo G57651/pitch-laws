@@ -32,6 +32,6 @@ npm run build
 
 - 构建命令：`npm run build`
 - 输出目录：`dist`
-- 站点地址变量：`SITE_URL=https://pitch-laws.pages.dev`
+- 站点地址变量：`SITE_URL=https://lwas.pages.dev`
 
 推送到 `main` 分支后，Cloudflare Pages 会自动重新构建并发布。
