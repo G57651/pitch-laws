@@ -5,6 +5,8 @@ import type {
   AdminUser,
   AdminUserFilter,
   AuthUser,
+  ChapterOverride,
+  ChapterOverrideInput,
   Comment,
   ContentStatus,
   LawMode,
@@ -2134,5 +2136,143 @@ export async function deleteNoteByAdmin(id: string): Promise<void> {
   }
   await requireAdmin();
   const { error } = await sb().from('notes').delete().eq('id', id);
+  if (error) throw new Error(error.message);
+}
+
+export async function updateThreadByAdmin(
+  id: string,
+  patch: { title?: string; body?: string; status?: ContentStatus },
+): Promise<void> {
+  if (backendMode === 'cloudflare') return cloudflare.updateThreadByAdmin(id, patch);
+  if (backendMode === 'demo') {
+    await requireAdmin();
+    const db = await readDemoDB();
+    const target = db.threads.find((item) => item.id === id);
+    if (!target) throw new Error('帖子不存在或已被删除');
+    if (patch.title !== undefined) target.title = patch.title.trim();
+    if (patch.body !== undefined) target.body = patch.body.trim();
+    if (patch.status !== undefined) target.status = patch.status;
+    writeDemoDB(db);
+    return;
+  }
+  await requireAdmin();
+  const { error } = await sb()
+    .from('threads')
+    .update({
+      ...(patch.title !== undefined ? { title: patch.title.trim() } : {}),
+      ...(patch.body !== undefined ? { body: patch.body.trim() } : {}),
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+    })
+    .eq('id', id);
+  if (error) throw new Error(error.message);
+}
+
+export async function updateCommentByAdmin(id: string, body: string): Promise<void> {
+  if (backendMode === 'cloudflare') return cloudflare.updateCommentByAdmin(id, body);
+  if (backendMode === 'demo') {
+    await requireAdmin();
+    const db = await readDemoDB();
+    const target = db.comments.find((item) => item.id === id);
+    if (!target) throw new Error('回复不存在或已被删除');
+    target.body = body.trim();
+    writeDemoDB(db);
+    return;
+  }
+  await requireAdmin();
+  const { error } = await sb().from('comments').update({ body: body.trim() }).eq('id', id);
+  if (error) throw new Error(error.message);
+}
+
+/* ------------------------------------------------------------------ */
+/* 规则章节内容（博客式内容管理）                                         */
+/* ------------------------------------------------------------------ */
+
+export async function getChapterOverride(mode: LawMode, slug: string): Promise<ChapterOverride | null> {
+  if (backendMode === 'cloudflare') return cloudflare.getChapterOverride(mode, slug);
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    const key = `${mode}:${slug}`;
+    const override = db.chapterOverrides?.[key];
+    return override
+      ? { mode, slug, body: override.body, updatedAt: override.updatedAt }
+      : null;
+  }
+  const { data } = await sb()
+    .from('chapters')
+    .select('*')
+    .eq('mode', mode)
+    .eq('slug', slug)
+    .maybeSingle();
+  const row = (data ?? null) as (Row & ChapterOverride | null) | null;
+  if (!row) return null;
+  return {
+    mode: String(row.mode) as LawMode,
+    slug: String(row.slug),
+    body: String(row.body),
+    updatedAt: String(row.updated_at ?? ''),
+  };
+}
+
+export async function listAdminChapterOverrides(): Promise<ChapterOverride[]> {
+  if (backendMode === 'cloudflare') return cloudflare.listAdminChapterOverrides();
+  if (backendMode === 'demo') {
+    await requireAdmin();
+    const db = await readDemoDB();
+    return Object.entries(db.chapterOverrides ?? {}).map(([key, value]) => {
+      const [mode, slug] = key.split(':');
+      return { mode: mode as LawMode, slug, body: value.body, updatedAt: value.updatedAt };
+    });
+  }
+  await requireAdmin();
+  const { data } = await sb().from('chapters').select('*').order('mode').order('slug');
+  return ((data ?? []) as Row[]).map((row) => ({
+    mode: String(row.mode) as LawMode,
+    slug: String(row.slug),
+    body: String(row.body),
+    updatedAt: String(row.updated_at ?? ''),
+  }));
+}
+
+export async function saveChapterOverride(input: ChapterOverrideInput): Promise<void> {
+  if (backendMode === 'cloudflare') return cloudflare.saveChapterOverride(input);
+  if (backendMode === 'demo') {
+    await requireAdmin();
+    const db = await readDemoDB();
+    if (!db.chapterOverrides) db.chapterOverrides = {};
+    db.chapterOverrides[`${input.mode}:${input.slug}`] = {
+      body: input.body.trim(),
+      updatedAt: new Date().toISOString(),
+    };
+    writeDemoDB(db);
+    return;
+  }
+  await requireAdmin();
+  const { error } = await sb()
+    .from('chapters')
+    .upsert({
+      mode: input.mode,
+      slug: input.slug,
+      body: input.body.trim(),
+      updated_by: (await getSession())?.id ?? null,
+      updated_at: new Date().toISOString(),
+    });
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteChapterOverride(mode: LawMode, slug: string): Promise<void> {
+  if (backendMode === 'cloudflare') return cloudflare.deleteChapterOverride(mode, slug);
+  if (backendMode === 'demo') {
+    await requireAdmin();
+    const db = await readDemoDB();
+    if (db.chapterOverrides) delete db.chapterOverrides[`${mode}:${slug}`];
+    writeDemoDB(db);
+    return;
+  }
+  await requireAdmin();
+  const { error } = await sb()
+    .from('chapters')
+    .delete()
+    .eq('mode', mode)
+    .eq('slug', slug);
   if (error) throw new Error(error.message);
 }

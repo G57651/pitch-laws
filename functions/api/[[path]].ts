@@ -1397,6 +1397,12 @@ async function adminOverview(env: Env, request: Request): Promise<Response> {
       threadTitle: row.thread_title ?? '已删除的帖子',
     })),
   };
+  await ensureChaptersSchema(env.DB);
+  const chapterCount = await first<{ n: number }>(
+    env.DB,
+    'SELECT COUNT(*) AS n FROM chapters',
+  );
+  overview.editedChapters = chapterCount?.n ?? 0;
   return json({ overview });
 }
 
@@ -1516,6 +1522,100 @@ async function updatePost(env: Env, request: Request, id: string, body: JsonReco
   const row = await loadPost(env.DB, id);
   if (!row) fail(500, '更新文章失败，请稍后重试');
   return json({ post: mapPost(row) });
+}
+
+/* ------------------------------------------------------------------ */
+/* 规则章节内容覆盖（博客式内容管理）                                    */
+/* ------------------------------------------------------------------ */
+
+interface ChapterOverrideRow {
+  mode: string;
+  slug: string;
+  body: string;
+  updated_by: string | null;
+  updated_at: string | null;
+}
+
+let chaptersSchemaPromise: Promise<void> | null = null;
+
+async function ensureChaptersSchema(db: D1Database): Promise<void> {
+  if (!chaptersSchemaPromise) {
+    chaptersSchemaPromise = (async () => {
+      await db
+        .prepare(
+          `CREATE TABLE IF NOT EXISTS chapters (
+            mode TEXT NOT NULL CHECK (mode IN ('11', 'futsal')),
+            slug TEXT NOT NULL,
+            body TEXT NOT NULL CHECK (length(body) >= 1),
+            updated_by TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (mode, slug)
+          )`,
+        )
+        .run();
+    })().catch((error) => {
+      chaptersSchemaPromise = null;
+      throw error;
+    });
+  }
+  return chaptersSchemaPromise;
+}
+
+async function listChapterOverrides(db: D1Database): Promise<ChapterOverrideRow[]> {
+  await ensureChaptersSchema(db);
+  const rows = await all<ChapterOverrideRow>(
+    db,
+    'SELECT mode, slug, body, updated_by, updated_at FROM chapters ORDER BY mode, slug',
+  );
+  return rows;
+}
+
+async function getChapterOverride(
+  db: D1Database,
+  mode: string,
+  slug: string,
+): Promise<ChapterOverrideRow | null> {
+  await ensureChaptersSchema(db);
+  const row = await first<ChapterOverrideRow>(
+    db,
+    'SELECT mode, slug, body, updated_by, updated_at FROM chapters WHERE mode = ? AND slug = ?',
+    mode,
+    slug,
+  );
+  return row ?? null;
+}
+
+async function saveChapterOverride(
+  env: Env,
+  request: Request,
+  fixedMode?: string,
+  fixedSlug?: string,
+): Promise<Response> {
+  const admin = await requireAdmin(env.DB, request);
+  const body = await readBody(request);
+  const mode = fixedMode ?? (typeof body.mode === 'string' ? body.mode : '');
+  const slug = fixedSlug ?? (typeof body.slug === 'string' ? body.slug : '');
+  const chapterBody = typeof body.body === 'string' ? body.body : '';
+  if (!['11', 'futsal'].includes(mode) || !/^[a-z0-9-]+$/.test(slug)) {
+    fail(400, '章节定位无效');
+  }
+  if (chapterBody.trim().length < 10) {
+    fail(400, '章节正文不能为空');
+  }
+  await ensureChaptersSchema(env.DB);
+  await run(
+    env.DB,
+    `INSERT INTO chapters (mode, slug, body, updated_by, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (mode, slug) DO UPDATE SET
+       body = excluded.body, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+    mode,
+    slug,
+    chapterBody,
+    admin.id,
+    new Date().toISOString(),
+  );
+  return json({ ok: true, mode, slug }, 201);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1808,6 +1908,30 @@ async function route(request: Request, env: Env): Promise<Response> {
       if (!row || (row.status === 'hidden' && viewer?.role !== 'admin')) return json({ thread: null });
       return json({ thread: mapThread(row) });
     }
+    if (method === 'PATCH') {
+      await requireAdmin(env.DB, request);
+      const row = await first<{ id: string }>(
+        env.DB,
+        'SELECT id FROM threads WHERE id = ?',
+        threadId,
+      );
+      if (!row) fail(404, '帖子不存在或已被删除');
+      const payload = await readBody(request);
+      const title = payload.title === undefined ? null : validateTitle(readString(payload, 'title'), '帖子标题');
+      const body = payload.body === undefined ? null : validateBody(readString(payload, 'body'), '帖子正文', 10000);
+      const status = payload.status === undefined ? null : parseStatus(payload.status);
+      await run(
+        env.DB,
+        `UPDATE threads
+         SET title = COALESCE(?, title), body = COALESCE(?, body), status = COALESCE(?, status)
+         WHERE id = ?`,
+        title,
+        body,
+        status,
+        threadId,
+      );
+      return json({ ok: true });
+    }
     if (method === 'DELETE') {
       const user = await requireViewer(env.DB, request);
       const row = await first<{ id: string; user_id: string }>(
@@ -1855,6 +1979,18 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
   const commentMatch = path.match(/^\/comments\/([^/]+)$/);
   if (commentMatch) {
+    if (method === 'PATCH') {
+      await requireAdmin(env.DB, request);
+      const row = await first<{ id: string }>(
+        env.DB,
+        'SELECT id FROM comments WHERE id = ?',
+        commentMatch[1],
+      );
+      if (!row) fail(404, '回复不存在或已被删除');
+      const body = validateBody(readString(await readBody(request), 'body'), '回复正文', 2000);
+      await run(env.DB, 'UPDATE comments SET body = ? WHERE id = ?', body, commentMatch[1]);
+      return json({ ok: true });
+    }
     if (method !== 'DELETE') methodNotAllowed();
     const user = await requireViewer(env.DB, request);
     const row = await first<{ id: string; user_id: string }>(
@@ -1960,6 +2096,39 @@ async function route(request: Request, env: Env): Promise<Response> {
   const adminNoteMatch = path.match(/^\/admin\/notes\/([^/]+)$/);
   if (adminNoteMatch) {
     return adminNoteAction(env, request, method, adminNoteMatch[1]);
+  }
+
+  if (path === '/chapters' && method === 'GET') {
+    return json({ chapters: await listChapterOverrides(env.DB) });
+  }
+  const publicChapterMatch = path.match(/^\/chapters\/(11|futsal)\/([^/]+)$/);
+  if (publicChapterMatch && method === 'GET') {
+    const row = await getChapterOverride(env.DB, publicChapterMatch[1], publicChapterMatch[2]);
+    return json({ chapter: row });
+  }
+  const chapterAdminMatch = path.match(/^\/admin\/chapters$/);
+  if (chapterAdminMatch) {
+    if (method === 'GET') {
+      await requireAdmin(env.DB, request);
+      return json({ chapters: await listChapterOverrides(env.DB) });
+    }
+    if (method !== 'POST') methodNotAllowed();
+    return saveChapterOverride(env, request);
+  }
+  const chapterAdminIdMatch = path.match(/^\/admin\/chapters\/(11|futsal)\/([^/]+)$/);
+  if (chapterAdminIdMatch) {
+    if (method === 'PATCH') return saveChapterOverride(env, request, chapterAdminIdMatch[1], chapterAdminIdMatch[2]);
+    if (method === 'DELETE') {
+      await requireAdmin(env.DB, request);
+      await run(
+        env.DB,
+        'DELETE FROM chapters WHERE mode = ? AND slug = ?',
+        chapterAdminIdMatch[1],
+        chapterAdminIdMatch[2],
+      );
+      return json({ ok: true });
+    }
+    methodNotAllowed();
   }
 
   const profileMatch = path.match(/^\/profiles\/([^/]+)$/);

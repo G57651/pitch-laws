@@ -1,6 +1,8 @@
 import type {
   AdminOverview,
   AuthUser,
+  ChapterOverride,
+  ChapterOverrideInput,
   Comment,
   ContentStatus,
   Note,
@@ -303,4 +305,50 @@ export async function setAdminNoteVisibility(id: string, visibility: 'public' | 
 
 export async function deleteNoteByAdmin(id: string): Promise<void> {
   await request<{ ok: true }>(`/admin/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function updateThreadByAdmin(
+  id: string,
+  patch: { title?: string; body?: string; status?: ContentStatus },
+): Promise<void> {
+  await request<{ ok: true }>(`/threads/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function updateCommentByAdmin(id: string, body: string): Promise<void> {
+  await request<{ ok: true }>(`/comments/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ body }),
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* 规则章节内容（博客式内容管理）                                         */
+/* ------------------------------------------------------------------ */
+
+export async function getChapterOverride(mode: string, slug: string): Promise<ChapterOverride | null> {
+  const data = await request<{ chapter: ChapterOverride | null }>(
+    `/chapters/${encodeURIComponent(mode)}/${encodeURIComponent(slug)}`,
+  );
+  return data.chapter;
+}
+
+export async function listAdminChapterOverrides(): Promise<ChapterOverride[]> {
+  const data = await request<{ chapters: ChapterOverride[] }>('/admin/chapters');
+  return data.chapters;
+}
+
+export async function saveChapterOverride(input: ChapterOverrideInput): Promise<void> {
+  await request<{ ok: true }>(`/admin/chapters/${encodeURIComponent(input.mode)}/${encodeURIComponent(input.slug)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ body: input.body }),
+  });
+}
+
+export async function deleteChapterOverride(mode: string, slug: string): Promise<void> {
+  await request<{ ok: true }>(`/admin/chapters/${encodeURIComponent(mode)}/${encodeURIComponent(slug)}`, {
+    method: 'DELETE',
+  });
 }

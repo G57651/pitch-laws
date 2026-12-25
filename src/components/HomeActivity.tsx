@@ -1,27 +1,30 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, Clock, MessageSquare, RefreshCw, ThumbsUp } from 'lucide-react';
-import { Avatar } from './ui';
-import type { ModeChapters, Note, Thread } from '@/lib/types';
-import { listPublicNotes, listThreads } from '@/lib/backend';
+import { ArrowRight, Clock, FileText, MessageSquare, RefreshCw, ThumbsUp } from 'lucide-react';
+import { Avatar, MarkdownView } from './ui';
+import type { ModeChapters, Note, Post, Thread } from '@/lib/types';
+import { listPublicNotes, listThreads, listPublishedPosts } from '@/lib/backend';
 import { chapterLabel } from '@/lib/chapters';
 import { excerpt, timeAgo } from '@/lib/format';
 
 export default function HomeActivity({ modes }: { modes: ModeChapters[] }) {
   const [threads, setThreads] = useState<Thread[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
+  const [posts, setPosts] = useState<Post[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
+  const [openPost, setOpenPost] = useState<Post | null>(null);
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
     setError('');
-    Promise.all([listThreads({ sort: 'active' }), listPublicNotes()])
-      .then(([threadList, noteList]) => {
+    Promise.all([listThreads({ sort: 'active' }), listPublicNotes(), listPublishedPosts()])
+      .then(([threadList, noteList, postList]) => {
         if (!alive) return;
         setThreads(threadList.slice(0, 4));
         setNotes(noteList.slice(0, 3));
+        setPosts(postList.slice(0, 5));
         setLoading(false);
       })
       .catch(() => {
@@ -176,6 +179,76 @@ export default function HomeActivity({ modes }: { modes: ModeChapters[] }) {
                     </span>
                   </span>
                 </a>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="card p-5 sm:p-6 lg:col-span-2">
+        <div className="mb-4 flex items-end justify-between gap-3">
+          <div>
+            <p className="eyebrow text-grass">Editorial Posts</p>
+            <h3 className="cn-title mt-1 text-xl text-ink">最新文章</h3>
+            <p className="mt-1 text-[13px] text-muted">由站方编辑部在后台撰写与发布的规则解读。</p>
+          </div>
+        </div>
+
+        {loading && (
+          <div className="space-y-4">
+            {[0, 1].map((item) => (
+              <div key={item} className="flex gap-3">
+                <span className="skeleton h-9 w-9 shrink-0 rounded-full" />
+                <div className="flex-1 space-y-2">
+                  <span className="skeleton block h-4 w-3/4" />
+                  <span className="skeleton block h-3 w-1/2" />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {!loading && posts.length === 0 && (
+          <p className="rounded-xl bg-mist px-4 py-6 text-center text-sm text-muted">
+            还没有发布文章，站方编辑正在赶稿中。
+          </p>
+        )}
+
+        {!loading && posts.length > 0 && (
+          <ul className="divide-y divide-line">
+            {posts.map((post) => (
+              <li key={post.id}>
+                <button
+                  type="button"
+                  className="group flex w-full gap-3 py-3.5 text-left first:pt-0 last:pb-0"
+                  onClick={() => setOpenPost(openPost?.id === post.id ? null : post)}
+                >
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-mist text-forest">
+                    <FileText size={16} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[15px] font-semibold text-ink transition-colors group-hover:text-grass">
+                      {post.title}
+                    </span>
+                    <span className="mt-1 line-clamp-2 block text-[13px] leading-relaxed text-muted">
+                      {post.summary || excerpt(post.body, 120)}
+                    </span>
+                    <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-muted">
+                      {post.pinned && <span className="chip chip-yellow !h-5 !text-[11px]">置顶</span>}
+                      <span>{post.authorName}</span>
+                      <span className="divider-dot" aria-hidden="true" />
+                      <span className="inline-flex items-center gap-1">
+                        <Clock size={12} />
+                        {timeAgo(post.publishedAt ?? post.updatedAt)}
+                      </span>
+                    </span>
+                  </span>
+                </button>
+                {openPost?.id === post.id && (
+                  <div className="border-t border-line pt-4">
+                    <MarkdownView markdown={post.body} />
+                  </div>
+                )}
               </li>
             ))}
           </ul>

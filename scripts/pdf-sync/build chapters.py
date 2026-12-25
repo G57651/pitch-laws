@@ -55,63 +55,131 @@ def image_block(image: dict) -> list:
 
 # Where the book prints each figure, expressed as (section number, paragraph index
 # inside that section) so the figure lands in the same place as on the printed page.
-FIGURE_ANCHORS = {
-    ('11', 1): {24: (3, 0), 26: (10, 4)},
-    ('11', 5): {40: (6, 0), 41: (6, 6)},
-    ('11', 6): {45: (6, 0), 46: (6, 8)},
-    ('11', 12): {59: (1, 4)},
-    ('futsal', 1): {17: (3, 0), 18: (3, 4), 23: (9, 4), 24: (10, 3)},
-    ('futsal', 8): {64: (2, 5)},
-    ('futsal', 12): {86: (2, 2)},
-    ('futsal', 13): {95: (2, 3), 99: (2, 12)},
-}
+def page_number(image: dict) -> int:
+    return int(str(image['page']).split('-')[0]) if str(image['page']).isdigit() else int(re.match(r'\d+', str(image['page'])).group())
 
 
-def build_section(mode: str, chapter: int, section: dict, images: list) -> str:
+def owner_section(sections: list, page_no: int, chapter_pages: list) -> int:
+    """Which section owns a figure/table printed on PDF page page_no."""
+    ordered = sorted(sections, key=lambda s: (s['page'], s['number']))
+    current = ordered[0]['number'] if ordered else 0
+    for idx, sec in enumerate(ordered):
+        start = sec['page']
+        end = ordered[idx + 1]['page'] if idx + 1 < len(ordered) else chapter_pages[1] + 1
+        if start <= page_no < end:
+            current = sec['number']
+            # stay on this section for remaining blocks on the same page boundary
+            break
+        current = sec['number']
+    return current
+
+
+def image_md(image: dict) -> str:
+    return '\n'.join([
+        f'![{image["caption"]}]({image["src"]})',
+        '',
+        f'> 原书插图 · {image["caption"]}（原书第 {image["page"]} 页）',
+    ])
+
+
+def table_md(table: dict) -> str:
+    def cell(v: str) -> str:
+        return v.replace('|', '\\|').replace('\n', ' ').strip()
+
+    lines = [
+        f'**{table["title"]}**',
+        '',
+        '| ' + ' | '.join(cell(h) for h in table['headers']) + ' |',
+        '| ' + ' | '.join('---' for _ in table['headers']) + ' |',
+    ]
+    for row in table['rows']:
+        padded = list(row) + [''] * (len(table['headers']) - len(row))
+        lines.append('| ' + ' | '.join(cell(v) for v in padded[:len(table['headers'])]) + ' |')
+    pages = table['pages']
+    label = f'{pages[0]}' if len(pages) == 1 else f'{pages[0]}–{pages[-1]}'
+    lines += ['', f'> 原书表格 · {table["title"]}（原书第 {label} 页）']
+    return '\n'.join(lines)
+
+
+def build_section(mode: str, chapter: int, section: dict, placements: dict) -> str:
     number = section['number']
     title = f'{number}. {section["title"]}' if number else section['title']
     slug = f'{mode}-c{chapter:02d}-s{number:02d}'
-    anchors = FIGURE_ANCHORS.get((mode, chapter), {})
-    by_position = {}
-    for image in images:
-        if image['page'] not in anchors:
-            continue
-        section_number, position = anchors[image['page']]
-        if section_number == number:
-            by_position[position] = image
+    items = placements.get(number, [])
     lines = [f'## {title} {{#{slug}}}', '']
-    paragraphs = [paragraph_to_md(p) for p in section['paragraphs']]
-    paragraphs = [line for line in paragraphs if line]
-    for index, line in enumerate(paragraphs):
-        lines.append(line)
-        lines.append('')
-        if index in by_position:
-            lines.extend(image_block(by_position[index]))
-    for position in sorted(by_position):
-        if position >= len(paragraphs):
-            lines.extend(image_block(by_position[position]))
+    emitted = set()
+    ordered = sorted(enumerate(items), key=lambda t: (t[1][0], t[1][1], t[0]))
+    for key, (pg, top, idx, md) in ordered:
+        if idx < 0:
+            lines.extend([md, ''])
+            emitted.add(key)
+    for i, paragraph in enumerate(section['paragraphs']):
+        line = paragraph_to_md(paragraph)
+        if line:
+            lines.append(line)
+            lines.append('')
+        for key, (pg, top, idx, md) in ordered:
+            if idx == i and key not in emitted:
+                lines.extend([md, ''])
+                emitted.add(key)
+    for key, (pg, top, idx, md) in ordered:
+        if key not in emitted:
+            lines.extend([md, ''])
     return '\n'.join(lines).rstrip()
 
 
-def build_figures_note(mode: str, chapter: int, images: list) -> str:
-    lines = [f'## 本章原书插图 {{#{mode}-c{chapter:02d}-figures}}', '']
-    if images:
-        lines.append('本章插图已按原书位置插入对应条款，图注与原书页码一并保留：')
-        lines.append('')
-        for image in images:
-            lines.append(f'- [{image["caption"]}](/figures/{mode}#law-{chapter}) · 原书第 {image["page"]} 页')
-        lines.append('')
+def collect_blocks(mode: str, chapter: int, sections: list, images: list, tables: list) -> dict:
+    chapter_pages = DATA[mode][str(chapter)]['pages']
+    placements = {}
+    for image in images:
+        page_no = int(re.match(r'\d+', str(image['page'])).group())
+        top = float(image.get('top', chapter_pages[0]))
+        owner, para_idx = locate_block(sections, page_no, top, chapter_pages)
+        placements.setdefault(owner, []).append((page_no, top, para_idx, image_md(image)))
+    for table in tables:
+        top = float(table.get('top', 377))
+        owner, para_idx = locate_block(sections, table['pages'][0], top, chapter_pages)
+        placements.setdefault(owner, []).append((table['pages'][0], top, para_idx, table_md(table)))
+    return placements
+
+
+def locate_block(sections: list, page_no: int, top: float, chapter_pages: list) -> tuple:
+    """Place a figure/table where it sits on its printed page: after the nearest
+    preceding paragraph on that same page, or at the start of the section owning
+    that page when the figure opens the page."""
+    # find section that owns this page (section whose range contains page_no)
+    owner = sections[0]['number'] if sections else 0
+    ordered = sections
+    for i, sec in enumerate(ordered):
+        start_p = sec['page']
+        end_p = ordered[i + 1]['page'] if i + 1 < len(ordered) else chapter_pages[1] + 1
+        if start_p <= page_no < end_p:
+            owner = sec['number']
+            break
     else:
-        lines.append('本章原书没有插图。')
-        lines.append('')
-    lines.extend([
-        '裁判员手势、助理裁判员信号、选位与实践指南等跨章节图示，已整理到独立图示页：',
-        '',
-        f'- [查看{"十一人制" if mode == "11" else "五人制"}原书图示](/figures/{mode})',
-        f'- [打开第 {chapter} 章条款对比](/compare?chapter={chapter})',
-        '',
-    ])
-    return '\n'.join(lines).rstrip()
+        # figure printed on the continuation page of a section that started earlier
+        for sec in ordered:
+            positions = sec.get('positions', [])
+            for p, _y in positions:
+                if p == page_no:
+                    owner = sec['number']
+                    break
+    sec = next((s for s in ordered if s['number'] == owner), ordered[0] if ordered else None)
+    if not sec:
+        return owner, -1
+    prev_idx = -1
+    for idx, (p, y) in enumerate(sec.get('positions', [])):
+        if p == page_no and y < top - 2:
+            prev_idx = idx
+    if prev_idx >= 0:
+        return owner, prev_idx
+    # figure opens the page -> put it before the first paragraph that lies on this page
+    first_on_page = -1
+    for idx, (p, _y) in enumerate(sec.get('positions', [])):
+        if p == page_no:
+            first_on_page = idx
+            break
+    return owner, (first_on_page - 1) if first_on_page > 0 else -1
 
 
 def strip_generated(body: str) -> str:
@@ -142,8 +210,10 @@ def main():
             title = TITLES[mode][chapter - 1]
             sections = DATA[mode][str(chapter)]['sections']
             chapter_images = DATA['images'][mode].get(str(chapter), [])
+            chapter_tables = DATA.get('tables', {}).get(mode, {}).get(str(chapter), [])
+            media_blocks = collect_blocks(mode, chapter, sections, chapter_images, chapter_tables)
             section_md = [
-                build_section(mode, chapter, section, chapter_images)
+                build_section(mode, chapter, section, media_blocks)
                 for section in sections
             ]
             book_md = '\n\n'.join([
@@ -152,8 +222,6 @@ def main():
                 f'以下条款摘自《{"足球规则 2026/27" if mode == "11" else "Futsal Laws of the Game 2026-27 中英对照"}》（原书 {"第 " + str(DATA[mode][str(chapter)]["pages"][0]) + "–" + str(DATA[mode][str(chapter)]["pages"][-1]) + " 页"}），文字与图片均取自刘乐译制、韩晓光审校的中文版本，仅用于学习交流。',
                 '',
                 *section_md,
-                '',
-                build_figures_note(mode, chapter, chapter_images),
             ])
             body = body.rstrip() + '\n\n' + book_md.rstrip() + '\n'
             path.write_text(f'---\n{header}\n---\n{body}', encoding='utf-8')

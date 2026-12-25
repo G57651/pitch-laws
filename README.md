@@ -24,7 +24,7 @@ npm run build
 
 线上站点默认使用 Cloudflare Pages Functions + D1：
 
-- 数据库迁移：`migrations/0001_init.sql`、`migrations/0002_username_auth.sql`、`migrations/0003_account_activity.sql`、`migrations/0004_blog_posts.sql`
+- 数据库迁移：`migrations/0001_init.sql`、`migrations/0002_username_auth.sql`、`migrations/0003_account_activity.sql`、`migrations/0004_blog_posts.sql`、`migrations/0005_chapter_overrides.sql`
 - Pages 绑定：`DB` → `lwas-db`
 - 配置：`wrangler.toml`
 - 注册只需用户名和密码，所有注册账号均为普通成员
@@ -35,8 +35,12 @@ npm run build
 - 五人制页面自动使用蓝色主题，十一人制保持绿色主题
 - 用户可在“我的主页 → 注销账号”自行永久注销，账号关联数据会被一并清理
 - 普通账号连续 90 天未登录或活跃会自动清理，管理员账号不参与自动清理（可通过 `ACCOUNT_RETENTION_DAYS` 调整）
-- 管理后台采用博客式后台：总览、文章、笔记、注册用户、讨论区与举报处理六个模块；管理员可撰写/发布/下线/删除文章，切换笔记公开状态，查看并删除注册用户
-- `/blog` 展示已发布文章，`/blog?id=<id>` 阅读正文（支持 Markdown）
+- 管理后台采用博客式后台：总览、文章、规则章节、笔记、注册用户、讨论与回复、举报处理七个模块
+  - 文章：撰写/发布/下线/删除（Markdown），发布后在首页「最新文章」展示
+  - 规则章节：直接编辑 34 个章节的 Markdown 正文（保存后章节页显示后台编辑版，可一键恢复原书内容）
+  - 注册用户：查看、按 90 天未登录筛选、删除
+  - 讨论与回复：编辑/隐藏/删除帖子与回复
+  - 笔记：切换公开/私有或删除
 
 `npm run dev` 默认使用浏览器本地演示模式；需要本地联调云端接口时：
 

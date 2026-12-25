@@ -124,6 +124,7 @@ export interface AdminOverview {
   reports: Report[];
   hiddenThreads: Thread[];
   hiddenComments: (Comment & { threadTitle: string })[];
+  editedChapters?: number;
 }
 
 export type PostStatus = 'draft' | 'published';
@@ -153,6 +154,19 @@ export interface PostInput {
   tags: string[];
   status: PostStatus;
   pinned: boolean;
+}
+
+export interface ChapterOverride {
+  mode: LawMode;
+  slug: string;
+  body: string;
+  updatedAt: string;
+}
+
+export interface ChapterOverrideInput {
+  mode: LawMode;
+  slug: string;
+  body: string;
 }
 
 export interface AdminUser {

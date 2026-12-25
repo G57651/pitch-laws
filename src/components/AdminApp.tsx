@@ -16,6 +16,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  ScrollText,
   Save,
   Search,
   Shield,
@@ -28,8 +29,10 @@ import {
 import { AuthProvider, useAuth } from './AuthProvider';
 import { Avatar, BackendBadge, DemoStrip, EmptyState, MarkdownView, Spinner } from './ui';
 import type {
+  Comment,
   AdminSummary,
   ContentStatus,
+  LawMode,
   ModeChapters,
   Post,
   PostInput,
@@ -41,15 +44,23 @@ import type {
 } from '@/lib/types';
 import {
   createPost,
+  deleteChapterOverride,
+  deleteComment,
+  deleteThread,
   deleteNoteByAdmin,
   deletePost,
   deleteUserByAdmin,
   getAdminOverview,
   isDemoMode,
+  listAdminChapterOverrides,
   listAdminPosts,
   listAdminNotes,
   listAdminUsers,
+  listComments,
   listThreads,
+  saveChapterOverride,
+  updateCommentByAdmin,
+  updateThreadByAdmin,
   resolveReport,
   setAdminNoteVisibility,
   setCommentStatus,
@@ -66,7 +77,7 @@ interface Notice {
   text: string;
 }
 
-type AdminTab = 'dashboard' | 'posts' | 'notes' | 'users' | 'threads' | 'reports';
+type AdminTab = 'dashboard' | 'posts' | 'chapters' | 'notes' | 'users' | 'threads' | 'reports';
 type ReportView = 'all' | 'open' | 'done';
 
 const EMPTY_POST: PostInput = {
@@ -82,9 +93,10 @@ const EMPTY_POST: PostInput = {
 const TABS: Array<{ key: AdminTab; label: string; Icon: typeof LayoutDashboard }> = [
   { key: 'dashboard', label: '总览', Icon: LayoutDashboard },
   { key: 'posts', label: '文章', Icon: FileText },
+  { key: 'chapters', label: '规则章节', Icon: ScrollText },
   { key: 'notes', label: '笔记', Icon: BookOpen },
   { key: 'users', label: '注册用户', Icon: Users },
-  { key: 'threads', label: '讨论区', Icon: MessageSquare },
+  { key: 'threads', label: '讨论与回复', Icon: MessageSquare },
   { key: 'reports', label: '举报', Icon: Flag },
 ];
 
@@ -242,6 +254,9 @@ function AdminInner({ modes }: { modes: ModeChapters[] }) {
         {tab === 'posts' && (
           <PostsTab runAction={runAction} actionKey={actionKey} notice={setNotice} />
         )}
+        {tab === 'chapters' && (
+          <ChaptersTab runAction={runAction} actionKey={actionKey} modes={modes} />
+        )}
         {tab === 'notes' && <NotesTab runAction={runAction} actionKey={actionKey} modes={modes} />}
         {tab === 'users' && (
           <UsersTab runAction={runAction} actionKey={actionKey} currentUserId={userId} />
@@ -393,6 +408,7 @@ function DashboardTab({ onJump }: { onJump: (tab: AdminTab) => void }) {
         <StatCard label="注册用户" value={summary?.users ?? 0} hint={`管理员 ${summary?.admins ?? 0} 人`} Icon={Users} tone="text-[#14532d] bg-[#eaf5ec]" onClick={() => onJump('users')} />
         <StatCard label="已发布文章" value={summary?.publishedPosts ?? 0} hint={`草稿 ${(summary?.posts ?? 0) - (summary?.publishedPosts ?? 0)} 篇`} Icon={FileText} tone="text-[#735509] bg-[#fdf3d2]" onClick={() => onJump('posts')} />
         <StatCard label="讨论帖" value={summary?.threads ?? 0} hint={`隐藏 ${summary?.hiddenThreads ?? 0} · 回复 ${summary?.comments ?? 0}`} Icon={MessageSquare} tone="text-[#0d5f55] bg-[#e3f4f1]" onClick={() => onJump('threads')} />
+        <StatCard label="章节编辑" value={overview.data?.editedChapters ?? 0} hint="后台已覆盖的章节数" Icon={ScrollText} tone="text-[#3d3358] bg-[#f1edf8]" onClick={() => onJump('chapters')} />
         <StatCard label="待处理举报" value={summary?.openReports ?? openReports.length} hint="点击处理" Icon={Flag} tone="text-[#8a5a0a] bg-[#fdf5e3]" onClick={() => onJump('reports')} />
       </div>
 
@@ -573,7 +589,7 @@ function PostsTab({
           <div>
             <h2 className="text-[16px] font-bold text-ink">{editing ? '编辑文章' : '写新文章'}</h2>
             <p className="mt-1 text-[12.5px] text-muted">
-              支持 Markdown 正文。发布后可在站点访问 <code className="rounded bg-mist px-1">/blog</code> 阅读。
+              支持 Markdown 正文。发布后文章会出现在首页「最新文章」卡片，并可在后台随时下线或删除。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -782,9 +798,9 @@ function PostsTab({
                       </button>
                     )}
                     {post.status === 'published' && (
-                      <a href={`/blog?id=${encodeURIComponent(post.id)}`} className="btn btn-ghost btn-sm" target="_blank" rel="noopener noreferrer">
+                      <a href="/" className="btn btn-ghost btn-sm" target="_blank" rel="noopener noreferrer">
                         <ExternalLink size={13} />
-                        查看
+                        首页查看
                       </a>
                     )}
                     <button
@@ -808,6 +824,273 @@ function PostsTab({
       </section>
     </div>
   );
+}
+
+/* ------------------------------------------------------------------ */
+/* 规则章节内容管理（博客式 CMS：直接管理各章正文）                       */
+/* ------------------------------------------------------------------ */
+
+interface ChaptersTabProps {
+  runAction: (key: string, task: () => Promise<void>, successText: string) => Promise<void>;
+  actionKey: string | null;
+  modes: ModeChapters[];
+}
+
+function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
+  const { data: overrides, loading, error, reload } = useAdminData(
+    () => listAdminChapterOverrides(),
+    [],
+  );
+  const [modeFilter, setModeFilter] = useState<'all' | '11' | 'futsal'>('all');
+  const [query, setQuery] = useState('');
+  const [editing, setEditing] = useState<{ mode: LawMode; slug: string } | null>(null);
+  const [draftBody, setDraftBody] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [preview, setPreview] = useState(false);
+  const busy = actionKey !== null;
+
+  const chapters = useMemo(() => {
+    const all = modes.flatMap((group) =>
+      group.chapters.map((chapter) => ({
+        mode: group.mode,
+        number: chapter.number,
+        slug: chapter.slug,
+        title: chapter.title,
+        summary: chapter.summary,
+        sections: chapter.sections.length,
+      })),
+    );
+    const keyword = query.trim().toLowerCase();
+    return all.filter((chapter) => {
+      if (modeFilter !== 'all' && chapter.mode !== modeFilter) return false;
+      if (!keyword) return true;
+      return `${chapter.title} ${chapter.slug} ${chapter.summary}`.toLowerCase().includes(keyword);
+    });
+  }, [modes, modeFilter, query]);
+
+  const overrideMap = useMemo(() => new Map((overrides ?? []).map((item) => [`${item.mode}:${item.slug}`, item])), [overrides]);
+  const overriddenCount = overrideMap.size;
+
+  const openDefault = async (chapter: { mode: '11' | 'futsal'; slug: string }) => {
+    const body = await fetchChapterMarkdown(chapter.mode, chapter.slug);
+    setEditing({ mode: chapter.mode, slug: chapter.slug });
+    setDraftBody(body);
+    setPreview(false);
+    setFormError('');
+    window.scrollTo({ top: 0 });
+  };
+
+  const save = async (restore: boolean) => {
+    if (!editing) return;
+    setSaving(true);
+    setFormError('');
+    const key = `chapter-${editing.mode}-${editing.slug}-${restore ? 'restore' : 'save'}`;
+    try {
+      if (restore || draftBody.trim().length < 10) {
+        await runAction(key, async () => {
+          await deleteChapterOverride(editing.mode, editing.slug);
+        }, '已恢复该章节的原始内容');
+      } else {
+        await runAction(key, async () => {
+          await saveChapterOverride({ mode: editing.mode, slug: editing.slug, body: draftBody });
+        }, '章节内容已保存，章节页将显示后台编辑版');
+      }
+      setEditing(null);
+      void reload();
+    } catch (err) {
+      setFormError(errorMessage(err, '保存失败，请稍后重试'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <section className="card p-5">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="text-[16px] font-bold text-ink">规则章节正文管理</h2>
+            <p className="mt-1 max-w-2xl text-[12.5px] leading-relaxed text-muted">
+              直接编辑 11 个章节（十一人制 / 五人制各 17 章）的 Markdown 正文，保存后章节页立即显示后台编辑版；「恢复原内容」可删掉修改、回到构建时的原书同步版本。
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="搜索章节标题…"
+              className="input h-9 w-48 text-[13px]"
+              aria-label="搜索章节"
+            />
+            {(['all', '11', 'futsal'] as const).map((key) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setModeFilter(key)}
+                className={`chip !h-9 px-3 text-[12.5px] ${modeFilter === key ? 'chip-teal' : ''}`}
+              >
+                {key === 'all' ? '全部赛制' : key === '11' ? '十一人制' : '五人制'}
+              </button>
+            ))}
+          </div>
+        </div>
+        {overriddenCount > 0 && (
+          <p className="mt-3 text-[12px] font-medium text-[#7a5210]">
+            当前有 {overriddenCount} 个章节正在使用后台编辑版内容。
+          </p>
+        )}
+      </section>
+
+      {editing && (
+        <section className="card p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-[15px] font-bold text-ink">
+                {editing.mode === '11' ? '十一人制' : '五人制'} · {findChapterLabel(modes, editing.mode, editing.slug)}
+              </h3>
+              <p className="mt-0.5 text-[12px] text-muted">
+                Markdown 正文；小节标题需写成 <code className="rounded bg-mist px-1">## 标题 {'{#11-c01-s01}'}</code> 形式以生成目录锚点。
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setPreview((value) => !value)} disabled={preview}>
+                {preview ? <X size={13} /> : <Eye size={13} />}
+                {preview ? '返回编辑' : '预览'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => void openDefault({ mode: editing.mode, slug: editing.slug })}
+              >
+                <RotateCcw size={13} />
+                载入原书内容
+              </button>
+            </div>
+          </div>
+
+          {preview ? (
+            <div className="law-article prose-user mt-4 rounded-xl border border-line p-5">
+              <MarkdownView markdown={draftBody} />
+            </div>
+          ) : (
+            <textarea
+              value={draftBody}
+              onChange={(event) => setDraftBody(event.target.value)}
+              rows={16}
+              spellCheck={false}
+              placeholder="该章节尚未保存过编辑，点击上方「载入原书内容」获取默认正文"
+              className="input mt-4 w-full resize-y font-mono text-[12.5px] leading-relaxed"
+            />
+          )}
+          {formError && <p className="mt-2 text-[12.5px] text-[#a3362d]">{formError}</p>}
+
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={saving || busy || preview}
+              onClick={() => void save(false)}
+            >
+              <Save size={13} />
+              {saving ? '保存中…' : '保存章节内容'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={saving || busy || preview}
+              onClick={() => void save(true)}
+            >
+              <RotateCcw size={13} />
+              恢复原内容
+            </button>
+            <a
+              href={`/laws/${editing.mode}/${editing.slug}/`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-ghost btn-sm"
+            >
+              <ExternalLink size={13} />
+              查看章节页
+            </a>
+          </div>
+        </section>
+      )}
+
+      <section className="card p-5">
+        <h2 className="text-[16px] font-bold text-ink">
+          全部章节 <span className="ml-1 text-[12px] font-normal text-muted">{chapters.length} / 34</span>
+        </h2>
+        {loading && !overrides ? (
+          <p className="mt-4 text-[13px] text-muted">正在加载…</p>
+        ) : (
+          <ul className="mt-4 divide-y divide-line">
+            {chapters.map((chapter) => {
+              const override = overrideMap.get(`${chapter.mode}:${chapter.slug}`);
+              return (
+                <li key={`${chapter.mode}-${chapter.slug}`} className="flex flex-wrap items-center gap-3 py-3">
+                  <span className="font-display w-9 shrink-0 text-[15px] font-bold text-muted">
+                    {String(chapter.number).padStart(2, '0')}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="truncate text-[14px] font-bold text-ink">{chapter.title}</p>
+                      <span className="chip !h-5 !text-[11px]">{chapter.mode === '11' ? '十一人制' : '五人制'}</span>
+                      <span className="text-[11.5px] text-muted">{chapter.sections} 个小节</span>
+                      {override ? (
+                        <span className="chip chip-teal !h-5 !text-[11px]">后台编辑版 · {formatDateTime(override.updatedAt)}</span>
+                      ) : (
+                        <span className="text-[11.5px] text-muted">原书内容</span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 truncate text-[12px] text-muted">{chapter.summary}</p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button type="button" className="btn btn-outline btn-sm" onClick={() => void openDefault(chapter)}>
+                      <Pencil size={13} />
+                      编辑
+                    </button>
+                    <a
+                      href={`/laws/${chapter.mode}/${chapter.slug}/`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-ghost btn-sm"
+                    >
+                      <ExternalLink size={13} />
+                      查看
+                    </a>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {error && !overrides && (
+          <ErrorCard message={error} onRetry={() => void reload()} />
+        )}
+      </section>
+    </div>
+  );
+}
+
+function findChapterLabel(modes: ModeChapters[], mode: LawMode, slug: string): string {
+  const group = modes.find((item) => item.mode === mode);
+  return group?.chapters.find((chapter) => chapter.slug === slug)?.title ?? slug;
+}
+
+let chapterSourceCache: Record<string, Record<string, { title: string; body: string }>> | null = null;
+
+async function fetchChapterMarkdown(mode: LawMode, slug: string): Promise<string> {
+  if (!chapterSourceCache) {
+    try {
+      const response = await fetch('/data/chapter-source.json');
+      chapterSourceCache = (await response.json()) as Record<string, Record<string, { title: string; body: string }>>;
+    } catch {
+      chapterSourceCache = {};
+    }
+  }
+  return chapterSourceCache?.[mode]?.[slug]?.body ?? '';
 }
 
 /* ------------------------------------------------------------------ */
@@ -1160,21 +1443,46 @@ function ThreadsTab({
   actionKey: string | null;
 }) {
   const [view, setView] = useState<'visible' | 'hidden' | 'all'>('all');
+  const [keyword, setKeyword] = useState('');
+  const [section, setSection] = useState<'threads' | 'comments'>('threads');
+  const [editingThread, setEditingThread] = useState<Thread | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editBody, setEditBody] = useState('');
+  const [editingComment, setEditingComment] = useState<Comment | null>(null);
+  const [editCommentBody, setEditCommentBody] = useState('');
   const { data, loading, error, reload } = useAdminData(
     () => listThreads({ includeHidden: true, sort: 'new' }),
     [],
   );
+  const threadComments = useAdminData(() => Promise.all((data ?? []).map((t) => listComments(t.id))), [data]);
+  const allComments = useMemo(() => {
+    const map = new Map<string, string>();
+    (data ?? []).forEach((thread, idx) => {
+      (threadComments.data?.[idx] ?? []).forEach((comment) => map.set(comment.id, thread.title));
+    });
+    return Array.from(map.entries()).flatMap(([id, title]) => {
+      const comment = (threadComments.data ?? []).flat().find((item) => item.id === id);
+      return comment ? [{ ...comment, threadTitle: title }] : [];
+    });
+  }, [data, threadComments.data]);
+
   const threads = useMemo(() => {
     const list = data ?? [];
     if (view === 'visible') return list.filter((thread) => thread.status === 'visible');
     if (view === 'hidden') return list.filter((thread) => thread.status === 'hidden');
     return list;
   }, [data, view]);
-  const [keyword, setKeyword] = useState('');
   const filtered = threads.filter((thread) => {
     if (!keyword.trim()) return true;
     const k = keyword.trim().toLowerCase();
     return `${thread.title} ${thread.body} ${thread.authorName}`.toLowerCase().includes(k);
+  });
+  const filteredComments = allComments.filter((comment) => {
+    if (view === 'visible' && comment.status !== 'visible') return false;
+    if (view === 'hidden' && comment.status !== 'hidden') return false;
+    if (!keyword.trim()) return true;
+    const k = keyword.trim().toLowerCase();
+    return `${comment.body} ${comment.authorName} ${comment.threadTitle}`.toLowerCase().includes(k);
   });
 
   const toggle = (thread: Thread) =>
@@ -1184,16 +1492,47 @@ function ThreadsTab({
       thread.status === 'visible' ? '帖子已隐藏，普通用户不可见' : '帖子已恢复显示',
     ).then(reload);
 
+  const toggleComment = (comment: Comment) =>
+    runAction(
+      `comment:${comment.id}`,
+      () => setCommentStatus(comment.id, comment.status === 'visible' ? 'hidden' : 'visible'),
+      comment.status === 'visible' ? '回复已隐藏' : '回复已恢复显示',
+    ).then(threadComments.reload);
+
+  const saveThread = () =>
+    editingThread &&
+    runAction(`thread-edit:${editingThread.id}`, async () => {
+      await updateThreadByAdmin(editingThread.id, { title: editTitle.trim(), body: editBody.trim() });
+    }, '帖子已更新').then(() => {
+      setEditingThread(null);
+      reload();
+    });
+
+  const saveComment = () =>
+    editingComment &&
+    runAction(`comment-edit:${editingComment.id}`, async () => {
+      await updateCommentByAdmin(editingComment.id, editCommentBody.trim());
+    }, '回复已更新').then(() => {
+      setEditingComment(null);
+      threadComments.reload();
+    });
+
   return (
     <div className="space-y-5">
       <section className="card p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="flex items-center gap-2 text-[16px] font-bold text-ink">
             <MessageSquare size={17} className="text-grass" aria-hidden="true" />
-            讨论帖
-            <span className="font-display text-[15px] font-semibold text-grass">{filtered.length}</span>
+            讨论与回复
+            <span className="font-display text-[15px] font-semibold text-grass">{threads.length + allComments.length}</span>
           </h2>
           <div className="flex flex-wrap items-center gap-1.5">
+            <button type="button" className={`tag-btn ${section === 'threads' ? 'is-active' : ''}`} onClick={() => setSection('threads')}>
+              讨论帖 {threads.length}
+            </button>
+            <button type="button" className={`tag-btn ${section === 'comments' ? 'is-active' : ''}`} onClick={() => setSection('comments')}>
+              回复 {allComments.length}
+            </button>
             {(
               [
                 ['all', '全部'],
@@ -1221,44 +1560,88 @@ function ThreadsTab({
           <div className="py-8"><Spinner label="正在加载讨论…" /></div>
         ) : error ? (
           <div className="notice notice-error mt-4" role="alert">{error}</div>
-        ) : filtered.length === 0 ? (
-          <EmptyState icon={<MessageSquare size={28} />} title="没有讨论帖" desc="讨论区还没有内容，或当前筛选没有结果。" />
+        ) : section === 'threads' ? (
+          filtered.length === 0 ? (
+            <EmptyState icon={<MessageSquare size={28} />} title="没有讨论帖" desc="讨论区还没有内容，或当前筛选没有结果。" />
+          ) : (
+            <ul className="mt-4 space-y-3">
+              {filtered.map((thread) => (
+                <li key={thread.id} className="rounded-xl border border-line bg-white p-4">
+                  <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted">
+                    <Avatar name={thread.authorName} seed={thread.userId} size="sm" />
+                    <span className="font-medium text-[#3f5348]">{thread.authorName}</span>
+                    <span className="divider-dot" aria-hidden="true" />
+                    <span>{timeAgo(thread.createdAt)}</span>
+                    <span className="divider-dot" aria-hidden="true" />
+                    <span className="inline-flex items-center gap-1"><MessageSquare size={11} />{thread.replyCount}</span>
+                    <span className="inline-flex items-center gap-1"><ThumbsUp size={11} />{thread.likeCount}</span>
+                    {thread.status === 'hidden' && <span className="chip chip-danger !h-5 !text-[11px]">已隐藏</span>}
+                    {thread.lawMode && (
+                      <span className="chip !h-5 !text-[11px]">{thread.lawMode === '11' ? '十一人制' : '五人制'}</span>
+                    )}
+                  </div>
+                  <p className="mt-2 text-[15px] font-bold leading-snug text-ink">{thread.title}</p>
+                  <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-muted">{excerpt(thread.body, 160)}</p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <a href={`/discussions?id=${encodeURIComponent(thread.id)}`} className="btn btn-outline btn-sm" target="_blank" rel="noopener noreferrer">
+                      <ExternalLink size={13} />
+                      查看原帖
+                    </a>
+                    <button type="button" className="btn btn-ghost btn-sm" disabled={actionKey !== null} onClick={() => {
+                      setEditingThread(thread); setEditTitle(thread.title); setEditBody(thread.body);
+                    }}>
+                      <Pencil size={13} />
+                      编辑
+                    </button>
+                    <button type="button" className="btn btn-ghost btn-sm" disabled={actionKey !== null} onClick={() => void toggle(thread)}>
+                      {thread.status === 'visible' ? <><EyeOff size={13} />隐藏</> : <><RotateCcw size={13} />恢复</>}
+                    </button>
+                    <button type="button" className="btn btn-ghost btn-sm text-[#a3362d]" disabled={actionKey !== null}
+                      onClick={() => {
+                        if (!window.confirm(`确定删除帖子《${thread.title}》及其全部回复？删除后无法恢复。`)) return;
+                        void runAction(`thread-del:${thread.id}`, () => deleteThread(thread.id), '帖子已删除').then(reload);
+                      }}>
+                      <Trash2 size={13} />
+                      删除
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : filteredComments.length === 0 ? (
+          <EmptyState icon={<MessageSquare size={28} />} title="没有回复" desc="讨论区还没有回复，或当前筛选没有结果。" />
         ) : (
           <ul className="mt-4 space-y-3">
-            {filtered.map((thread) => (
-              <li key={thread.id} className="rounded-xl border border-line bg-white p-4">
+            {filteredComments.map((comment) => (
+              <li key={comment.id} className="rounded-xl border border-line bg-white p-4">
                 <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted">
-                  <Avatar name={thread.authorName} seed={thread.userId} size="sm" />
-                  <span className="font-medium text-[#3f5348]">{thread.authorName}</span>
+                  <Avatar name={comment.authorName} seed={comment.userId} size="sm" />
+                  <span className="font-medium text-[#3f5348]">{comment.authorName}</span>
                   <span className="divider-dot" aria-hidden="true" />
-                  <span>{timeAgo(thread.createdAt)}</span>
+                  <span>{timeAgo(comment.createdAt)}</span>
                   <span className="divider-dot" aria-hidden="true" />
-                  <span className="inline-flex items-center gap-1"><MessageSquare size={11} />{thread.replyCount}</span>
-                  <span className="inline-flex items-center gap-1"><ThumbsUp size={11} />{thread.likeCount}</span>
-                  {thread.status === 'hidden' && <span className="chip chip-danger !h-5 !text-[11px]">已隐藏</span>}
-                  {thread.lawMode && (
-                    <span className="chip !h-5 !text-[11px]">{thread.lawMode === '11' ? '十一人制' : '五人制'}</span>
-                  )}
+                  <span className="truncate">所属帖子：{comment.threadTitle}</span>
+                  {comment.status === 'hidden' && <span className="chip chip-danger !h-5 !text-[11px]">已隐藏</span>}
                 </div>
-                <p className="mt-2 text-[15px] font-bold leading-snug text-ink">{thread.title}</p>
-                <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-muted">{excerpt(thread.body, 160)}</p>
+                <p className="mt-2 whitespace-pre-wrap text-[13.5px] leading-relaxed text-[#26362e]">{comment.body}</p>
                 <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <a href={`/discussions?id=${encodeURIComponent(thread.id)}`} className="btn btn-outline btn-sm" target="_blank" rel="noopener noreferrer">
-                    <ExternalLink size={13} />
-                    查看原帖
-                  </a>
-                  <button type="button" className="btn btn-ghost btn-sm" disabled={actionKey !== null} onClick={() => void toggle(thread)}>
-                    {thread.status === 'visible' ? (
-                      <>
-                        <EyeOff size={13} />
-                        隐藏
-                      </>
-                    ) : (
-                      <>
-                        <RotateCcw size={13} />
-                        恢复
-                      </>
-                    )}
+                  <button type="button" className="btn btn-ghost btn-sm" disabled={actionKey !== null} onClick={() => {
+                    setEditingComment(comment); setEditCommentBody(comment.body);
+                  }}>
+                    <Pencil size={13} />
+                    编辑
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" disabled={actionKey !== null} onClick={() => void toggleComment(comment)}>
+                    {comment.status === 'visible' ? <><EyeOff size={13} />隐藏</> : <><RotateCcw size={13} />恢复</>}
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm text-[#a3362d]" disabled={actionKey !== null}
+                    onClick={() => {
+                      if (!window.confirm('确定删除这条回复？删除后无法恢复。')) return;
+                      void runAction(`comment-del:${comment.id}`, () => deleteComment(comment.id), '回复已删除').then(threadComments.reload);
+                    }}>
+                    <Trash2 size={13} />
+                    删除
                   </button>
                 </div>
               </li>
@@ -1266,6 +1649,48 @@ function ThreadsTab({
           </ul>
         )}
       </section>
+
+      {editingThread && (
+        <section className="card p-5">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-[15px] font-bold text-ink">编辑讨论帖</h3>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditingThread(null)}><X size={13} />取消</button>
+          </div>
+          <div className="mt-3 space-y-3">
+            <div>
+              <label className="label" htmlFor="edit-thread-title">标题</label>
+              <input id="edit-thread-title" className="input" value={editTitle} maxLength={120} onChange={(e) => setEditTitle(e.target.value)} />
+            </div>
+            <div>
+              <label className="label" htmlFor="edit-thread-body">正文</label>
+              <textarea id="edit-thread-body" className="input min-h-[220px] resize-y" value={editBody} maxLength={10000} onChange={(e) => setEditBody(e.target.value)} />
+            </div>
+            <button type="button" className="btn btn-primary btn-sm" disabled={actionKey !== null} onClick={() => void saveThread()}>
+              <Save size={13} />
+              保存修改
+            </button>
+          </div>
+        </section>
+      )}
+
+      {editingComment && (
+        <section className="card p-5">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-[15px] font-bold text-ink">编辑回复</h3>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditingComment(null)}><X size={13} />取消</button>
+          </div>
+          <div className="mt-3 space-y-3">
+            <div>
+              <label className="label" htmlFor="edit-comment-body">回复正文</label>
+              <textarea id="edit-comment-body" className="input min-h-[160px] resize-y" value={editCommentBody} maxLength={2000} onChange={(e) => setEditCommentBody(e.target.value)} />
+            </div>
+            <button type="button" className="btn btn-primary btn-sm" disabled={actionKey !== null} onClick={() => void saveComment()}>
+              <Save size={13} />
+              保存修改
+            </button>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

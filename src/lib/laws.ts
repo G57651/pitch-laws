@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import matter from 'gray-matter';
-import { marked } from 'marked';
 import type {
   ChapterMeta,
   LawChapterFull,
@@ -11,9 +10,9 @@ import type {
   SearchEntry,
 } from './types';
 import { MODE_META } from './chapters';
+import { htmlToText, renderLawMarkdown, splitSections, renderLawSections } from './laws-render';
 
 const CONTENT_ROOT = path.join(process.cwd(), 'src', 'content', 'laws');
-const HEADING_RE = /^##\s+(.+?)\s*\{#([\w-]+)\}\s*$/;
 
 interface ParsedChapter {
   full: LawChapterFull;
@@ -21,94 +20,6 @@ interface ParsedChapter {
 }
 
 let cache: ParsedChapter[] | null = null;
-
-function decodeEntities(text: string): string {
-  return text
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&');
-}
-
-function htmlToText(html: string): string {
-  return decodeEntities(html.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function renderMarkdown(md: string): string {
-  return marked.parse(md, { gfm: true, breaks: false, async: false }) as string;
-}
-
-interface RawSection {
-  id: string;
-  title: string;
-  markdown: string;
-}
-
-function splitSections(body: string): { intro: string; sections: RawSection[] } {
-  const lines = body.replace(/\r\n/g, '\n').split('\n');
-  const sections: RawSection[] = [];
-  const introLines: string[] = [];
-  let current: RawSection | null = null;
-
-  for (const line of lines) {
-    const match = HEADING_RE.exec(line);
-    if (match) {
-      current = { id: match[2], title: match[1].trim(), markdown: '' };
-      sections.push(current);
-      continue;
-    }
-    if (current) current.markdown += `${line}\n`;
-    else introLines.push(line);
-  }
-
-  return { intro: introLines.join('\n').trim(), sections };
-}
-
-function renderSections(
-  intro: string,
-  sections: RawSection[],
-  mode: LawMode,
-  slug: string,
-): { html: string; plain: string } {
-  const parts: string[] = [];
-  const plainParts: string[] = [];
-
-  if (intro) {
-    const introHtml = renderMarkdown(intro);
-    parts.push(`<div class="law-intro">${introHtml}</div>`);
-    plainParts.push(htmlToText(introHtml));
-  }
-
-  for (const section of sections) {
-    const inner = renderMarkdown(section.markdown);
-    const safeId = section.id.replace(/[^\w-]/g, '');
-    const title = escapeHtml(section.title);
-    const noteHref = `/notes?law=${mode}&chapter=${encodeURIComponent(slug)}&section=${encodeURIComponent(safeId)}`;
-    parts.push(
-      `<section class="law-section" id="${safeId}" aria-labelledby="h-${safeId}">` +
-        `<h2 class="law-h2" id="h-${safeId}">` +
-        `<span class="law-h2-text">${title}</span>` +
-        `<a class="law-anchor" href="#${safeId}" aria-label="复制“${title}”小节的链接">#</a>` +
-        `<a class="law-note-link" href="${noteHref}" aria-label="为“${title}”小节记笔记">记这一节</a>` +
-        `</h2>` +
-        `<div class="law-section-body">${inner}</div>` +
-        `</section>`,
-    );
-    plainParts.push(`${section.title}。${htmlToText(inner)}`);
-  }
-
-  return { html: parts.join('\n'), plain: plainParts.join(' ') };
-}
 
 function loadAll(): ParsedChapter[] {
   if (cache) return cache;
@@ -126,7 +37,7 @@ function loadAll(): ParsedChapter[] {
       const slug = String(data.slug ?? file.replace(/\.md$/, ''));
       const { intro, sections } = splitSections(content);
       const toc: LawTocItem[] = sections.map((s) => ({ id: s.id, title: s.title }));
-      const { html, plain } = renderSections(intro, sections, mode, slug);
+      const { html, plain } = renderLawSections(intro, sections, mode, slug);
 
       const full: LawChapterFull = {
         mode,
@@ -249,13 +160,13 @@ export function getSearchIndex(): SearchEntry[] {
         sectionId: 'intro',
         sectionTitle: '导读',
         title: `${full.title} · 导读`,
-        excerpt: htmlToText(renderMarkdown(intro)).slice(0, 160),
+          excerpt: htmlToText(renderLawMarkdown(intro)).slice(0, 160),
         tags: full.tags,
         href: base,
       });
     }
     for (const section of sections) {
-      const text = htmlToText(renderMarkdown(section.markdown));
+      const text = htmlToText(renderLawMarkdown(section.markdown));
       entries.push({
         mode: full.mode,
         chapterSlug: full.slug,

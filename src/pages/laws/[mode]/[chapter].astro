@@ -14,7 +14,6 @@ import {
   ChevronRight,
   Clock,
   ExternalLink,
-  Images,
   Info,
   Lightbulb,
   MessageSquare,
@@ -44,8 +43,6 @@ const pageTitle = `${meta.label}第 ${chapter.number} 章 ${chapter.title}`;
 const noteHref = `/notes?law=${mode}&chapter=${encodeURIComponent(chapter.slug)}`;
 const discussHref = `/discussions?law=${mode}&chapter=${encodeURIComponent(chapter.slug)}`;
 const hubHref = `/laws/${mode}/`;
-const figuresHref = `/figures/${mode}`;
-const compareHref = `/compare?chapter=${chapter.number}`;
 ---
 
 <BaseLayout title={pageTitle} description={`${chapter.summary}（${meta.label} 2026/27 规则要点摘要）`}>
@@ -84,13 +81,16 @@ const compareHref = `/compare?chapter=${chapter.number}`;
           <span>{chapter.toc.length} 个小节</span>
           <span class="divider-dot" aria-hidden="true"></span>
           <span>更新于 {chapter.updatedAt || '2026-12-25'}</span>
+          <span class="hidden items-center gap-1 chip chip-on-dark !h-6" id="chapter-admin-edited" style="display: none">
+            后台编辑版已生效
+          </span>
           {chapter.newRules.length > 0 && (
             <span class="chip chip-yellow !h-6">
               <Sparkles size={12} />
               2026/27 新规 {chapter.newRules.length} 条
             </span>
           )}
-          <span class="chip chip-on-dark !h-6">内容状态：原书条款同步</span>
+          <span class="chip chip-on-dark !h-6" id="chapter-content-status">内容状态：原书条款同步</span>
         </div>
       </div>
     </div>
@@ -102,7 +102,7 @@ const compareHref = `/compare?chapter=${chapter.number}`;
       <aside class="hidden lg:col-start-1 lg:row-start-1 lg:block">
         <div class="sticky top-[88px]">
           <p class="eyebrow px-3 text-muted">本章目录</p>
-          <nav class="mt-3" aria-label="本章目录">
+          <nav class="mt-3" aria-label="本章目录" data-law-toc>
             {
               chapter.toc.map((item) => (
                 <a href={`#${item.id}`} class="toc-link rounded-r-lg" data-toc-link>
@@ -131,11 +131,11 @@ const compareHref = `/compare?chapter=${chapter.number}`;
           <summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-ink">
             <span class="inline-flex items-center gap-2">
               <span class="font-display text-[12px] font-semibold tracking-[0.14em] text-muted">TOC</span>
-              本章目录 · {chapter.toc.length} 个小节
+              本章目录 · <span data-law-toc-count>{chapter.toc.length}</span> 个小节
             </span>
             <ChevronDown size={16} className="text-muted" aria-hidden="true" />
           </summary>
-          <nav class="border-t border-line px-2 py-2" aria-label="本章目录（移动端）">
+          <nav class="border-t border-line px-2 py-2" aria-label="本章目录（移动端）" data-law-toc>
             {
               chapter.toc.map((item) => (
                 <a href={`#${item.id}`} class="toc-link rounded-r-lg" data-toc-link>
@@ -147,7 +147,7 @@ const compareHref = `/compare?chapter=${chapter.number}`;
         </details>
 
         <article class="card overflow-hidden">
-          <div id="law-article" class="law-article p-5 sm:p-8 lg:p-10" set:html={chapter.html} />
+          <div id="law-article" class="law-article p-5 sm:p-8 lg:p-10" set:html={chapter.html} data-law-mode={mode} data-law-slug={chapter.slug} />
         </article>
 
         <div class="mt-4 flex flex-wrap items-center gap-2 px-1">
@@ -249,22 +249,6 @@ const compareHref = `/compare?chapter=${chapter.number}`;
           )
         }
 
-        <section class="card p-5">
-          <div class="flex items-center gap-2">
-            <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-mist text-forest">
-              <Images size={15} aria-hidden="true" />
-            </span>
-            <h2 class="text-[14.5px] font-bold text-ink">原书图示</h2>
-          </div>
-          <p class="mt-3 text-[13px] leading-relaxed text-[#3b4e44]">
-            本章插图已按原书页面重新裁切；裁判手势、信号、选位与实践指南统一收录在独立图示页。
-          </p>
-          <a href={figuresHref} class="link-quiet mt-3 inline-flex items-center gap-1 text-[13px]">
-            查看{meta.label}全部原书图示
-            <ArrowRight size={13} />
-          </a>
-        </section>
-
         <section
           class={`rounded-2xl p-5 text-cream mood-${mode}`}
           style="background-color: var(--mood-bg-2)"
@@ -291,9 +275,6 @@ const compareHref = `/compare?chapter=${chapter.number}`;
           <p class="mt-1.5">
             本章条款与插图取自刘乐译制、韩晓光审校的 2026/27 中文规则书，仅用于学习交流。正式执裁、赛事组织与争议处理，请以官方规则原文及竞赛规程为准。
           </p>
-          <p class="mt-2">
-            想逐条对照两个赛制？<a href={compareHref} class="font-semibold text-grass hover:underline">打开本章条款对比</a>
-          </p>
           <a
             href={chapter.officialUrl}
             target="_blank"
@@ -313,57 +294,63 @@ const compareHref = `/compare?chapter=${chapter.number}`;
 </BaseLayout>
 
 <script>
+  import { applyChapterOverride } from '@/lib/chapter-override';
   const bar = document.getElementById('read-progress');
   const article = document.getElementById('law-article');
   const progressLabel = document.getElementById('toc-progress');
-  const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('[data-toc-link]'));
-
-  const seen = new Set<string>();
-  const sections: HTMLElement[] = [];
-  for (const link of links) {
-    const href = link.getAttribute('href') ?? '';
-    if (!href.startsWith('#') || seen.has(href)) continue;
-    const target = document.querySelector<HTMLElement>(href);
-    if (target) {
-      seen.add(href);
-      sections.push(target);
-    }
-  }
 
   let ticking = false;
 
-  const update = () => {
-    ticking = false;
-
-    if (article && bar) {
-      const rect = article.getBoundingClientRect();
-      const viewport = window.innerHeight;
-      const startOffset = viewport * 0.25;
-      const total = Math.max(rect.height - viewport * 0.6, 1);
-      const scrolled = Math.min(Math.max(startOffset - rect.top, 0), total);
-      const pct = Math.round((scrolled / total) * 100);
-      bar.style.width = `${pct}%`;
-      if (progressLabel) progressLabel.textContent = `${pct}%`;
-    }
-
-    let activeHref: string | null = sections.length ? `#${sections[0].id}` : null;
-    for (const section of sections) {
-      if (section.getBoundingClientRect().top <= 150) activeHref = `#${section.id}`;
-      else break;
-    }
+  const bindProgress = () => {
+    const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('[data-toc-link]'));
+    const seen = new Set<string>();
+    const sections: HTMLElement[] = [];
     for (const link of links) {
-      link.classList.toggle('is-active', link.getAttribute('href') === activeHref);
+      const href = link.getAttribute('href') ?? '';
+      if (!href.startsWith('#') || seen.has(href)) continue;
+      const target = document.querySelector<HTMLElement>(href);
+      if (target) {
+        seen.add(href);
+        sections.push(target);
+      }
     }
+
+    const update = () => {
+      ticking = false;
+
+      if (article && bar) {
+        const rect = article.getBoundingClientRect();
+        const viewport = window.innerHeight;
+        const startOffset = viewport * 0.25;
+        const total = Math.max(rect.height - viewport * 0.6, 1);
+        const scrolled = Math.min(Math.max(startOffset - rect.top, 0), total);
+        const pct = Math.round((scrolled / total) * 100);
+        bar.style.width = `${pct}%`;
+        if (progressLabel) progressLabel.textContent = `${pct}%`;
+      }
+
+      let activeHref: string | null = sections.length ? `#${sections[0].id}` : null;
+      for (const section of sections) {
+        if (section.getBoundingClientRect().top <= 150) activeHref = `#${section.id}`;
+        else break;
+      }
+      for (const link of links) {
+        link.classList.toggle('is-active', link.getAttribute('href') === activeHref);
+      }
+    };
+
+    const onScroll = () => {
+      if (!ticking) {
+        ticking = true;
+        window.requestAnimationFrame(update);
+      }
+    };
+
+    update();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
   };
 
-  const onScroll = () => {
-    if (!ticking) {
-      ticking = true;
-      window.requestAnimationFrame(update);
-    }
-  };
-
-  update();
-  window.addEventListener('scroll', onScroll, { passive: true });
-  window.addEventListener('resize', onScroll, { passive: true });
+  bindProgress();
+  if (article) void applyChapterOverride(article).then(() => bindProgress());
 </script>

@@ -228,6 +228,53 @@ create table if not exists public.reports (
 );
 
 create index if not exists reports_status_idx on public.reports (status, created_at desc);
+-- ----------------------------------------------------------------------------
+-- 博客文章：管理员在 /admin 撰写并管理，前台首页展示已发布文章
+-- ----------------------------------------------------------------------------
+create table if not exists public.posts (
+  id uuid primary key default gen_random_uuid(),
+  author_id uuid not null references public.profiles(id) on delete cascade,
+  title text not null check (char_length(title) between 2 and 140),
+  summary text not null default '' check (char_length(summary) <= 300),
+  body text not null check (char_length(body) between 1 and 40000),
+  cover_image text not null default '',
+  tags text not null default '[]',
+  status text not null default 'draft' check (status in ('draft', 'published')),
+  pinned boolean not null default false,
+  published_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists posts_status_idx on public.posts (status, pinned desc, published_at desc);
+create index if not exists posts_author_idx on public.posts (author_id, updated_at desc);
+
+-- 规则章节内容覆盖：管理员编辑章节正文后生效，删除覆盖恢复原内容
+create table if not exists public.chapters (
+  mode text not null check (mode in ('11', 'futsal')),
+  slug text not null,
+  body text not null check (char_length(body) >= 1),
+  updated_by uuid references public.profiles(id) on delete set null,
+  updated_at timestamptz not null default now(),
+  primary key (mode, slug)
+);
+
+drop policy if exists posts_select_published on public.posts;
+create policy posts_select_published on public.posts
+  for select using (status = 'published' or public.is_admin());
+
+drop policy if exists posts_admin_write on public.posts;
+create policy posts_admin_write on public.posts
+  for all using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists chapters_select_admin on public.chapters;
+create policy chapters_select_admin on public.chapters
+  for select using (public.is_admin());
+
+drop policy if exists chapters_admin_write on public.chapters;
+create policy chapters_admin_write on public.chapters
+  for all using (public.is_admin()) with check (public.is_admin());
+
 
 -- ----------------------------------------------------------------------------
 -- 计数同步触发器（definer 执行，不受 RLS 限制）
@@ -449,8 +496,8 @@ create policy reports_update_admin on public.reports
 -- 权限授予（RLS 生效前提下的显式授权）
 -- ----------------------------------------------------------------------------
 grant usage on schema public to anon, authenticated;
-grant select on public.profiles, public.notes, public.threads, public.comments, public.reactions to anon;
-grant select, insert, update, delete on public.profiles, public.notes, public.threads, public.comments, public.reactions, public.reports to authenticated;
+grant select on public.profiles, public.notes, public.threads, public.comments, public.reactions, public.posts to anon;
+grant select, insert, update, delete on public.profiles, public.notes, public.threads, public.comments, public.reactions, public.reports, public.posts, public.chapters to authenticated;
 grant execute on function public.is_admin() to anon, authenticated;
 
 -- ----------------------------------------------------------------------------

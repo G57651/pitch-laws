@@ -39,6 +39,7 @@ export interface DemoDB {
   reactions: DemoReaction[];
   reports: StoredReport[];
   posts?: StoredPost[];
+  chapterOverrides?: Record<string, { body: string; updatedAt: string }>;
   sessionUserId: string | null;
 }
 
