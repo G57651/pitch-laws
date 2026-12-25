@@ -486,7 +486,7 @@ export async function updateProfile(patch: { displayName?: string; bio?: string 
 
   if (backendMode === 'cloudflare') {
     const updated = await cloudflare.updateProfile({ displayName, bio });
-    cachedUser = updated;
+    notifyCloudAuth(updated);
     return updated;
   }
 
