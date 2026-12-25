@@ -392,17 +392,11 @@ async function currentViewer(db: D1Database, request: Request): Promise<UserRow 
 
 async function cleanupInactiveUsers(db: D1Database, options: { force?: boolean; retentionDays?: number } = {}): Promise<number> {
   const retentionDays = options.retentionDays && options.retentionDays > 0 ? options.retentionDays : ACCOUNT_RETENTION_DAYS;
+  const shouldMark = !options.force;
   if (!options.force) {
     const marker = await db.prepare(`SELECT value FROM app_meta WHERE key = 'inactive_cleanup_at'`).first<{ value: string }>();
     const lastRun = marker ? Date.parse(marker.value) : NaN;
     if (Number.isFinite(lastRun) && Date.now() - lastRun < CLEANUP_INTERVAL_MS) return 0;
-    await db
-      .prepare(
-        `INSERT INTO app_meta (key, value) VALUES ('inactive_cleanup_at', ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      )
-      .bind(new Date().toISOString())
-      .run();
   }
 
   const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
@@ -416,18 +410,28 @@ async function cleanupInactiveUsers(db: D1Database, options: { force?: boolean; 
     .bind(cutoff)
     .all<{ id: string }>();
   const ids = (rows.results ?? []).map((row) => row.id);
-  if (!ids.length) return 0;
-
-  for (const id of ids) {
-    await deleteUserCompletely(db, id);
+  if (ids.length) {
+    for (const id of ids) {
+      await deleteUserCompletely(db, id);
+    }
   }
-  await db
-    .prepare(
-      `INSERT INTO app_meta (key, value) VALUES ('last_cleanup_count', ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-    )
-    .bind(String(ids.length))
-    .run();
+  if (shouldMark) {
+    const now = new Date().toISOString();
+    await db
+      .prepare(
+        `INSERT INTO app_meta (key, value) VALUES ('inactive_cleanup_at', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .bind(now)
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO app_meta (key, value) VALUES ('last_cleanup_count', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .bind(String(ids.length))
+      .run();
+  }
   return ids.length;
 }
 
