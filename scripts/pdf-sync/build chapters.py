@@ -44,7 +44,16 @@ def split_frontmatter(raw: str):
     return match.group(1), match.group(2)
 
 
-def build_section(mode: str, chapter: int, section: dict, images: list) -> str:
+def image_block(image: dict) -> list:
+    return [
+        f'![{image["caption"]}]({image["src"]})',
+        '',
+        f'> 原书插图 · {image["caption"]}（原书第 {image["page"]} 页）',
+        '',
+    ]
+
+
+def build_section(mode: str, chapter: int, section: dict) -> str:
     number = section['number']
     title = f'{number}. {section["title"]}' if number else section['title']
     slug = f'{mode}-c{chapter:02d}-s{number:02d}'
@@ -54,56 +63,36 @@ def build_section(mode: str, chapter: int, section: dict, images: list) -> str:
         if line:
             lines.append(line)
             lines.append('')
-    for image in images:
-        lines.append(f'![{image["caption"]}]({image["src"]})')
-        lines.append('')
-        lines.append(f'> 原书插图 · {image["caption"]}（PDF 第 {image["page"]} 页）')
-        lines.append('')
     return '\n'.join(lines).rstrip()
 
 
-def build_extra_section(mode: str, chapter: int, title: str, anchor: str, images: list) -> str:
-    lines = [f'## {title} {{#{mode}-c{chapter:02d}-{anchor}}}', '']
-    for image in images:
-        lines.append(f'![{image["caption"]}]({image["src"]})')
+def build_figures_section(mode: str, chapter: int, images: list) -> str:
+    """Only the figures that belong to this chapter; shared signal/positioning plates live in /figures."""
+    lines = [f'## 本章原书插图 {{#{mode}-c{chapter:02d}-figures}}', '']
+    if images:
+        lines.append('插图均按原书页面重新裁切，保留图注与图例。')
         lines.append('')
-        lines.append(f'> 原书插图 · {image["caption"]}（PDF 第 {image["page"]} 页）')
+        for image in images:
+            lines.extend(image_block(image))
+    else:
+        lines.append('本章原书没有插图。')
         lines.append('')
-    lines.append('对照条款与详细判罚请见本页上方「原书条款全文」与下方「条款对比」。')
-    return '\n'.join(lines)
-
-
-def build_compare_section(mode: str, chapter: int) -> str:
-    own_sections = DATA['11'][str(chapter)]['sections']
-    other_sections = DATA['futsal'][str(chapter)]['sections']
-    rows = []
-    for section in own_sections:
-        if not section['number']:
-            continue
-        match = next((s for s in other_sections if s['number'] == section['number']), None)
-        own_excerpt = md_escape(' '.join(section['paragraphs'])[:120])
-        other_excerpt = md_escape(' '.join(match['paragraphs'])[:120]) if match else '—'
-        rows.append(f'| {section["number"]}. {md_escape(section["title"])} | {own_excerpt} | {other_excerpt} |')
-    if not rows:
-        rows.append('| — | 见「原书条款全文」 | 见五人制对应章节 |')
-    lines = [
-        f'## 十一人制 / 五人制条款对比 {{#{mode}-c{chapter:02d}-compare}}',
-        '',
-        f'把十一人制第 {chapter} 章《{TITLES["11"][chapter - 1]}》与五人制第 {chapter} 章《{TITLES["futsal"][chapter - 1]}》按条款序号并列对照。',
-        '',
-        '| 条款 | 十一人制（原书 2026/27） | 五人制（原书 2026/27） |',
-        '| --- | --- | --- |',
-    ]
-    lines.extend(rows)
     lines.extend([
+        '裁判员手势、助理裁判员信号、选位与实践指南等跨章节图示，已整理到独立图示页：',
         '',
-        f'> 完整逐条对照与关键字筛选：[打开条款对比页](/compare?chapter={chapter})',
-        '',
-        f'- [查看十一人制第 {chapter} 章《{TITLES["11"][chapter - 1]}》](/laws/11/{DATA["11"][str(chapter)]["slug"]}/)',
-        f'- [查看五人制第 {chapter} 章《{TITLES["futsal"][chapter - 1]}》](/laws/futsal/{DATA["futsal"][str(chapter)]["slug"]}/)',
+        f'- [查看{"十一人制" if mode == "11" else "五人制"}原书图示](/figures/{mode})',
+        f'- [打开第 {chapter} 章条款对比](/compare?chapter={chapter})',
         '',
     ])
-    return '\n'.join(lines)
+    return '\n'.join(lines).rstrip()
+
+
+def strip_generated(body: str) -> str:
+    """Drop anything appended by earlier runs so rebuilding is idempotent."""
+    marker = re.search(r'^## 原书条款全文 · 第 \d+ 章', body, re.M)
+    if marker:
+        body = body[:marker.start()]
+    return body.rstrip()
 
 
 def main():
@@ -121,32 +110,20 @@ def main():
                 header += f'\nbookPages: [{pages[0]}, {pages[-1]}]'
             body = body.replace('内容状态：摘要整理', '内容状态：原书条款同步')
             body = body.replace('本章为 2026/27 规则要点摘要整理，并非官方逐字译文。', '本章已同步 2026/27 规则书中文条款及原书插图。')
+            body = strip_generated(body)
 
             title = TITLES[mode][chapter - 1]
             sections = DATA[mode][str(chapter)]['sections']
-            images_by_page = {}
-            for item in DATA['images'][mode].get(str(chapter), []):
-                images_by_page.setdefault(item['page'], []).append(item)
-            section_md = []
-            for section in sections:
-                imgs = images_by_page.get(section['page'], [])
-                section_md.append(build_section(mode, chapter, section, imgs))
-            extra_images = DATA['images'][mode].get('guidelines' if mode == '11' else 'signals', [])
-            if extra_images:
-                section_md.append(build_extra_section(
-                    mode, chapter,
-                    '裁判员实践指南与官方信号图示' if mode == '11' else '裁判员与其他比赛官员信号图示',
-                    'figures', extra_images,
-                ))
-            compare_md = build_compare_section(mode, chapter)
+            chapter_images = DATA['images'][mode].get(str(chapter), [])
+            section_md = [build_section(mode, chapter, section) for section in sections]
             book_md = '\n\n'.join([
                 f'## 原书条款全文 · 第 {chapter} 章《{title}》 {{#{mode}-c{chapter:02d}-full}}',
                 '',
-                f'以下条款与插图摘自《{"足球规则 2026/27" if mode == "11" else "Futsal Laws of the Game 2026-27 中英对照"}》（原书 {"第 " + str(DATA[mode][str(chapter)]["pages"][0]) + "–" + str(DATA[mode][str(chapter)]["pages"][-1]) + " 页"}）。',
+                f'以下条款摘自《{"足球规则 2026/27" if mode == "11" else "Futsal Laws of the Game 2026-27 中英对照"}》（原书 {"第 " + str(DATA[mode][str(chapter)]["pages"][0]) + "–" + str(DATA[mode][str(chapter)]["pages"][-1]) + " 页"}），文字与图片均取自刘乐译制、韩晓光审校的中文版本，仅用于学习交流。',
                 '',
                 *section_md,
                 '',
-                compare_md,
+                build_figures_section(mode, chapter, chapter_images),
             ])
             body = body.rstrip() + '\n\n' + book_md.rstrip() + '\n'
             path.write_text(f'---\n{header}\n---\n{body}', encoding='utf-8')

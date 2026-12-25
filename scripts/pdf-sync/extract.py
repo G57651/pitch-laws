@@ -16,6 +16,15 @@ IMAGES.mkdir(parents=True, exist_ok=True)
 PDF11 = Path('/Users/a0629/Downloads/足球规则26-27.pdf')
 PDFFUTSAL = Path('/Users/a0629/Downloads/Futsal_Laws_of_the_Game_2026-27_中英对照.pdf')
 
+BOOK_BOTTOM = 548
+FIG_BOTTOM = 578
+FOOTER_TOP = 552
+
+PALE_YELLOW = (0.96, 0.97, 0.84)
+INNER_COLOR = (0.27, 0.44, 0.51)
+PALE_BLUE = (0.74, 0.89, 0.98)
+PITCH_BLUE = (0.0, 0.48, 0.76)
+
 SLUGS = {
     '11': [
         'the-field-of-play', 'the-ball', 'the-players', 'the-players-equipment',
@@ -56,12 +65,17 @@ RANGES = {
 DIAGRAM_PAGES = {
     '11': {
         1: [24, 26], 5: [40, 41], 6: [45, 46], 12: [59],
-        13: [66], 14: [70], 'guidelines': [108, 109, 110, 111, 116, 117, 118, 119],
     },
     'futsal': {
-        1: [17, 18, 23, 24], 5: [51], 8: [64], 12: [86, 87, 95, 103, 104],
-        13: [99], 14: [111], 'signals': [134, 135, 136, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147],
-        'positioning': [150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166],
+        1: [17, 18, 23, 24], 8: [64], 12: [86], 13: [95, 99],
+    },
+}
+
+FIGURES = {
+    '11': [108, 109, 110, 111, 116, 117, 118, 119],
+    'futsal': {
+        'signals': [134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147],
+        'positioning': list(range(150, 167)),
     },
 }
 
@@ -75,37 +89,30 @@ DIAGRAM_LABELS = {
         45: '助理裁判员标准旗示图示',
         46: '附加助理裁判员信号图示',
         59: '手球判罚示意图',
-        66: '任意球程序示意图',
-        70: '罚球点球程序示意图',
         106: '选位、移动与团队配合示意图',
         107: '助理裁判员与附加助理裁判员选位示意图',
-        108: '任意球选位示意图',
-        109: '进球/未进球选位示意图',
-        110: '守门员发球选位示意图',
-        111: '点球决胜选位示意图',
-        116: '越位判罚示意图（一）',
-        117: '越位判罚示意图（二）',
-        118: '越位判罚示意图（三）',
-        119: '越位判罚示意图（四）',
+        108: '裁判员与附加助理裁判员选位（一）',
+        109: '掷球门球选位',
+        110: '开球选位',
+        111: '罚球点球选位',
+        116: '越位判罚图示（一）',
+        117: '越位判罚图示（二）',
+        118: '越位判罚图示（三）',
+        119: '越位判罚图示（四）',
     },
     'futsal': {
         17: '五人制场地标线示意图',
         18: '五人制场地尺寸与测量示意图',
         23: '五人制球门尺寸示意图',
         24: '球门移动与进球判定示意图',
-        51: '视频支持（VS）流程示意图',
         64: '坠球位置示意图',
         86: '球门有人防守与无人防守示意图',
-        87: '累计犯规与减员示意图',
         95: '任意球站位示意图',
         99: '第6次累计犯规起的直接任意球（DFKSAF）示意图',
-        103: 'DFKSAF 汇总表',
-        104: 'DFKSAF 判罚结果示意图',
-        110: '罚球点球处理汇总表',
-        111: '罚球点球程序示意图',
         134: '裁判员与其他比赛官员信号（一）',
         135: '踢界外球与角球信号',
         136: '四秒计时信号',
+        137: '累计犯规与暂停信号',
         138: '累计犯规后有利信号',
         139: '累计犯规信号',
         140: '累计犯规编号信号（1–6）',
@@ -282,39 +289,270 @@ def extract_chapter(doc, mode, chapter):
 
 
 def crop_diagram(page, mode, pno):
-    w, h = page.rect.width, page.rect.height
     if mode == '11':
         if pno == 24:
-            return fitz.Rect(30, 65, 360, 468)
+            return fitz.Rect(25, 60, 370, 480)
         if pno == 26:
-            return fitz.Rect(440, 70, 830, 230)
+            return fitz.Rect(435, 55, 835, 548)
         if pno == 40:
-            return fitz.Rect(440, 62, 830, 360)
+            return fitz.Rect(445, 60, 825, 540)
         if pno == 41:
-            return fitz.Rect(440, 62, 830, 285)
-        if pno in (45, 46):
-            return fitz.Rect(440, 62, 830, 545)
-        if pno in (59, 66, 70):
-            return fitz.Rect(440, 70, 830, 545)
-        if pno in (106, 116, 117, 118, 119):
-            return fitz.Rect(440, 65, 810, 545)
-        return fitz.Rect(440, 65, 810, 545)
+            return fitz.Rect(445, 60, 825, 300)
+        if pno == 45:
+            return fitz.Rect(445, 60, 825, 545)
+        if pno == 46:
+            return fitz.Rect(15, 55, 405, 545)
+        if pno == 59:
+            return fitz.Rect(440, 60, 835, 548)
+        if 108 <= pno <= 111 or 116 <= pno <= 119:
+            return diagram_block(page, PALE_YELLOW, inner=False)
+        return fitz.Rect(440, 60, 825, 545)
     else:
-        if pno == 17:
-            return fitz.Rect(472, 197, 792, 390)
         if pno == 18:
-            return fitz.Rect(474, 160, 795, 345)
+            return fitz.Rect(470, 180, 798, 360)
         if pno == 23:
-            return fitz.Rect(478, 105, 790, 235)
+            return fitz.Rect(472, 100, 798, 410)
         if pno == 24:
-            return fitz.Rect(472, 215, 795, 355)
+            return fitz.Rect(470, 125, 795, 385)
+        if pno == 64:
+            return fitz.Rect(480, 384, 780, 498)
+        if pno == 86:
+            clip = fitz.Rect(470, 96, 722, 545)
+            bounds = _content_bounds(page, 520, FOOTER_TOP, 470, 770)
+            if bounds:
+                clip = fitz.Rect(clip.x0, clip.y0, max(clip.x1, min(bounds[2] + 4, 770)), min(bounds[3] + 4, FOOTER_TOP))
+            return clip
+        if pno == 95:
+            return fitz.Rect(504, 121, 764, 227)
         if pno == 99:
-            return fitz.Rect(472, 185, 795, 355)
+            return fitz.Rect(522, 380, 650, 504)
         if 134 <= pno <= 147:
-            return fitz.Rect(470, 65, 820, 535)
+            return fitz.Rect(462, 60, 798, signal_bottom(page))
         if 150 <= pno <= 166:
-            return fitz.Rect(470, 170, 820, 440)
-        return fitz.Rect(470, 55, 820, 550)
+            clip = diagram_block(page, PALE_BLUE, inner=False, x1=805)
+            right = clip.x1
+            for rect in _text_rects(page, clip.y0, min(clip.y1 + 10, FOOTER_TOP), 760, 805):
+                if rect.x1 < 805:
+                    right = max(right, rect.x1 + 3)
+            return fitz.Rect(clip.x0, clip.y0, min(right, 805), clip.y1)
+        return fitz.Rect(465, 60, 795, 540)
+
+
+def _is_fill(fill, target, tol=0.02):
+    return bool(fill) and all(abs(fill[i] - target[i]) < tol for i in range(3))
+
+
+def _diagram_boxes(page, color):
+    boxes = []
+    for drawing in page.get_drawings():
+        rect = drawing['rect']
+        fill = drawing.get('fill')
+        if not _is_fill(fill, color):
+            continue
+        if rect.width < 100 or rect.height < 70 or rect.width > 360:
+            continue
+        if rect.x1 <= 420:
+            continue
+        boxes.append(fitz.Rect(rect))
+    return boxes
+
+
+def _text_rects(page, top, bottom, x0=440, x1=815):
+    rects = []
+    for block in page.get_text('dict')['blocks']:
+        if block.get('type') != 0:
+            continue
+        for line in block['lines']:
+            if not ''.join(span['text'] for span in line['spans']).strip():
+                continue
+            rect = fitz.Rect(line['bbox'])
+            if rect.y0 > FOOTER_TOP:
+                continue
+            if rect.y1 <= top or rect.y0 >= bottom or rect.x1 <= x0 or rect.x0 >= x1:
+                continue
+            rects.append(rect)
+    return rects
+
+
+def _content_bounds(page, top, bottom, x0, x1):
+    """Union of glyph runs (text, images, vector fills/strokes) in a vertical band."""
+    found = [fitz.Rect(r) for r in _text_rects(page, top, bottom, x0, x1)]
+    data = page.get_text('rawdict')
+    for block in data['blocks']:
+        if block.get('type') != 0:
+            continue
+        for line in block['lines']:
+            for span in line['spans']:
+                for char in span['chars']:
+                    if not char['c'].strip():
+                        continue
+                    rect = fitz.Rect(char['bbox'])
+                    if rect.y0 > FOOTER_TOP:
+                        continue
+                    if rect.y1 > top and rect.y0 < bottom and rect.x0 > x0 and rect.x1 < x1:
+                        found.append(rect)
+    for image in page.get_image_info():
+        rect = fitz.Rect(image['bbox'])
+        if rect.y1 > top and rect.y0 < bottom and rect.x0 > x0 and rect.x1 < x1:
+            found.append(rect)
+    for drawing in page.get_drawings():
+        rect = fitz.Rect(drawing['rect'])
+        if rect.width > 400 or rect.height > 400:
+            continue
+        if rect.y1 > top and rect.y0 < bottom and rect.x0 > x0 and rect.x1 < x1:
+            found.append(rect)
+    if not found:
+        return None
+    return (
+        min(r.x0 for r in found),
+        min(r.y0 for r in found),
+        max(r.x1 for r in found),
+        max(r.y1 for r in found),
+    )
+
+
+SECTION_HEADING_RE = re.compile(r'^\d{1,2}[A-Z]?\s*[.、]\s*\S')
+
+
+def _section_heading(page, diagram_top, gap=34):
+    """A numbered section title that sits directly above the figure and belongs to it."""
+    best = None
+    for block in page.get_text('dict')['blocks']:
+        if block.get('type') != 0:
+            continue
+        for line in block['lines']:
+            text = ''.join(span['text'] for span in line['spans']).strip()
+            rect = fitz.Rect(line['bbox'])
+            if not (diagram_top - gap <= rect.y0 <= diagram_top + 4 and 460 < rect.x0 < 800):
+                continue
+            if not SECTION_HEADING_RE.match(text) or len(text) > 60:
+                continue
+            span = line['spans'][0]
+            heading_like = span['font'].startswith('Roag') or span['color'] == 0x91D3
+            if not heading_like:
+                continue
+            if best is None or rect.y0 < best:
+                best = rect.y0
+    if best is None:
+        return None
+    return max(0, best - 4)
+
+
+def _content_bounds_band(page, top, bottom, x0, x1, max_size=None):
+    """Like _content_bounds but only for glyphs up to max_size (to keep body prose out)."""
+    if max_size is None:
+        return _content_bounds(page, top, bottom, x0, x1)
+    found = []
+    for block in page.get_text('rawdict')['blocks']:
+        if block.get('type') != 0:
+            continue
+        for line in block['lines']:
+            for span in line['spans']:
+                if span['size'] > max_size:
+                    continue
+                for char in span['chars']:
+                    if not char['c'].strip():
+                        continue
+                    rect = fitz.Rect(char['bbox'])
+                    if rect.y0 > FOOTER_TOP:
+                        continue
+                    if rect.y1 > top and rect.y0 < bottom and rect.x0 > x0 and rect.x1 < x1:
+                        found.append(rect)
+    for image in page.get_image_info():
+        rect = fitz.Rect(image['bbox'])
+        if rect.y1 > top and rect.y0 < bottom and rect.x0 > x0 and rect.x1 < x1:
+            found.append(rect)
+    if not found:
+        return None
+    return (
+        min(r.x0 for r in found),
+        min(r.y0 for r in found),
+        max(r.x1 for r in found),
+        max(r.y1 for r in found),
+    )
+
+
+def diagram_block(page, color, inner=False, lead=2, pad=7, x0=468, x1=800, inner_color=INNER_COLOR):
+    """Crop a diagram together with its own labels and legend, but not surrounding prose."""
+    page_w, page_h = page.rect.width, page.rect.height
+    boxes = [b for b in _diagram_boxes(page, color) if x0 <= b.x0 <= x1]
+    if not boxes:
+        return fitz.Rect(440, 60, 815, BOOK_BOTTOM)
+    x0 = min(b.x0 for b in boxes)
+    x1 = max(b.x1 for b in boxes)
+    y0 = min(b.y0 for b in boxes)
+    y1 = max(b.y1 for b in boxes)
+    if inner:
+        inner_boxes = [b for b in _diagram_boxes(page, inner_color) if b.x0 >= x0 - 2 and b.x1 <= x1 + 2]
+        if inner_boxes:
+            x0 = min(x0, min(b.x0 for b in inner_boxes) - 4)
+            x1 = max(x1, max(b.x1 for b in inner_boxes) + 4)
+    top = y0 - lead
+    heading = _section_heading(page, y0)
+    if heading is not None:
+        top = heading
+    bands = []
+    for lower, upper in zip(boxes, boxes[1:]):
+        bands.append((lower.y1 + pad, upper.y0 - pad))
+    bands.append((y1 + pad, min(page_h, FIG_BOTTOM)))
+    bottom = y1 + pad
+    for band_top, band_bottom in bands:
+        bounds = _content_bounds_band(page, band_top, band_bottom, x0 - 2, x1 + 2, max_size=6.4)
+        if bounds and bounds[3] > bottom:
+            bottom = bounds[3] + pad
+    return fitz.Rect(
+        max(0, x0),
+        max(0, top),
+        min(page_w, x1),
+        min(page_h, bottom),
+    )
+
+
+def signal_bottom(page):
+    page_h = page.rect.height
+    low = 0.0
+    for drawing in page.get_drawings():
+        rect = fitz.Rect(drawing['rect'])
+        if rect.width > 400 or rect.height > 400:
+            continue
+        if rect.x0 > 462 and rect.x1 < 800 and rect.y1 > 520:
+            low = max(low, rect.y1)
+    for rect in _text_rects(page, 520, page_h, 462, 800):
+        if rect.y1 > 585:
+            continue
+        low = max(low, rect.y1)
+    return min(page_h, low + 12) if low else BOOK_BOTTOM
+
+
+def grow_around(page, clip, limit=26):
+    """Expand a clip edge by edge while the neighbouring strip still belongs to the figure."""
+    page_rect = page.rect
+    clip = fitz.Rect(clip)
+    for _ in range(limit):
+        grown = False
+        for side in ('top', 'bottom', 'left', 'right'):
+            if side == 'top':
+                strip = fitz.Rect(clip.x0, clip.y0 - 4, clip.x1, clip.y0)
+                target = fitz.Rect(clip.x0, clip.y0 - 4, clip.x1, clip.y1)
+            elif side == 'bottom':
+                strip = fitz.Rect(clip.x0, clip.y1, clip.x1, clip.y1 + 4)
+                target = fitz.Rect(clip.x0, clip.y0, clip.x1, clip.y1 + 4)
+            elif side == 'left':
+                strip = fitz.Rect(clip.x0 - 4, clip.y0, clip.x0, clip.y1)
+                target = fitz.Rect(clip.x0 - 4, clip.y0, clip.x1, clip.y1)
+            else:
+                strip = fitz.Rect(clip.x1, clip.y0, clip.x1 + 4, clip.y1)
+                target = fitz.Rect(clip.x0, clip.y0, clip.x1 + 4, clip.y1)
+            strip = strip & page_rect
+            if strip.is_empty:
+                continue
+            bounds = _content_bounds(page, strip.y0, strip.y1, strip.x0 - 0.5, strip.x1 + 0.5)
+            if bounds and bounds[3] <= FOOTER_TOP:
+                clip = target & page_rect
+                grown = True
+        if not grown or clip.height > limit * 6 or clip.width > limit * 8:
+            break
+    return clip
 
 
 def is_blank(img: Image.Image) -> bool:
@@ -323,34 +561,103 @@ def is_blank(img: Image.Image) -> bool:
     return all(hi - lo < 6 for lo, hi in extrema[:3])
 
 
+def trim_blue_frame(img: Image.Image, margin: int = 10) -> Image.Image:
+    """Keep only the blue pitch artwork, skipping the red border the source PDF draws around it."""
+    rgb = img.convert('RGB')
+    width, height = rgb.size
+    pixels = rgb.load()
+
+    def is_blue(x: int, y: int) -> bool:
+        r, g, b = pixels[x, y]
+        return abs(r - 0) < 60 and abs(g - 123) < 60 and abs(b - 194) < 60
+
+    rows = [sum(1 for x in range(0, width, 3) if is_blue(x, y)) for y in range(height)]
+    cols = [sum(1 for y in range(0, height, 3) if is_blue(x, y)) for x in range(width)]
+    row_hits = [y for y, n in enumerate(rows) if n > width / 3 * 0.5]
+    col_hits = [x for x, n in enumerate(cols) if n > height / 3 * 0.25]
+    if not row_hits or not col_hits:
+        return rgb
+    min_y, max_y = row_hits[0], row_hits[-1]
+    min_x, max_x = col_hits[0], col_hits[-1]
+    inset = 6
+    box = (
+        max(0, min_x + inset),
+        max(0, min_y + inset),
+        min(width, max_x - inset),
+        min(height, max_y - inset),
+    )
+    return rgb.crop(box)
+
+
 def extract_images():
-    catalog = {'11': {}, 'futsal': {}}
+    catalog = {
+        '11': {},
+        'futsal': {},
+        'figures': {'11': [], 'futsal': {'signals': [], 'positioning': []}},
+    }
     doc11 = fitz.open(PDF11)
     docf = fitz.open(PDFFUTSAL)
+    for old in list(IMAGES.glob('*.webp')) + list(IMAGES.glob('*.png')):
+        old.unlink(missing_ok=True)
+
+    def render_item(doc, mode, pno, clip):
+        page = doc[pno - 1]
+        if mode == 'futsal' and pno == 17:
+            for image_xref in page.get_images(full=True):
+                info = doc.extract_image(image_xref[0])
+                if info['width'] == 1300 and info['height'] == 769:
+                    tmp_path = IMAGES / f'{mode}-p{pno:03d}.png'
+                    out_path = IMAGES / f'{mode}-p{pno:03d}.webp'
+                    tmp_path.write_bytes(info['image'])
+                    img = trim_blue_frame(Image.open(tmp_path))
+                    img.save(out_path, 'WEBP', quality=92, method=6)
+                    tmp_path.unlink(missing_ok=True)
+                    return {
+                        'src': f'/book/{out_path.name}',
+                        'page': pno,
+                        'caption': DIAGRAM_LABELS[mode].get(pno, f'原书第 {pno} 页插图'),
+                        'width': img.width,
+                        'height': img.height,
+                    }
+        if clip is None:
+            clip = crop_diagram(page, mode, pno)
+        zoom = max(2.2, min(4.0, 1300 / max(clip.width, 1)))
+        pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=clip, alpha=False)
+        out_path = IMAGES / f'{mode}-p{pno:03d}.webp'
+        tmp_path = IMAGES / f'{mode}-p{pno:03d}.png'
+        pix.save(str(tmp_path))
+        img = Image.open(tmp_path)
+        if is_blank(img):
+            tmp_path.unlink(missing_ok=True)
+            return None
+        img.save(out_path, 'WEBP', quality=86, method=6)
+        tmp_path.unlink(missing_ok=True)
+        return {
+            'src': f'/book/{out_path.name}',
+            'page': pno,
+            'caption': DIAGRAM_LABELS[mode].get(pno, f'原书第 {pno} 页插图'),
+            'width': img.width,
+            'height': img.height,
+        }
+
     for mode, doc in [('11', doc11), ('futsal', docf)]:
         for target, pages in DIAGRAM_PAGES[mode].items():
             items = []
             for pno in pages:
-                page = doc[pno - 1]
-                clip = crop_diagram(page, mode, pno)
-                pix = page.get_pixmap(matrix=fitz.Matrix(2.2, 2.2), clip=clip, alpha=False)
-                out_path = IMAGES / f'{mode}-p{pno:03d}.webp'
-                tmp_path = IMAGES / f'{mode}-p{pno:03d}.png'
-                pix.save(str(tmp_path))
-                img = Image.open(tmp_path)
-                if is_blank(img):
-                    tmp_path.unlink(missing_ok=True)
-                    continue
-                img.save(out_path, 'WEBP', quality=86, method=6)
-                tmp_path.unlink(missing_ok=True)
-                items.append({
-                    'src': f'/book/{out_path.name}',
-                    'page': pno,
-                    'caption': DIAGRAM_LABELS[mode].get(pno, f'原书第 {pno} 页插图'),
-                    'width': img.width,
-                    'height': img.height,
-                })
+                item = render_item(doc, mode, pno, None)
+                if item:
+                    items.append(item)
             catalog[mode][str(target)] = items
+
+    for pno in FIGURES['11']:
+        item = render_item(doc11, '11', pno, None)
+        if item:
+            catalog['figures']['11'].append(item)
+    for group, pages in FIGURES['futsal'].items():
+        for pno in pages:
+            item = render_item(docf, 'futsal', pno, None)
+            if item:
+                catalog['figures']['futsal'][group].append(item)
     return catalog
 
 

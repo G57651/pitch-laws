@@ -8,13 +8,13 @@ import {
 import { MODE_META } from '@/lib/chapters';
 import type { LawMode } from '@/lib/types';
 import {
-  ArrowLeftRight,
   ArrowRight,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
   ExternalLink,
+  Images,
   Info,
   Lightbulb,
   MessageSquare,
@@ -39,14 +39,13 @@ const { prev, next } = getAdjacentChapters(mode, slug);
 
 const meta = MODE_META[mode];
 const isFutsal = mode === 'futsal';
-const otherMode: LawMode = isFutsal ? '11' : 'futsal';
-const otherMeta = MODE_META[otherMode];
-const otherChapter = getAllChapters(otherMode).find((c) => c.number === chapter.number) ?? null;
 
 const pageTitle = `${meta.label}第 ${chapter.number} 章 ${chapter.title}`;
 const noteHref = `/notes?law=${mode}&chapter=${encodeURIComponent(chapter.slug)}`;
 const discussHref = `/discussions?law=${mode}&chapter=${encodeURIComponent(chapter.slug)}`;
 const hubHref = `/laws/${mode}/`;
+const figuresHref = `/figures/${mode}`;
+const compareHref = `/compare?chapter=${chapter.number}`;
 ---
 
 <BaseLayout title={pageTitle} description={`${chapter.summary}（${meta.label} 2026/27 规则要点摘要）`}>
@@ -91,7 +90,7 @@ const hubHref = `/laws/${mode}/`;
               2026/27 新规 {chapter.newRules.length} 条
             </span>
           )}
-          <span class="chip chip-on-dark !h-6">内容状态：摘要整理</span>
+          <span class="chip chip-on-dark !h-6">内容状态：原书条款同步</span>
         </div>
       </div>
     </div>
@@ -253,22 +252,17 @@ const hubHref = `/laws/${mode}/`;
         <section class="card p-5">
           <div class="flex items-center gap-2">
             <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-mist text-forest">
-              <ArrowLeftRight size={15} aria-hidden="true" />
+              <Images size={15} aria-hidden="true" />
             </span>
-            <h2 class="text-[14.5px] font-bold text-ink">与{otherMeta.label}的区别</h2>
+            <h2 class="text-[14.5px] font-bold text-ink">原书图示</h2>
           </div>
-          <p class="mt-3 text-[13px] leading-relaxed text-[#3b4e44]">{chapter.compare}</p>
-          {
-            otherChapter && (
-              <a
-                href={`/laws/${otherMode}/${otherChapter.slug}/`}
-                class="link-quiet mt-3 inline-flex items-center gap-1 text-[13px]"
-              >
-                查看{otherMeta.label}第 {otherChapter.number} 章《{otherChapter.title}》
-                <ArrowRight size={13} />
-              </a>
-            )
-          }
+          <p class="mt-3 text-[13px] leading-relaxed text-[#3b4e44]">
+            本章插图已按原书页面重新裁切；裁判手势、信号、选位与实践指南统一收录在独立图示页。
+          </p>
+          <a href={figuresHref} class="link-quiet mt-3 inline-flex items-center gap-1 text-[13px]">
+            查看{meta.label}全部原书图示
+            <ArrowRight size={13} />
+          </a>
         </section>
 
         <section
@@ -295,7 +289,10 @@ const hubHref = `/laws/${mode}/`;
             内容说明
           </p>
           <p class="mt-1.5">
-            本章为 2026/27 规则要点摘要整理，并非官方逐字译文。正式执裁、赛事组织与争议处理，请以官方规则原文及竞赛规程为准。
+            本章条款与插图取自刘乐译制、韩晓光审校的 2026/27 中文规则书，仅用于学习交流。正式执裁、赛事组织与争议处理，请以官方规则原文及竞赛规程为准。
+          </p>
+          <p class="mt-2">
+            想逐条对照两个赛制？<a href={compareHref} class="font-semibold text-grass hover:underline">打开本章条款对比</a>
           </p>
           <a
             href={chapter.officialUrl}

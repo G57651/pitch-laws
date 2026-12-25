@@ -3838,15 +3838,15 @@
           "src": "/book/11-p024.webp",
           "page": 24,
           "caption": "十一人制比赛场地标线与尺寸示意图",
-          "width": 726,
-          "height": 887
+          "width": 1301,
+          "height": 1583
         },
         {
           "src": "/book/11-p026.webp",
           "page": 26,
           "caption": "球门尺寸与门柱位置示意图",
-          "width": 858,
-          "height": 352
+          "width": 1301,
+          "height": 1603
         }
       ],
       "5": [
@@ -3854,15 +3854,15 @@
           "src": "/book/11-p040.webp",
           "page": 40,
           "caption": "裁判员标准手势图示（一）",
-          "width": 858,
-          "height": 656
+          "width": 1301,
+          "height": 1643
         },
         {
           "src": "/book/11-p041.webp",
           "page": 41,
           "caption": "裁判员标准手势图示（二）",
-          "width": 858,
-          "height": 491
+          "width": 1301,
+          "height": 822
         }
       ],
       "6": [
@@ -3870,15 +3870,15 @@
           "src": "/book/11-p045.webp",
           "page": 45,
           "caption": "助理裁判员标准旗示图示",
-          "width": 858,
-          "height": 1063
+          "width": 1301,
+          "height": 1660
         },
         {
           "src": "/book/11-p046.webp",
           "page": 46,
           "caption": "附加助理裁判员信号图示",
-          "width": 858,
-          "height": 1063
+          "width": 1300,
+          "height": 1634
         }
       ],
       "12": [
@@ -3886,84 +3886,8 @@
           "src": "/book/11-p059.webp",
           "page": 59,
           "caption": "手球判罚示意图",
-          "width": 858,
-          "height": 1045
-        }
-      ],
-      "13": [
-        {
-          "src": "/book/11-p066.webp",
-          "page": 66,
-          "caption": "任意球程序示意图",
-          "width": 858,
-          "height": 1045
-        }
-      ],
-      "14": [
-        {
-          "src": "/book/11-p070.webp",
-          "page": 70,
-          "caption": "罚球点球程序示意图",
-          "width": 858,
-          "height": 1045
-        }
-      ],
-      "guidelines": [
-        {
-          "src": "/book/11-p108.webp",
-          "page": 108,
-          "caption": "任意球选位示意图",
-          "width": 814,
-          "height": 1056
-        },
-        {
-          "src": "/book/11-p109.webp",
-          "page": 109,
-          "caption": "进球/未进球选位示意图",
-          "width": 814,
-          "height": 1056
-        },
-        {
-          "src": "/book/11-p110.webp",
-          "page": 110,
-          "caption": "守门员发球选位示意图",
-          "width": 814,
-          "height": 1056
-        },
-        {
-          "src": "/book/11-p111.webp",
-          "page": 111,
-          "caption": "点球决胜选位示意图",
-          "width": 814,
-          "height": 1056
-        },
-        {
-          "src": "/book/11-p116.webp",
-          "page": 116,
-          "caption": "越位判罚示意图（一）",
-          "width": 814,
-          "height": 1056
-        },
-        {
-          "src": "/book/11-p117.webp",
-          "page": 117,
-          "caption": "越位判罚示意图（二）",
-          "width": 814,
-          "height": 1056
-        },
-        {
-          "src": "/book/11-p118.webp",
-          "page": 118,
-          "caption": "越位判罚示意图（三）",
-          "width": 814,
-          "height": 1056
-        },
-        {
-          "src": "/book/11-p119.webp",
-          "page": 119,
-          "caption": "越位判罚示意图（四）",
-          "width": 814,
-          "height": 1056
+          "width": 1301,
+          "height": 1607
         }
       ]
     },
@@ -3973,38 +3897,29 @@
           "src": "/book/futsal-p017.webp",
           "page": 17,
           "caption": "五人制场地标线示意图",
-          "width": 705,
-          "height": 425
+          "width": 1165,
+          "height": 575
         },
         {
           "src": "/book/futsal-p018.webp",
           "page": 18,
           "caption": "五人制场地尺寸与测量示意图",
-          "width": 707,
-          "height": 407
+          "width": 1301,
+          "height": 714
         },
         {
           "src": "/book/futsal-p023.webp",
           "page": 23,
           "caption": "五人制球门尺寸示意图",
-          "width": 687,
-          "height": 286
+          "width": 1301,
+          "height": 1237
         },
         {
           "src": "/book/futsal-p024.webp",
           "page": 24,
           "caption": "球门移动与进球判定示意图",
-          "width": 711,
-          "height": 308
-        }
-      ],
-      "5": [
-        {
-          "src": "/book/futsal-p051.webp",
-          "page": 51,
-          "caption": "视频支持（VS）流程示意图",
-          "width": 770,
-          "height": 1089
+          "width": 1300,
+          "height": 1040
         }
       ],
       "8": [
@@ -4012,8 +3927,8 @@
           "src": "/book/futsal-p064.webp",
           "page": 64,
           "caption": "坠球位置示意图",
-          "width": 770,
-          "height": 1089
+          "width": 1200,
+          "height": 456
         }
       ],
       "12": [
@@ -4021,270 +3936,309 @@
           "src": "/book/futsal-p086.webp",
           "page": 86,
           "caption": "球门有人防守与无人防守示意图",
-          "width": 770,
-          "height": 1089
-        },
-        {
-          "src": "/book/futsal-p087.webp",
-          "page": 87,
-          "caption": "累计犯规与减员示意图",
-          "width": 770,
-          "height": 1089
-        },
-        {
-          "src": "/book/futsal-p095.webp",
-          "page": 95,
-          "caption": "任意球站位示意图",
-          "width": 770,
-          "height": 1089
-        },
-        {
-          "src": "/book/futsal-p103.webp",
-          "page": 103,
-          "caption": "DFKSAF 汇总表",
-          "width": 770,
-          "height": 1089
-        },
-        {
-          "src": "/book/futsal-p104.webp",
-          "page": 104,
-          "caption": "DFKSAF 判罚结果示意图",
-          "width": 770,
-          "height": 1089
+          "width": 1008,
+          "height": 1814
         }
       ],
       "13": [
         {
+          "src": "/book/futsal-p095.webp",
+          "page": 95,
+          "caption": "任意球站位示意图",
+          "width": 1040,
+          "height": 424
+        },
+        {
           "src": "/book/futsal-p099.webp",
           "page": 99,
           "caption": "第6次累计犯规起的直接任意球（DFKSAF）示意图",
-          "width": 711,
-          "height": 374
-        }
-      ],
-      "14": [
-        {
-          "src": "/book/futsal-p111.webp",
-          "page": 111,
-          "caption": "罚球点球程序示意图",
-          "width": 770,
-          "height": 1089
-        }
-      ],
-      "signals": [
-        {
-          "src": "/book/futsal-p134.webp",
-          "page": 134,
-          "caption": "裁判员与其他比赛官员信号（一）",
-          "width": 770,
-          "height": 1034
-        },
-        {
-          "src": "/book/futsal-p135.webp",
-          "page": 135,
-          "caption": "踢界外球与角球信号",
-          "width": 770,
-          "height": 1034
-        },
-        {
-          "src": "/book/futsal-p136.webp",
-          "page": 136,
-          "caption": "四秒计时信号",
-          "width": 770,
-          "height": 1034
-        },
-        {
-          "src": "/book/futsal-p138.webp",
-          "page": 138,
-          "caption": "累计犯规后有利信号",
-          "width": 770,
-          "height": 1034
-        },
-        {
-          "src": "/book/futsal-p139.webp",
-          "page": 139,
-          "caption": "累计犯规信号",
-          "width": 770,
-          "height": 1034
-        },
-        {
-          "src": "/book/futsal-p140.webp",
-          "page": 140,
-          "caption": "累计犯规编号信号（1–6）",
-          "width": 770,
-          "height": 1034
-        },
-        {
-          "src": "/book/futsal-p141.webp",
-          "page": 141,
-          "caption": "累计犯规编号信号（7–12）",
-          "width": 770,
-          "height": 1034
-        },
-        {
-          "src": "/book/futsal-p142.webp",
-          "page": 142,
-          "caption": "累计犯规编号信号（13–17）",
-          "width": 770,
-          "height": 1034
-        },
-        {
-          "src": "/book/futsal-p143.webp",
-          "page": 143,
-          "caption": "累计犯规编号信号（18–30）",
-          "width": 770,
-          "height": 1034
-        },
-        {
-          "src": "/book/futsal-p144.webp",
-          "page": 144,
-          "caption": "累计犯规编号信号（31–84）",
-          "width": 770,
-          "height": 1034
-        },
-        {
-          "src": "/book/futsal-p145.webp",
-          "page": 145,
-          "caption": "自摆乌龙信号",
-          "width": 770,
-          "height": 1034
-        },
-        {
-          "src": "/book/futsal-p146.webp",
-          "page": 146,
-          "caption": "助理裁判员信号",
-          "width": 770,
-          "height": 1034
-        },
-        {
-          "src": "/book/futsal-p147.webp",
-          "page": 147,
-          "caption": "第四裁判员信号",
-          "width": 770,
-          "height": 1034
-        }
-      ],
-      "positioning": [
-        {
-          "src": "/book/futsal-p150.webp",
-          "page": 150,
-          "caption": "特定场景选位（一）",
-          "width": 770,
-          "height": 594
-        },
-        {
-          "src": "/book/futsal-p151.webp",
-          "page": 151,
-          "caption": "掷球门球选位",
-          "width": 770,
-          "height": 594
-        },
-        {
-          "src": "/book/futsal-p152.webp",
-          "page": 152,
-          "caption": "角球选位",
-          "width": 770,
-          "height": 594
-        },
-        {
-          "src": "/book/futsal-p153.webp",
-          "page": 153,
-          "caption": "任意球选位（一）",
-          "width": 770,
-          "height": 594
-        },
-        {
-          "src": "/book/futsal-p154.webp",
-          "page": 154,
-          "caption": "任意球选位（二）",
-          "width": 770,
-          "height": 594
-        },
-        {
-          "src": "/book/futsal-p155.webp",
-          "page": 155,
-          "caption": "罚球点球选位",
-          "width": 770,
-          "height": 594
-        },
-        {
-          "src": "/book/futsal-p156.webp",
-          "page": 156,
-          "caption": "10米 DFKSAF 选位",
-          "width": 770,
-          "height": 594
-        },
-        {
-          "src": "/book/futsal-p157.webp",
-          "page": 157,
-          "caption": "非10米 DFKSAF 选位（一）",
-          "width": 770,
-          "height": 594
-        },
-        {
-          "src": "/book/futsal-p158.webp",
-          "page": 158,
-          "caption": "非10米 DFKSAF 选位（二）",
-          "width": 770,
-          "height": 594
-        },
-        {
-          "src": "/book/futsal-p159.webp",
-          "page": 159,
-          "caption": "踢界外球选位（一）",
-          "width": 770,
-          "height": 594
-        },
-        {
-          "src": "/book/futsal-p160.webp",
-          "page": 160,
-          "caption": "踢界外球选位（二）",
-          "width": 770,
-          "height": 594
-        },
-        {
-          "src": "/book/futsal-p161.webp",
-          "page": 161,
-          "caption": "点球决胜选位（一）",
-          "width": 770,
-          "height": 594
-        },
-        {
-          "src": "/book/futsal-p162.webp",
-          "page": 162,
-          "caption": "点球决胜选位（二）",
-          "width": 770,
-          "height": 594
-        },
-        {
-          "src": "/book/futsal-p163.webp",
-          "page": 163,
-          "caption": "更换场地选位",
-          "width": 770,
-          "height": 594
-        },
-        {
-          "src": "/book/futsal-p164.webp",
-          "page": 164,
-          "caption": "裁判员与第三裁判员协作选位",
-          "width": 770,
-          "height": 594
-        },
-        {
-          "src": "/book/futsal-p165.webp",
-          "page": 165,
-          "caption": "裁判员与第三裁判员协作选位（二）",
-          "width": 770,
-          "height": 594
-        },
-        {
-          "src": "/book/futsal-p166.webp",
-          "page": 166,
-          "caption": "第三或第四裁判员选位",
-          "width": 770,
-          "height": 594
+          "width": 512,
+          "height": 496
         }
       ]
+    },
+    "figures": {
+      "11": [
+        {
+          "src": "/book/11-p108.webp",
+          "page": 108,
+          "caption": "裁判员与附加助理裁判员选位（一）",
+          "width": 1192,
+          "height": 1493
+        },
+        {
+          "src": "/book/11-p109.webp",
+          "page": 109,
+          "caption": "掷球门球选位",
+          "width": 1192,
+          "height": 1025
+        },
+        {
+          "src": "/book/11-p110.webp",
+          "page": 110,
+          "caption": "开球选位",
+          "width": 1190,
+          "height": 1493
+        },
+        {
+          "src": "/book/11-p111.webp",
+          "page": 111,
+          "caption": "罚球点球选位",
+          "width": 1192,
+          "height": 1561
+        },
+        {
+          "src": "/book/11-p116.webp",
+          "page": 116,
+          "caption": "越位判罚图示（一）",
+          "width": 1260,
+          "height": 1672
+        },
+        {
+          "src": "/book/11-p117.webp",
+          "page": 117,
+          "caption": "越位判罚图示（二）",
+          "width": 1260,
+          "height": 1571
+        },
+        {
+          "src": "/book/11-p118.webp",
+          "page": 118,
+          "caption": "越位判罚图示（三）",
+          "width": 1260,
+          "height": 1571
+        },
+        {
+          "src": "/book/11-p119.webp",
+          "page": 119,
+          "caption": "越位判罚图示（四）",
+          "width": 1260,
+          "height": 1571
+        }
+      ],
+      "futsal": {
+        "signals": [
+          {
+            "src": "/book/futsal-p134.webp",
+            "page": 134,
+            "caption": "裁判员与其他比赛官员信号（一）",
+            "width": 1301,
+            "height": 2072
+          },
+          {
+            "src": "/book/futsal-p135.webp",
+            "page": 135,
+            "caption": "踢界外球与角球信号",
+            "width": 1301,
+            "height": 2072
+          },
+          {
+            "src": "/book/futsal-p136.webp",
+            "page": 136,
+            "caption": "四秒计时信号",
+            "width": 1301,
+            "height": 2072
+          },
+          {
+            "src": "/book/futsal-p137.webp",
+            "page": 137,
+            "caption": "累计犯规与暂停信号",
+            "width": 1301,
+            "height": 2072
+          },
+          {
+            "src": "/book/futsal-p138.webp",
+            "page": 138,
+            "caption": "累计犯规后有利信号",
+            "width": 1301,
+            "height": 1840
+          },
+          {
+            "src": "/book/futsal-p139.webp",
+            "page": 139,
+            "caption": "累计犯规信号",
+            "width": 1301,
+            "height": 1880
+          },
+          {
+            "src": "/book/futsal-p140.webp",
+            "page": 140,
+            "caption": "累计犯规编号信号（1–6）",
+            "width": 1301,
+            "height": 2072
+          },
+          {
+            "src": "/book/futsal-p141.webp",
+            "page": 141,
+            "caption": "累计犯规编号信号（7–12）",
+            "width": 1301,
+            "height": 2072
+          },
+          {
+            "src": "/book/futsal-p142.webp",
+            "page": 142,
+            "caption": "累计犯规编号信号（13–17）",
+            "width": 1301,
+            "height": 2072
+          },
+          {
+            "src": "/book/futsal-p143.webp",
+            "page": 143,
+            "caption": "累计犯规编号信号（18–30）",
+            "width": 1301,
+            "height": 2072
+          },
+          {
+            "src": "/book/futsal-p144.webp",
+            "page": 144,
+            "caption": "累计犯规编号信号（31–84）",
+            "width": 1301,
+            "height": 2072
+          },
+          {
+            "src": "/book/futsal-p145.webp",
+            "page": 145,
+            "caption": "自摆乌龙信号",
+            "width": 1301,
+            "height": 2072
+          },
+          {
+            "src": "/book/futsal-p146.webp",
+            "page": 146,
+            "caption": "助理裁判员信号",
+            "width": 1301,
+            "height": 2072
+          },
+          {
+            "src": "/book/futsal-p147.webp",
+            "page": 147,
+            "caption": "第四裁判员信号",
+            "width": 1301,
+            "height": 2053
+          }
+        ],
+        "positioning": [
+          {
+            "src": "/book/futsal-p150.webp",
+            "page": 150,
+            "caption": "特定场景选位（一）",
+            "width": 1226,
+            "height": 738
+          },
+          {
+            "src": "/book/futsal-p151.webp",
+            "page": 151,
+            "caption": "掷球门球选位",
+            "width": 1226,
+            "height": 738
+          },
+          {
+            "src": "/book/futsal-p152.webp",
+            "page": 152,
+            "caption": "角球选位",
+            "width": 1226,
+            "height": 1592
+          },
+          {
+            "src": "/book/futsal-p153.webp",
+            "page": 153,
+            "caption": "任意球选位（一）",
+            "width": 1226,
+            "height": 1571
+          },
+          {
+            "src": "/book/futsal-p154.webp",
+            "page": 154,
+            "caption": "任意球选位（二）",
+            "width": 1226,
+            "height": 1668
+          },
+          {
+            "src": "/book/futsal-p155.webp",
+            "page": 155,
+            "caption": "罚球点球选位",
+            "width": 1226,
+            "height": 738
+          },
+          {
+            "src": "/book/futsal-p156.webp",
+            "page": 156,
+            "caption": "10米 DFKSAF 选位",
+            "width": 1226,
+            "height": 738
+          },
+          {
+            "src": "/book/futsal-p157.webp",
+            "page": 157,
+            "caption": "非10米 DFKSAF 选位（一）",
+            "width": 1226,
+            "height": 738
+          },
+          {
+            "src": "/book/futsal-p158.webp",
+            "page": 158,
+            "caption": "非10米 DFKSAF 选位（二）",
+            "width": 1226,
+            "height": 1643
+          },
+          {
+            "src": "/book/futsal-p159.webp",
+            "page": 159,
+            "caption": "踢界外球选位（一）",
+            "width": 1226,
+            "height": 1654
+          },
+          {
+            "src": "/book/futsal-p160.webp",
+            "page": 160,
+            "caption": "踢界外球选位（二）",
+            "width": 1233,
+            "height": 2057
+          },
+          {
+            "src": "/book/futsal-p161.webp",
+            "page": 161,
+            "caption": "点球决胜选位（一）",
+            "width": 1245,
+            "height": 738
+          },
+          {
+            "src": "/book/futsal-p162.webp",
+            "page": 162,
+            "caption": "点球决胜选位（二）",
+            "width": 1270,
+            "height": 739
+          },
+          {
+            "src": "/book/futsal-p163.webp",
+            "page": 163,
+            "caption": "更换场地选位",
+            "width": 1226,
+            "height": 738
+          },
+          {
+            "src": "/book/futsal-p164.webp",
+            "page": 164,
+            "caption": "裁判员与第三裁判员协作选位",
+            "width": 1226,
+            "height": 1597
+          },
+          {
+            "src": "/book/futsal-p165.webp",
+            "page": 165,
+            "caption": "裁判员与第三裁判员协作选位（二）",
+            "width": 1230,
+            "height": 1637
+          },
+          {
+            "src": "/book/futsal-p166.webp",
+            "page": 166,
+            "caption": "第三或第四裁判员选位",
+            "width": 1248,
+            "height": 738
+          }
+        ]
+      }
     }
   }
 }

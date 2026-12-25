@@ -3,7 +3,8 @@ import BaseLayout from '@/layouts/BaseLayout.astro';
 import LawMap from '@/components/LawMap';
 import { getAllChapters, getChaptersForClient } from '@/lib/laws';
 import { MODE_META, isLawMode } from '@/lib/chapters';
-import { ArrowLeftRight, ArrowRight, BookOpen, ChevronRight, Clock, ExternalLink, Sparkles } from 'lucide-react';
+import { getFigureCount } from '@/lib/figures';
+import { ArrowLeftRight, ArrowRight, BookOpen, ChevronRight, Clock, ExternalLink, Images } from 'lucide-react';
 
 export function getStaticPaths() {
   return [{ params: { mode: '11' } }, { params: { mode: 'futsal' } }];
@@ -31,16 +32,7 @@ const keywords = isFutsal
   ? ['20 分钟净时', '5 人制', '无越位', '4 秒发球', '累计犯规 10 米无墙', '无限换人']
   : ['45 分钟毛时', '11 人制', '越位三要素', '手球判断', '换人 10 秒', '5 秒倒计时'];
 
-const comparisonRows = [
-  ['场上人数', '每队最多 11 人（含 1 名守门员）；少于 7 人不得开始或继续', '每队 5 人（含 1 名守门员）；少于 3 人不得开始或继续'],
-  ['比赛时间', '上下半场各 45 分钟（毛时），由裁判员补时', '上下半场各 20 分钟净比赛时间，计时员停表；每队每半场 1 次 1 分钟暂停'],
-  ['越位', '有越位；位置 + 触球 + 参与比赛三步判断', '没有越位'],
-  ['换人', '名额与换人机会由竞赛规程规定；被罚令出场者不能替换', '换人次数不限、可回换；被罚令出场者球队少一人作战 2 分钟'],
-  ['界外球 / 球门球', '掷界外球、球门球采用 5 秒可视倒计时（2026/27）', '踢界外球、球门球、角球、任意球与门将控球须在 4 秒内发出'],
-  ['任意球人墙距离', '9.15 米', '5 米；每半场第 6 次累计犯规起为 10 米无墙直接任意球（4 秒内直接射门）'],
-  ['罚球点球', '距球门线 11 米', '距球门线 6 米；不计入累计犯规'],
-  ['纪律处罚', '红牌后球队永久少一人', '红牌后少一人 2 分钟；视频支持由主教练挑战，每队每半场 1 次'],
-];
+const figureCount = getFigureCount(mode);
 ---
 
 <BaseLayout title={pageTitle} description={pageDesc}>
@@ -107,7 +99,7 @@ const comparisonRows = [
           <div class="mt-4 border-t border-cream/12 pt-4 text-[12.5px] leading-relaxed text-cream/60">
             <p>
               当前内容状态：
-              <strong class="font-semibold text-cream/85">要点摘要（summary）</strong>
+              <strong class="font-semibold text-cream/85">原书条款同步</strong>
               ，共整理 {newRuleCount} 条 2026/27 新规要点。正式执裁请以官方规则原文与竞赛规程为准。
             </p>
             <a
@@ -137,7 +129,7 @@ const comparisonRows = [
           <p class="eyebrow text-grass">All Chapters</p>
           <h2 class="cn-title mt-2 text-2xl text-ink sm:text-[28px]">{meta.label} · 17 章目录</h2>
           <p class="mt-2 text-sm text-muted">
-            每章包含要点提炼、与另一赛制的对比，以及涉及 2026/27 新规的专门标注。
+            每章包含原书条款全文、本章插图，以及涉及 2026/27 新规的专门标注。
           </p>
         </div>
         <a href={`/laws/${mode}/${chapters[0]?.slug ?? ''}/`} class="btn btn-outline btn-sm">
@@ -195,56 +187,42 @@ const comparisonRows = [
 
   <section class="shell py-12 sm:py-14">
     <div class="mb-6 max-w-2xl">
-      <p class="eyebrow text-grass">Quick Compare</p>
-      <h2 class="cn-title mt-2 text-2xl text-ink sm:text-[28px]">十一人制 vs 五人制：最容易混淆的差异</h2>
+      <p class="eyebrow text-grass">Explore</p>
+      <h2 class="cn-title mt-2 text-2xl text-ink sm:text-[28px]">原书图示与条款对比</h2>
       <p class="mt-2 text-sm leading-relaxed text-muted">
-        用一张表把两套规则的核心差异对齐。每一章详情页的右侧也会给出该章的两赛制对比。
+        条款对比集中在独立页面，章节页只保留本章条款与本章插图；裁判手势、信号与选位等跨章节图示收录在「原书图示」。
       </p>
     </div>
 
-    <div class="card overflow-hidden">
-      <div class="overflow-x-auto">
-        <table class="w-full min-w-[720px] border-collapse text-left text-[13.5px]">
-          <thead>
-            <tr class="border-b border-line bg-[#f8f9f5] text-[12.5px]">
-              <th scope="col" class="w-[150px] px-5 py-3.5 font-semibold text-muted">对比项</th>
-              <th scope="col" class="px-5 py-3.5">
-                <span class="inline-flex items-center gap-2 font-bold text-ink">
-                  <span class="h-2 w-2 rounded-full bg-card-yellow" aria-hidden="true" />
-                  十一人制
-                </span>
-              </th>
-              <th scope="col" class="px-5 py-3.5">
-                <span class="inline-flex items-center gap-2 font-bold text-ink">
-                  <span class="h-2 w-2 rounded-full bg-court-teal" aria-hidden="true" />
-                  五人制
-                </span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {
-              comparisonRows.map(([label, eleven, futsal]) => (
-                <tr class="border-b border-line last:border-b-0 align-top">
-                  <th scope="row" class="px-5 py-3.5 font-semibold text-ink">{label}</th>
-                  <td class="px-5 py-3.5 leading-relaxed text-[#41534a]">{eleven}</td>
-                  <td class="px-5 py-3.5 leading-relaxed text-[#41534a]">{futsal}</td>
-                </tr>
-              ))
-            }
-          </tbody>
-        </table>
-      </div>
-    </div>
+    <div class="grid gap-4 md:grid-cols-2">
+      <a href={`/figures/${mode}`} class="card group flex flex-col gap-3 p-5 transition-colors hover:border-grass/50 sm:p-6">
+        <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-mist text-forest">
+          <Images size={18} aria-hidden="true" />
+        </span>
+        <span class="text-[16px] font-bold text-ink">原书图示 · 共 {figureCount} 张</span>
+        <span class="text-[13px] leading-relaxed text-muted">
+          {isFutsal
+            ? '场地、球门、坠球与任意球示意图，加上裁判信号与全部选位图，按原书页面完整展示。'
+            : '场地、球门、裁判手势与手球判罚示意图，加上比赛官员实践指南与越位判罚图。'}
+        </span>
+        <span class="mt-auto inline-flex items-center gap-1 text-[13px] font-semibold text-grass">
+          查看原书图示
+          <ArrowRight size={14} className="transition-transform group-hover:translate-x-0.5" />
+        </span>
+      </a>
 
-    <div class="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-mist px-5 py-4 text-[13px] text-muted">
-      <p class="flex items-start gap-2">
-        <Sparkles size={15} className="mt-0.5 shrink-0 text-grass" aria-hidden="true" />
-        想对比具体条款？可以打开两章一起看，或把疑问发到讨论区，通常很快就会有裁判或教练回复。
-      </p>
-      <a href={`/discussions?law=${mode}`} class="btn btn-primary btn-sm">
-        进入{meta.label}讨论
-        <ArrowRight size={14} />
+      <a href="/compare" class="card group flex flex-col gap-3 p-5 transition-colors hover:border-grass/50 sm:p-6">
+        <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-mist text-forest">
+          <ArrowLeftRight size={18} aria-hidden="true" />
+        </span>
+        <span class="text-[16px] font-bold text-ink">条款对比 · 双栏并排</span>
+        <span class="text-[13px] leading-relaxed text-muted">
+          按章节与条款序号把两套规则并排对照，支持关键词筛选，覆盖全部 17 章。
+        </span>
+        <span class="mt-auto inline-flex items-center gap-1 text-[13px] font-semibold text-grass">
+          打开条款对比
+          <ArrowRight size={14} className="transition-transform group-hover:translate-x-0.5" />
+        </span>
       </a>
     </div>
   </section>

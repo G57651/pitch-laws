@@ -4,20 +4,27 @@ import UserMenu from './UserMenu';
 
 const pathname = Astro.url.pathname;
 const isFutsal = pathname.startsWith('/laws/futsal');
+const isFigures = pathname.startsWith('/figures');
 const navItems = [
   { key: 'home', label: '首页', href: '/', active: pathname === '/' || pathname === '/index.html' },
   {
     key: '11',
     label: '十一人制',
     href: '/laws/11/',
-    active: pathname.startsWith('/laws/11'),
+    active: pathname.startsWith('/laws/11') || pathname === '/figures/11',
   },
   {
     key: 'futsal',
     label: '五人制',
     href: '/laws/futsal/',
-    active: isFutsal,
+    active: isFutsal || pathname === '/figures/futsal',
     futsal: true,
+  },
+  {
+    key: 'figures',
+    label: '原书图示',
+    href: isFutsal || pathname === '/figures/futsal' ? '/figures/futsal' : '/figures/11',
+    active: isFigures,
   },
   { key: 'discussions', label: '讨论区', href: '/discussions', active: pathname.startsWith('/discussions') },
   { key: 'notes', label: '学习笔记', href: '/notes', active: pathname.startsWith('/notes') },
