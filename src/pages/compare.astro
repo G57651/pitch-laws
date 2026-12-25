@@ -1,0 +1,185 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import { getAllChapters } from '@/lib/laws';
+
+interface CompareRow {
+  number: number;
+  title: string;
+  eleven: string;
+  futsal: string;
+}
+
+const chapters11 = getAllChapters('11');
+const chaptersFutsal = getAllChapters('futsal');
+const matrix = import.meta.glob('../content/laws/*/*.md', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+
+const sectionsFor = (mode: '11' | 'futsal', chapter: number) => {
+  const slug = (mode === '11' ? chapters11 : chaptersFutsal).find((item) => item.number === chapter)?.slug;
+  const key = Object.keys(matrix).find((path) => path.includes(`/laws/${mode}/`) && path.endsWith(`-${String(chapter).padStart(2, '0')}-${slug}.md`));
+  if (!key) return [];
+  const raw = matrix[key];
+  const marker = raw.indexOf(`## 原书条款全文 · 第 ${chapter} 章`);
+  if (marker < 0) return [];
+  const body = raw.slice(marker);
+  const parts = body.split(/^##\s+/m).slice(1);
+  const out: Array<{ number: number; title: string; text: string }> = [];
+  for (const part of parts) {
+    const firstLine = part.split('\n')[0] ?? '';
+    const heading = firstLine.replace(/\s*\{#[^}]+\}\s*$/, '').trim();
+    const match = heading.match(/^(\d{1,2})\s*[.、]\s*(.+)$/);
+    if (!match) continue;
+    const number = Number(match[1]);
+    if (number < 1 || number > 20) continue;
+    const content = part.split('\n').slice(1).join('\n')
+      .split(/^##\s+/m)[0]
+      .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
+      .replace(/^>\s*.*$/gm, '')
+      .replace(/\|.*$/gm, '')
+      .replace(/^##?\s+.*$/gm, '')
+      .trim();
+    if (!content) continue;
+    out.push({ number, title: match[2].trim(), text: content });
+  }
+  return out;
+};
+
+const rows: CompareRow[] = [];
+for (let chapter = 1; chapter <= 17; chapter += 1) {
+  const list11 = sectionsFor('11', chapter);
+  const listFutsal = sectionsFor('futsal', chapter);
+  const seen = new Set<string>();
+  for (const section of list11) {
+    const key = String(section.number);
+    seen.add(key);
+    const other = listFutsal.find((item) => item.number === section.number);
+    rows.push({
+      number: chapter,
+      title: `${section.number}. ${section.title}`,
+      eleven: section.text,
+      futsal: other?.text ?? '五人制本章无对应编号条款。',
+    });
+  }
+  for (const section of listFutsal) {
+    if (seen.has(String(section.number))) continue;
+    rows.push({
+      number: chapter,
+      title: `${section.number}. ${section.title}`,
+      eleven: '十一人制本章无对应编号条款。',
+      futsal: section.text,
+    });
+  }
+}
+
+const chapterOptions = Array.from({ length: 17 }, (_, index) => ({
+  number: index + 1,
+  eleven: chapters11[index],
+  futsal: chaptersFutsal[index],
+}));
+---
+
+<BaseLayout
+  title="十一人制 / 五人制条款对比"
+  description="按章节与条款序号并排对照 2026/27 十一人制与五人制足球竞赛规则原文，支持关键词筛选。"
+>
+  <div id="compare-app" data-rows={JSON.stringify(rows)}>
+    <header class="hero-bg mood-11 relative text-cream">
+      <div class="shell relative py-8 sm:py-10">
+        <p class="eyebrow" style="color: var(--theme-accent)">Side by Side · 2026/27</p>
+        <h1 class="cn-title mt-2 text-[28px] text-cream sm:text-[36px]">十一人制 / 五人制条款对比</h1>
+        <p class="mt-3 max-w-3xl text-[14.5px] leading-relaxed text-cream/75">
+          将两套规则书按相同章节与条款序号并排展示，快速看清场地、时间、犯规、定位球等条款差异。支持按章节和关键词筛选。
+        </p>
+      </div>
+    </header>
+
+    <div class="shell py-8 sm:py-10">
+      <section class="card p-4 sm:p-5">
+        <div class="grid gap-3 md:grid-cols-[200px_minmax(0,1fr)]">
+          <div>
+            <label class="label" for="compare-chapter">选择章节</label>
+            <select id="compare-chapter" class="input">
+              <option value="all">全部 17 章</option>
+              {chapterOptions.map((item) => (
+                <option value={String(item.number)}>
+                  第 {item.number} 章 · {item.eleven.title} / {item.futsal.title}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label class="label" for="compare-query">条款关键词</label>
+            <input id="compare-query" type="search" class="input" placeholder="例如：4 秒、越位、罚球点球、累计犯规、换人" />
+          </div>
+        </div>
+        <div id="compare-stats" class="mt-3 text-[12.5px] text-muted"></div>
+      </section>
+
+      <div class="mt-5 grid gap-4 lg:grid-cols-2">
+        <div id="compare-eleven-list" class="space-y-3"></div>
+        <div id="compare-futsal-list" class="space-y-3"></div>
+      </div>
+    </div>
+  </div>
+</BaseLayout>
+
+<script>
+  const app = document.getElementById('compare-app');
+  type CompareRow = { number: number; title: string; eleven: string; futsal: string };
+  const rows: CompareRow[] = app ? JSON.parse(app.dataset.rows || '[]') : [];
+  const chapterSelect = document.getElementById('compare-chapter') as HTMLSelectElement | null;
+  const queryInput = document.getElementById('compare-query') as HTMLInputElement | null;
+  const stats = document.getElementById('compare-stats');
+  const elevenList = document.getElementById('compare-eleven-list');
+  const futsalList = document.getElementById('compare-futsal-list');
+
+  const escapeHtml = (text: string) =>
+    text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+  const formatText = (text: string) =>
+    escapeHtml(text).replace(/^•\s?/gm, '• ').replace(/\n+/g, '\n');
+
+  const render = () => {
+    const chapter = chapterSelect?.value ?? 'all';
+    const keyword = (queryInput?.value ?? '').trim().toLowerCase();
+    const filtered: CompareRow[] = rows.filter((row) => {
+      if (chapter !== 'all' && String(row.number) !== chapter) return false;
+      if (!keyword) return true;
+      return `${row.title} ${row.eleven} ${row.futsal}`.toLowerCase().includes(keyword);
+    });
+
+    if (stats) {
+      stats.textContent = `共显示 ${filtered.length} 组条款 · 数据来源：2026/27 十一人制与五人制规则书`;
+    }
+    if (elevenList) {
+      elevenList.innerHTML = `<div class="rounded-2xl border border-[#d7e3c8] bg-[#f3f8ee] px-4 py-3 text-[14px] font-bold text-forest">十一人制 · 2026/27</div>` +
+        (filtered.length
+          ? filtered.map((row) => `
+              <article class="card p-4 sm:p-5">
+                <h2 class="text-[14px] font-bold text-ink">第 ${row.number} 章 · ${escapeHtml(row.title)}</h2>
+                <p class="mt-2 whitespace-pre-line text-[13.5px] leading-relaxed text-[#3b4e44]">${formatText(row.eleven)}</p>
+              </article>
+            `).join('')
+          : '<p class="card p-6 text-center text-sm text-muted">没有符合筛选条件的条款。</p>');
+    }
+    if (futsalList) {
+      futsalList.innerHTML = `<div class="rounded-2xl border border-[#c7d8ed] bg-[#eef5fb] px-4 py-3 text-[14px] font-bold text-court">五人制 · 2026/27</div>` +
+        (filtered.length
+          ? filtered.map((row) => `
+              <article class="card p-4 sm:p-5">
+                <div class="flex items-center justify-between gap-2">
+                  <h2 class="text-[14px] font-bold text-ink">第 ${row.number} 章 · ${escapeHtml(row.title)}</h2>
+                </div>
+                <p class="mt-2 whitespace-pre-line text-[13.5px] leading-relaxed text-[#3b4e44]">${formatText(row.futsal)}</p>
+              </article>
+            `).join('')
+          : '<p class="card p-6 text-center text-sm text-muted">没有符合筛选条件的条款。</p>');
+    }
+  };
+
+  chapterSelect?.addEventListener('change', render);
+  queryInput?.addEventListener('input', render);
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('chapter') && chapterSelect) chapterSelect.value = params.get('chapter')!;
+  render();
+</script>

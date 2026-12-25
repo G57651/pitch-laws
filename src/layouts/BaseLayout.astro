@@ -8,21 +8,24 @@ interface Props {
   title: string;
   description?: string;
   noindex?: boolean;
+  mode?: '11' | 'futsal';
 }
 
 const {
   title,
   description = '球场法则 Pitch Laws：2026/27 足球与五人制竞赛规则在线查看、学习笔记与规则讨论。17 章十一人制 + 17 章五人制规则要点，支持按球场位置快速定位章节。',
   noindex = false,
+  mode,
 } = Astro.props;
 
 const site = Astro.site ?? new URL('https://lwas.pages.dev');
 const canonical = new URL(Astro.url.pathname, site);
 const fullTitle = title.includes('球场法则') ? title : `${title} · 球场法则 Pitch Laws`;
+const isFutsal = mode === 'futsal' || Astro.url.pathname.startsWith('/laws/futsal');
 ---
 
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-mode={mode ?? (isFutsal ? 'futsal' : '11')}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -30,7 +33,7 @@ const fullTitle = title.includes('球场法则') ? title : `${title} · 球场�
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="theme-color" content="#0B3D2E" />
+    <meta name="theme-color" content={isFutsal ? '#071C2E' : '#0B3D2E'} />
     <meta name="generator" content={Astro.generator} />
     {noindex && <meta name="robots" content="noindex, nofollow" />}
     <meta property="og:type" content="website" />

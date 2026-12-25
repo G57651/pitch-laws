@@ -32,6 +32,29 @@
     --shadow-card: 0 1px 2px rgba(11, 61, 46, 0.05), 0 8px 24px -18px rgba(11, 61, 46, 0.35);
     --shadow-pop: 0 18px 48px -16px rgba(6, 37, 28, 0.4);
     --font-cn: var(--font-sans);
+    --theme-primary: var(--color-forest);
+    --theme-primary-deep: var(--color-forest-deep);
+    --theme-accent: var(--color-card-yellow);
+    --theme-accent-soft: rgba(242, 194, 48, 0.18);
+    --theme-microbar: #06251c;
+    --theme-mobile-nav: #05261d;
+    --theme-line: rgba(244, 240, 228, 0.12);
+    --theme-hover: rgba(244, 240, 228, 0.1);
+    --theme-link: #1c6b4d;
+    --theme-selection: var(--color-card-yellow);
+  }
+
+  html[data-mode='futsal'] {
+    --theme-primary: var(--color-court);
+    --theme-primary-deep: var(--color-court-deep);
+    --theme-accent: var(--color-court-teal);
+    --theme-accent-soft: rgba(47, 184, 166, 0.2);
+    --theme-microbar: #071c2e;
+    --theme-mobile-nav: #061726;
+    --theme-line: rgba(47, 184, 166, 0.18);
+    --theme-hover: rgba(47, 184, 166, 0.12);
+    --theme-link: #0c5f8a;
+    --theme-selection: rgba(47, 184, 166, 0.45);
   }
 
   html {
@@ -51,18 +74,18 @@
   }
 
   ::selection {
-    background: var(--color-card-yellow);
-    color: var(--color-forest-deep);
+    background: var(--theme-selection);
+    color: var(--theme-primary-deep);
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-grass);
+    outline: 2px solid var(--theme-link);
     outline-offset: 2px;
   }
 
   .on-dark :focus-visible,
   .dark-surface :focus-visible {
-    outline-color: var(--color-card-yellow);
+    outline-color: var(--theme-accent);
   }
 
   button,
@@ -126,8 +149,8 @@
     top: -100px;
     left: 16px;
     z-index: 100;
-    background: var(--color-card-yellow);
-    color: var(--color-forest-deep);
+    background: var(--theme-accent);
+    color: var(--theme-primary-deep);
     padding: 10px 16px;
     border-radius: 8px;
     font-weight: 700;
@@ -139,7 +162,7 @@
 
   /* ---------- 顶部 ---------- */
   .microbar {
-    background: #041a13;
+    background: var(--theme-microbar);
     color: rgba(244, 240, 228, 0.72);
     font-size: 11.5px;
     letter-spacing: 0.02em;
@@ -149,17 +172,17 @@
     transition: color 0.15s ease;
   }
   .microbar a:hover {
-    color: var(--color-card-yellow);
+    color: var(--theme-accent);
   }
 
   .site-header {
     position: sticky;
     top: 0;
     z-index: 50;
-    background: var(--color-forest);
+    background: var(--theme-primary);
     color: var(--color-cream);
-    border-bottom: 1px solid rgba(244, 240, 228, 0.12);
-    box-shadow: 0 10px 30px -22px rgba(4, 26, 19, 0.9);
+    border-bottom: 1px solid var(--theme-line);
+    box-shadow: 0 10px 30px -22px var(--theme-primary-deep);
   }
 
   .nav-link {
@@ -186,7 +209,7 @@
     bottom: 12px;
     height: 2px;
     border-radius: 2px;
-    background: var(--color-card-yellow);
+    background: var(--theme-accent);
     opacity: 0;
     transform: scaleX(0.4);
     transition: opacity 0.18s ease, transform 0.18s ease;
@@ -204,7 +227,7 @@
   }
 
   .nav-link-futsal.is-active::after {
-    background: var(--color-court-teal);
+    background: var(--theme-accent);
   }
 
   .icon-btn {
@@ -254,11 +277,11 @@
   }
 
   .btn-primary {
-    background: var(--color-forest);
+    background: var(--theme-primary);
     color: var(--color-cream);
   }
   .btn-primary:hover {
-    background: var(--color-forest-deep);
+    background: var(--theme-primary-deep);
   }
   .btn-accent {
     background: var(--color-card-yellow);
@@ -484,12 +507,12 @@
     cursor: pointer;
   }
   .tag-btn:hover {
-    border-color: var(--color-grass);
-    color: var(--color-forest);
+    border-color: var(--theme-link);
+    color: var(--theme-primary);
   }
   .tag-btn.is-active {
-    background: var(--color-forest);
-    border-color: var(--color-forest);
+    background: var(--theme-primary);
+    border-color: var(--theme-primary);
     color: var(--color-cream);
   }
 
@@ -707,9 +730,50 @@
     color: var(--color-forest);
   }
   .law-article a {
-    color: var(--color-grass);
+    color: var(--theme-link);
     text-decoration: underline;
     text-underline-offset: 3px;
+  }
+  .law-article img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 1.5rem auto 0.75rem;
+    border: 1px solid var(--color-line);
+    border-radius: 14px;
+    background: #fff;
+  }
+  .law-article figure {
+    margin: 1.5rem 0;
+  }
+  .law-article figcaption {
+    margin-top: 0.5rem;
+    color: var(--color-muted);
+    font-size: 13px;
+    text-align: center;
+  }
+  .law-article table {
+    width: 100%;
+    display: block;
+    overflow-x: auto;
+    border-collapse: collapse;
+    font-size: 14.5px;
+    line-height: 1.7;
+  }
+  .law-article th,
+  .law-article td {
+    border: 1px solid var(--color-line);
+    padding: 0.65rem 0.8rem;
+    text-align: left;
+    vertical-align: top;
+  }
+  .law-article th {
+    background: var(--theme-accent-soft);
+    color: var(--theme-primary-deep);
+    white-space: nowrap;
+  }
+  .law-article blockquote {
+    border-left-color: var(--theme-accent);
   }
   .law-article code {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -853,9 +917,9 @@
     background: #f3f6f0;
   }
   .toc-link.is-active {
-    color: var(--color-forest-deep);
-    border-left-color: var(--color-card-yellow);
-    background: #f1f4ec;
+    color: var(--theme-primary-deep);
+    border-left-color: var(--theme-accent);
+    background: var(--theme-accent-soft);
     font-weight: 600;
   }
 
@@ -866,18 +930,18 @@
     left: 0;
     height: 3px;
     width: 0;
-    background: var(--color-card-yellow);
+    background: var(--theme-accent);
     z-index: 70;
     transition: width 0.08s linear;
   }
   .read-progress[data-mode='futsal'] {
-    background: var(--color-court-teal);
+    background: var(--theme-accent);
   }
 
   /* ---------- 首屏背景 ---------- */
   .hero-bg {
     position: relative;
-    background-color: var(--color-forest-deep);
+    background-color: var(--theme-primary-deep);
     background-image: linear-gradient(rgba(244, 240, 228, 0.045) 1px, transparent 1px),
       linear-gradient(90deg, rgba(244, 240, 228, 0.045) 1px, transparent 1px);
     background-size: 56px 56px;
@@ -892,7 +956,7 @@
     width: 520px;
     height: 520px;
     border-radius: 50%;
-    background: rgba(28, 107, 77, 0.45);
+    background: var(--theme-accent-soft);
     filter: blur(0px);
     pointer-events: none;
   }

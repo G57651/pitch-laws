@@ -3,6 +3,7 @@ import Logo from './Logo.astro';
 import UserMenu from './UserMenu';
 
 const pathname = Astro.url.pathname;
+const isFutsal = pathname.startsWith('/laws/futsal');
 const navItems = [
   { key: 'home', label: '首页', href: '/', active: pathname === '/' || pathname === '/index.html' },
   {
@@ -15,11 +16,12 @@ const navItems = [
     key: 'futsal',
     label: '五人制',
     href: '/laws/futsal/',
-    active: pathname.startsWith('/laws/futsal'),
+    active: isFutsal,
     futsal: true,
   },
   { key: 'discussions', label: '讨论区', href: '/discussions', active: pathname.startsWith('/discussions') },
   { key: 'notes', label: '学习笔记', href: '/notes', active: pathname.startsWith('/notes') },
+  { key: 'compare', label: '条款对比', href: '/compare', active: pathname.startsWith('/compare') },
 ];
 ---
 
@@ -27,19 +29,19 @@ const navItems = [
   <div class="shell flex h-8 items-center justify-between gap-3">
     <div class="flex min-w-0 items-center gap-2">
       <span class="inline-flex items-center gap-1.5 font-medium text-cream/85">
-        <span class="h-1.5 w-1.5 rounded-full bg-card-yellow" aria-hidden="true"></span>
+        <span class="h-1.5 w-1.5 rounded-full" style="background: var(--theme-accent)" aria-hidden="true"></span>
         2026/27 赛季规则
       </span>
-      <span class="hidden truncate text-cream/45 sm:inline">依据 IFAB / FIFA 规则整理的要点摘要，非官方译文</span>
+      <span class="hidden truncate text-cream/45 sm:inline">依据 IFAB / FIFA 2026/27 规则书翻译整理 · 刘乐译制、韩晓光审校</span>
     </div>
     <div class="flex shrink-0 items-center gap-4">
-      <a href="/laws/11/" class="hidden hover:text-card-yellow sm:inline">十一人制</a>
-      <a href="/laws/futsal/" class="hidden hover:text-card-yellow sm:inline">五人制</a>
+      <a href="/laws/11/" class="hidden hover:opacity-80 sm:inline" style="color: var(--theme-accent)">十一人制</a>
+      <a href="/laws/futsal/" class="hidden hover:opacity-80 sm:inline" style="color: var(--theme-accent)">五人制</a>
       <a
         href="https://www.theifab.com/laws/latest/"
         target="_blank"
         rel="noopener noreferrer"
-        class="hidden hover:text-card-yellow md:inline">IFAB 原文 ↗</a
+        class="hidden hover:opacity-80 md:inline" style="color: var(--theme-accent)">IFAB 原文 ↗</a
       >
     </div>
   </div>
@@ -108,7 +110,7 @@ const navItems = [
     </div>
   </div>
 
-  <div id="mobile-nav" class="hidden border-t border-cream/10 bg-[#05261d] lg:hidden" hidden>
+  <div id="mobile-nav" class="hidden border-t border-cream/10 lg:hidden" style="background: var(--theme-mobile-nav)" hidden>
     <nav class="shell flex flex-col py-2" aria-label="移动端导航">
       {
         navItems.map((item, index) => (
@@ -116,8 +118,9 @@ const navItems = [
             href={item.href}
             class:list={[
               'flex items-center justify-between border-b border-cream/10 py-3.5 text-[15px] font-semibold transition-colors last:border-b-0',
-              item.active ? 'text-card-yellow' : 'text-cream/85 hover:text-cream',
+              item.active ? 'font-bold' : 'text-cream/85 hover:text-cream',
             ]}
+            style={item.active ? { color: 'var(--theme-accent)' } : undefined}
             aria-current={item.active ? 'page' : undefined}
           >
             <span class="inline-flex items-center gap-3">
