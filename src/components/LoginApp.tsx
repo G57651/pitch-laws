@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowRight, Check, Eye, EyeOff, Info, LogOut, Shield, Sparkles, User } from 'lucide-react';
 import { AuthProvider, useAuth } from './AuthProvider';
 import { Avatar, BackendBadge, Spinner } from './ui';
-import { isDemoMode, signIn, signOut, signUp } from '@/lib/backend';
+import { backendMode, isDemoMode, signIn, signOut, signUp } from '@/lib/backend';
 import { DEMO_ACCOUNTS, DEMO_PASSWORD } from '@/lib/demo-data';
 import { errorMessage, safeNext } from '@/lib/format';
 import PitchSvg from './PitchSvg';
@@ -393,7 +393,9 @@ function LoginInner() {
                   <div className="mt-6 flex items-start gap-2 rounded-2xl bg-mist p-3.5 text-[12px] leading-relaxed text-muted">
                     <Info size={14} className="mt-0.5 shrink-0" />
                     <span>
-                      账号使用邮箱 + 密码登录。如果站点开启了邮箱验证，注册后需要先查收验证邮件；请勿在公共设备勾选“记住我”类浏览器提示。
+                      {backendMode === 'cloudflare'
+                        ? '云端账号使用邮箱 + 密码登录，数据会跨设备同步。站点首次启用云端时，第一个注册的账号会自动成为管理员。'
+                        : '账号使用邮箱 + 密码登录。如果站点开启了邮箱验证，注册后需要先查收验证邮件；请勿在公共设备勾选“记住我”类浏览器提示。'}
                     </span>
                   </div>
                 )}

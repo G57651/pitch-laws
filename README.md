@@ -20,18 +20,30 @@ npm run build
 
 构建产物位于 `dist/`。
 
-## 云端数据（可选）
+## 云端数据
 
-未配置 Supabase 时，网站自动使用浏览器本地演示模式。需要启用真实多人账号、讨论与笔记时：
+线上站点默认使用 Cloudflare Pages Functions + D1：
 
-1. 在 Supabase 项目中运行 `supabase/schema.sql`。
-2. 按文件内注释配置 Auth 回调地址。
-3. 在 Cloudflare Pages 中配置 `PUBLIC_SUPABASE_URL` 与 `PUBLIC_SUPABASE_ANON_KEY`，然后重新部署。
+- 数据库迁移：`migrations/0001_init.sql`
+- Pages 绑定：`DB` → `lwas-db`
+- 配置：`wrangler.toml`
+- 首个注册账号自动成为管理员
+
+`npm run dev` 默认使用浏览器本地演示模式；需要本地联调云端接口时：
+
+```bash
+npm run build
+npx wrangler d1 execute DB --local --file=migrations/0001_init.sql
+npm run dev:cloud
+```
+
+也可改用 Supabase：运行 `supabase/schema.sql`，并配置 `PUBLIC_SUPABASE_URL`、`PUBLIC_SUPABASE_ANON_KEY`。显式设置 `PUBLIC_BACKEND_MODE=supabase` 可强制使用该模式。
 
 ## Cloudflare Pages
 
 - 构建命令：`npm run build`
 - 输出目录：`dist`
 - 站点地址变量：`SITE_URL=https://lwas.pages.dev`
+- 数据库绑定：`DB` → `lwas-db`（D1）
 
 推送到 `main` 分支后，Cloudflare Pages 会自动重新构建并发布。

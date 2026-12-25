@@ -215,7 +215,11 @@ function AdminInner({ modes }: { modes: ModeChapters[] }) {
             <div>
               <h2 className="text-[16px] font-bold text-ink">请先登录管理员账号</h2>
               <p className="mt-1 text-[13.5px] leading-relaxed text-muted">
-                管理后台只对管理员开放。{isDemoMode ? '演示模式下可使用 admin@pitchlaws.local / demo1234 登录体验。' : '请使用已设置为管理员的账号登录。'}
+                管理后台只对管理员开放。{
+                  isDemoMode
+                    ? '演示模式下可使用 admin@pitchlaws.local / demo1234 登录体验。'
+                    : '请使用管理员账号登录；站点首次启用云端时，第一个注册的账号会自动成为管理员。'
+                }
               </p>
             </div>
           </div>
@@ -234,7 +238,9 @@ function AdminInner({ modes }: { modes: ModeChapters[] }) {
               <h2 className="text-[16px] font-bold text-ink">当前账号没有管理员权限</h2>
               <p className="mt-1 text-[13.5px] leading-relaxed text-muted">
                 你正在以「{user.displayName}」（{user.email}）登录，角色为普通成员。{
-                  isDemoMode ? '可以退出后使用演示管理员账号 admin@pitchlaws.local 登录。' : '如需管理权限，请在 Supabase 的 profiles 表中将你的账号 role 设为 admin。'
+                  isDemoMode
+                    ? '可以退出后使用演示管理员账号 admin@pitchlaws.local 登录。'
+                    : '如需管理权限，请退出后使用站点管理员账号登录。'
                 }
               </p>
               <div className="mt-4 flex flex-wrap gap-2">

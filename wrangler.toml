@@ -1,0 +1,8 @@
+name = "lwas"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-12-25"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "lwas-db"
+database_id = "94a415f2-30f5-433c-89bf-58c2ee6a2c8b"

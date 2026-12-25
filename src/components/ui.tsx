@@ -39,8 +39,7 @@ export function DemoStrip({ className = '' }: { className?: string }) {
       <div>
         <strong className="font-semibold">当前为本地演示模式：</strong>
         账号、笔记、讨论与举报数据只保存在本浏览器（localStorage），换设备或清除站点数据后会重置。
-        在构建环境配置 <code className="rounded bg-black/5 px-1">PUBLIC_SUPABASE_URL</code> 与{' '}
-        <code className="rounded bg-black/5 px-1">PUBLIC_SUPABASE_ANON_KEY</code> 后重新部署，即可切换为真实多人云端模式。
+        线上部署默认使用 Cloudflare Pages Functions + D1 云端存储，本地可通过 Wrangler 联调同一套接口。
       </div>
     </div>
   );

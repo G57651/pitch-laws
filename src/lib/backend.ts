@@ -27,15 +27,31 @@ import {
   type StoredThread,
 } from './demo-data';
 import { excerpt } from './format';
+import * as cloudflare from './backend-cloudflare';
 
 const SUPABASE_URL = (import.meta.env.PUBLIC_SUPABASE_URL ?? '').trim();
 const SUPABASE_ANON_KEY = (import.meta.env.PUBLIC_SUPABASE_ANON_KEY ?? '').trim();
+const REQUESTED_BACKEND = (import.meta.env.PUBLIC_BACKEND_MODE ?? '').trim().toLowerCase();
 
-export type BackendMode = 'demo' | 'supabase';
+export type BackendMode = 'demo' | 'supabase' | 'cloudflare';
 
-export const backendMode: BackendMode = SUPABASE_URL && SUPABASE_ANON_KEY ? 'supabase' : 'demo';
+export const backendMode: BackendMode =
+  REQUESTED_BACKEND === 'demo'
+    ? 'demo'
+    : SUPABASE_URL && SUPABASE_ANON_KEY
+      ? 'supabase'
+      : REQUESTED_BACKEND === 'supabase'
+        ? 'supabase'
+        : REQUESTED_BACKEND === 'cloudflare' || import.meta.env.PROD
+          ? 'cloudflare'
+          : 'demo';
 export const isDemoMode = backendMode === 'demo';
-export const backendLabel = isDemoMode ? '本地演示模式' : 'Supabase 云端模式';
+export const backendLabel =
+  backendMode === 'demo'
+    ? '本地演示模式'
+    : backendMode === 'cloudflare'
+      ? 'Cloudflare 云端模式'
+      : 'Supabase 云端模式';
 
 type Row = Record<string, any>;
 type AuthListener = (user: AuthUser | null) => void;
@@ -201,6 +217,11 @@ let cachedUser: AuthUser | null = null;
 const supaListeners = new Set<AuthListener>();
 let supaAuthStarted = false;
 
+function notifyCloudAuth(user: AuthUser | null): void {
+  cachedUser = user;
+  supaListeners.forEach((listener) => listener(user));
+}
+
 function fallbackAuthUser(user: User): AuthUser {
   const metaName = typeof user.user_metadata?.display_name === 'string' ? user.user_metadata.display_name : '';
   const email = user.email ?? '';
@@ -245,6 +266,24 @@ export function onAuthChange(listener: AuthListener): () => void {
     };
   }
 
+  if (backendMode === 'cloudflare') {
+    if (typeof window === 'undefined') return () => undefined;
+    supaListeners.add(listener);
+    void cloudflare
+      .getSession()
+      .then((user) => {
+        cachedUser = user;
+        listener(user);
+      })
+      .catch(() => {
+        cachedUser = null;
+        listener(null);
+      });
+    return () => {
+      supaListeners.delete(listener);
+    };
+  }
+
   if (typeof window === 'undefined') return () => undefined;
   supaListeners.add(listener);
   startSupaAuth();
@@ -259,6 +298,15 @@ async function currentUser(): Promise<AuthUser | null> {
     const db = await readDemoDB();
     const found = db.users.find((u) => u.id === db.sessionUserId);
     return found ? mapDemoUser(found) : null;
+  }
+  if (backendMode === 'cloudflare') {
+    if (typeof window === 'undefined') return null;
+    try {
+      cachedUser = await cloudflare.getSession();
+    } catch {
+      cachedUser = null;
+    }
+    return cachedUser;
   }
   if (typeof window === 'undefined') return null;
   const { data } = await sb().auth.getSession();
@@ -284,6 +332,11 @@ async function requireAdmin(): Promise<AuthUser> {
 
 export async function getSession(): Promise<AuthUser | null> {
   if (backendMode === 'demo') return currentUser();
+  if (backendMode === 'cloudflare') {
+    if (typeof window === 'undefined') return null;
+    cachedUser = await cloudflare.getSession();
+    return cachedUser;
+  }
   if (typeof window === 'undefined') return null;
   const { data } = await sb().auth.getSession();
   const authUser = data.session?.user;
@@ -323,6 +376,12 @@ export async function signUp(
     writeDemoDB(db);
     notifyDemoAuth(db);
     return { user: mapDemoUser(user), needsEmailConfirmation: false };
+  }
+
+  if (backendMode === 'cloudflare') {
+    const user = await cloudflare.signUp(email, password, displayName);
+    notifyCloudAuth(user);
+    return { user, needsEmailConfirmation: false };
   }
 
   const { data, error } = await sb().auth.signUp({
@@ -373,6 +432,12 @@ export async function signIn(emailInput: string, password: string): Promise<Auth
     return mapDemoUser(user);
   }
 
+  if (backendMode === 'cloudflare') {
+    const user = await cloudflare.signIn(email, password);
+    notifyCloudAuth(user);
+    return user;
+  }
+
   const { data, error } = await sb().auth.signInWithPassword({ email, password });
   if (error) failSupabase(error, '登录失败，请检查邮箱和密码');
   if (!data.user) throw new Error('登录失败，请检查邮箱和密码');
@@ -388,6 +453,11 @@ export async function signOut(): Promise<void> {
     db.sessionUserId = null;
     writeDemoDB(db);
     notifyDemoAuth(db);
+    return;
+  }
+  if (backendMode === 'cloudflare') {
+    await cloudflare.signOut();
+    notifyCloudAuth(null);
     return;
   }
   const { error } = await sb().auth.signOut();
@@ -412,6 +482,12 @@ export async function updateProfile(patch: { displayName?: string; bio?: string 
     writeDemoDB(db);
     notifyDemoAuth(db);
     return mapDemoUser(found);
+  }
+
+  if (backendMode === 'cloudflare') {
+    const updated = await cloudflare.updateProfile({ displayName, bio });
+    cachedUser = updated;
+    return updated;
   }
 
   const { data, error } = await sb()
@@ -549,6 +625,7 @@ function demoNote(db: DemoDB, note: StoredNote): Note {
 }
 
 export async function listPublicNotes(): Promise<Note[]> {
+  if (backendMode === 'cloudflare') return cloudflare.listPublicNotes();
   if (backendMode === 'demo') {
     const db = await readDemoDB();
     return db.notes
@@ -569,6 +646,7 @@ export async function listPublicNotes(): Promise<Note[]> {
 }
 
 export async function listMyNotes(): Promise<Note[]> {
+  if (backendMode === 'cloudflare') return cloudflare.listMyNotes();
   const user = await requireUser();
   if (backendMode === 'demo') {
     const db = await readDemoDB();
@@ -587,6 +665,7 @@ export async function listMyNotes(): Promise<Note[]> {
 }
 
 export async function getNote(id: string): Promise<Note | null> {
+  if (backendMode === 'cloudflare') return cloudflare.getNote(id);
   if (backendMode === 'demo') {
     const db = await readDemoDB();
     const note = db.notes.find((n) => n.id === id);
@@ -602,6 +681,7 @@ export async function getNote(id: string): Promise<Note | null> {
 }
 
 export async function createNote(input: NoteInput): Promise<Note> {
+  if (backendMode === 'cloudflare') return cloudflare.createNote(input);
   const user = await requireUser();
   const title = validateTitle(input.title, '笔记标题');
   const body = validateBody(input.body, '笔记正文', 30000);
@@ -651,6 +731,7 @@ export async function createNote(input: NoteInput): Promise<Note> {
 }
 
 export async function updateNote(id: string, patch: Partial<NoteInput>): Promise<Note> {
+  if (backendMode === 'cloudflare') return cloudflare.updateNote(id, patch);
   const user = await requireUser();
 
   if (backendMode === 'demo') {
@@ -719,6 +800,7 @@ export async function updateNote(id: string, patch: Partial<NoteInput>): Promise
 }
 
 export async function deleteNote(id: string): Promise<void> {
+  if (backendMode === 'cloudflare') return cloudflare.deleteNote(id);
   const user = await requireUser();
   if (backendMode === 'demo') {
     const db = await readDemoDB();
@@ -754,6 +836,7 @@ function demoThread(db: DemoDB, thread: StoredThread, viewerId: string | null, i
 }
 
 export async function listThreads(filter: ThreadFilter = {}): Promise<Thread[]> {
+  if (backendMode === 'cloudflare') return cloudflare.listThreads(filter);
   if (backendMode === 'demo') {
     const db = await readDemoDB();
     const viewer = db.users.find((u) => u.id === db.sessionUserId) ?? null;
@@ -802,6 +885,7 @@ export async function listThreads(filter: ThreadFilter = {}): Promise<Thread[]> 
 }
 
 export async function getThread(id: string): Promise<Thread | null> {
+  if (backendMode === 'cloudflare') return cloudflare.getThread(id);
   if (backendMode === 'demo') {
     const db = await readDemoDB();
     const viewer = db.users.find((u) => u.id === db.sessionUserId) ?? null;
@@ -824,6 +908,7 @@ export async function getThread(id: string): Promise<Thread | null> {
 }
 
 export async function createThread(input: ThreadInput): Promise<Thread> {
+  if (backendMode === 'cloudflare') return cloudflare.createThread(input);
   const user = await requireUser();
   const title = validateTitle(input.title, '帖子标题');
   const body = validateBody(input.body, '帖子正文', 10000);
@@ -871,6 +956,7 @@ export async function createThread(input: ThreadInput): Promise<Thread> {
 }
 
 export async function deleteThread(id: string): Promise<void> {
+  if (backendMode === 'cloudflare') return cloudflare.deleteThread(id);
   if (backendMode === 'demo') {
     const user = await requireUser();
     const db = await readDemoDB();
@@ -895,6 +981,7 @@ export async function deleteThread(id: string): Promise<void> {
 }
 
 export async function setThreadStatus(id: string, status: ContentStatus): Promise<void> {
+  if (backendMode === 'cloudflare') return cloudflare.setThreadStatus(id, status);
   const admin = await requireAdmin();
   if (backendMode === 'demo') {
     const db = await readDemoDB();
@@ -935,6 +1022,7 @@ function demoComment(db: DemoDB, comment: StoredComment, viewerId: string | null
 }
 
 export async function listComments(threadId: string): Promise<Comment[]> {
+  if (backendMode === 'cloudflare') return cloudflare.listComments(threadId);
   if (backendMode === 'demo') {
     const db = await readDemoDB();
     const viewer = db.users.find((u) => u.id === db.sessionUserId) ?? null;
@@ -964,6 +1052,7 @@ export async function listComments(threadId: string): Promise<Comment[]> {
 }
 
 export async function createComment(threadId: string, bodyInput: string): Promise<Comment> {
+  if (backendMode === 'cloudflare') return cloudflare.createComment(threadId, bodyInput);
   const user = await requireUser();
   const body = validateBody(bodyInput, '回复内容', 2000);
 
@@ -1002,6 +1091,7 @@ export async function createComment(threadId: string, bodyInput: string): Promis
 }
 
 export async function deleteComment(id: string): Promise<void> {
+  if (backendMode === 'cloudflare') return cloudflare.deleteComment(id);
   if (backendMode === 'demo') {
     const user = await requireUser();
     const db = await readDemoDB();
@@ -1021,6 +1111,7 @@ export async function deleteComment(id: string): Promise<void> {
 }
 
 export async function setCommentStatus(id: string, status: ContentStatus): Promise<void> {
+  if (backendMode === 'cloudflare') return cloudflare.setCommentStatus(id, status);
   await requireAdmin();
   if (backendMode === 'demo') {
     const db = await readDemoDB();
@@ -1043,6 +1134,7 @@ export async function toggleLike(
   targetType: TargetType,
   targetId: string,
 ): Promise<{ liked: boolean; count: number }> {
+  if (backendMode === 'cloudflare') return cloudflare.toggleLike(targetType, targetId);
   const user = await requireUser();
 
   if (backendMode === 'demo') {
@@ -1131,6 +1223,7 @@ export async function createReport(input: {
   reason: string;
   detail?: string;
 }): Promise<void> {
+  if (backendMode === 'cloudflare') return cloudflare.createReport(input);
   const user = await requireUser();
   const reason = input.reason.trim().slice(0, 40);
   const detail = (input.detail ?? '').trim().slice(0, 500);
@@ -1232,6 +1325,7 @@ function buildReportDemo(db: DemoDB, report: DemoDB['reports'][number]): Report 
 }
 
 export async function listReports(): Promise<Report[]> {
+  if (backendMode === 'cloudflare') return cloudflare.listReports();
   if (backendMode === 'demo') {
     const user = await requireAdmin();
     void user;
@@ -1329,6 +1423,7 @@ export async function listReports(): Promise<Report[]> {
 }
 
 export async function resolveReport(id: string, status: Exclude<ReportStatus, 'open'>): Promise<void> {
+  if (backendMode === 'cloudflare') return cloudflare.resolveReport(id, status);
   await requireAdmin();
   if (backendMode === 'demo') {
     const db = await readDemoDB();
@@ -1347,6 +1442,7 @@ export async function resolveReport(id: string, status: Exclude<ReportStatus, 'o
 }
 
 export async function getAdminOverview(): Promise<AdminOverview> {
+  if (backendMode === 'cloudflare') return cloudflare.getAdminOverview();
   if (backendMode === 'demo') {
     await requireAdmin();
     const db = await readDemoDB();
@@ -1406,6 +1502,7 @@ export async function getAdminOverview(): Promise<AdminOverview> {
 /* ------------------------------------------------------------------ */
 
 export async function getProfile(id: string): Promise<ProfileData | null> {
+  if (backendMode === 'cloudflare') return cloudflare.getProfile(id);
   if (backendMode === 'demo') {
     const db = await readDemoDB();
     const user = db.users.find((u) => u.id === id);
