@@ -5,6 +5,11 @@ import type {
   ContentStatus,
   Note,
   NoteInput,
+  AdminSummary,
+  AdminUser,
+  AdminUserFilter,
+  Post,
+  PostInput,
   ProfileData,
   Report,
   ReportStatus,
@@ -230,4 +235,72 @@ export async function getProfile(id: string): Promise<ProfileData | null> {
     `/profiles/${encodeURIComponent(id)}`,
   );
   return data.profile;
+}
+
+export async function listPublishedPosts(): Promise<Post[]> {
+  const data = await request<{ posts: Post[] }>('/posts');
+  return data.posts;
+}
+
+export async function getPublishedPost(id: string): Promise<Post | null> {
+  const data = await request<{ post: Post | null }>(`/posts/${encodeURIComponent(id)}`);
+  return data.post;
+}
+
+export async function listAdminPosts(): Promise<Post[]> {
+  const data = await request<{ posts: Post[] }>('/admin/posts');
+  return data.posts;
+}
+
+export async function createPost(input: PostInput): Promise<Post> {
+  const data = await post<{ post: Post }>('/admin/posts', input);
+  return data.post;
+}
+
+export async function updatePost(id: string, patch: Partial<PostInput>): Promise<Post> {
+  const data = await request<{ post: Post }>(`/admin/posts/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+  return data.post;
+}
+
+export async function deletePost(id: string): Promise<void> {
+  await request<{ ok: true }>(`/admin/posts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function listAdminUsers(
+  filter: AdminUserFilter = {},
+): Promise<{ users: AdminUser[]; summary: AdminSummary; cutoff: string; inactiveDays: number }> {
+  const params = new URLSearchParams();
+  if (filter.query) params.set('q', filter.query);
+  if (filter.role && filter.role !== 'all') params.set('role', filter.role);
+  if (filter.inactive) params.set('inactive', '1');
+  const query = params.toString();
+  return request(`/admin/users${query ? `?${query}` : ''}`);
+}
+
+export async function deleteUserByAdmin(id: string): Promise<void> {
+  await request<{ ok: true }>(`/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function listAdminNotes(query: string = '', visibility: string = 'all'): Promise<Note[]> {
+  const params = new URLSearchParams();
+  if (query) params.set('q', query);
+  if (visibility !== 'all') params.set('visibility', visibility);
+  const tail = params.toString();
+  const data = await request<{ notes: Note[] }>(`/admin/notes${tail ? `?${tail}` : ''}`);
+  return data.notes;
+}
+
+export async function setAdminNoteVisibility(id: string, visibility: 'public' | 'private'): Promise<Note> {
+  const data = await request<{ note: Note }>(`/admin/notes/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ visibility }),
+  });
+  return data.note;
+}
+
+export async function deleteNoteByAdmin(id: string): Promise<void> {
+  await request<{ ok: true }>(`/admin/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

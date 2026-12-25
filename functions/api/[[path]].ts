@@ -5,6 +5,9 @@ import type {
   ContentStatus,
   LawMode,
   Note,
+  Post,
+  PostInput,
+  PostStatus,
   ProfileData,
   ProfileSummary,
   Report,
@@ -62,6 +65,8 @@ interface NoteRow {
   id: string;
   user_id: string;
   author_name?: string;
+  author_username?: string | null;
+  author_avatar_seed?: string | null;
   title: string;
   body: string;
   visibility: 'private' | 'public';
@@ -115,6 +120,31 @@ interface ReportRow {
   status: ReportStatus;
   created_at: string;
   resolved_at: string | null;
+}
+
+interface PostRow {
+  id: string;
+  author_id: string;
+  author_name?: string;
+  author_role?: Role;
+  title: string;
+  summary: string;
+  body: string;
+  cover_image: string;
+  tags: string;
+  status: PostStatus;
+  pinned: number;
+  published_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface AdminUserRow extends UserRow {
+  notes: number;
+  threads: number;
+  comments: number;
+  reports_filed: number;
+  posts: number;
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -524,6 +554,7 @@ async function deleteUserCompletely(db: D1Database, userId: string): Promise<voi
       .bind(userId, userId),
     db.prepare('DELETE FROM threads WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM notes WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM posts WHERE author_id = ?').bind(userId),
     db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM users WHERE id = ?').bind(userId),
   ];
@@ -563,6 +594,8 @@ function mapNote(row: NoteRow): Note {
     id: row.id,
     userId: row.user_id,
     authorName: row.author_name ?? '未知用户',
+    authorUsername: row.author_username ?? '',
+    authorAvatarSeed: row.author_avatar_seed ?? row.user_id,
     title: row.title,
     body: row.body,
     visibility: row.visibility === 'public' ? 'public' : 'private',
@@ -610,8 +643,68 @@ function mapComment(row: CommentRow): Comment {
   };
 }
 
+const POST_SELECT = `
+  SELECT p.*, u.display_name AS author_name, u.role AS author_role
+  FROM posts p
+  JOIN users u ON u.id = p.author_id
+`;
+
+function mapPost(row: PostRow): Post {
+  return {
+    id: row.id,
+    authorId: row.author_id,
+    authorName: row.author_name ?? '未知作者',
+    authorRole: row.author_role === 'admin' ? 'admin' : 'member',
+    title: row.title,
+    summary: row.summary ?? '',
+    body: row.body,
+    coverImage: row.cover_image ?? '',
+    tags: parseTagColumn(row.tags),
+    status: row.status === 'published' ? 'published' : 'draft',
+    pinned: Number(row.pinned ?? 0) === 1,
+    publishedAt: row.published_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function readPostInput(body: JsonRecord, partial = false): Partial<PostInput> {
+  const out: Partial<PostInput> = {};
+  if (!partial || 'title' in body) {
+    const title = readString(body, 'title').trim();
+    if (title.length < 2) fail(400, '标题至少需要 2 个字');
+    if (title.length > 140) fail(400, '标题不能超过 140 个字');
+    out.title = title;
+  }
+  if (!partial || 'summary' in body) {
+    const summary = readString(body, 'summary').trim();
+    if (summary.length > 300) fail(400, '摘要不能超过 300 个字');
+    out.summary = summary;
+  }
+  if (!partial || 'body' in body) {
+    const content = readString(body, 'body').trim();
+    if (!content) fail(400, '正文不能为空');
+    if (content.length > 40000) fail(400, '正文不能超过 40000 个字');
+    out.body = content;
+  }
+  if (!partial || 'coverImage' in body) {
+    const cover = readString(body, 'coverImage').trim();
+    if (cover && !/^(\/|https?:\/\/)/.test(cover)) fail(400, '封面图片需使用站内路径或 https 链接');
+    if (cover.length > 500) fail(400, '封面图片地址过长');
+    out.coverImage = cover;
+  }
+  if (!partial || 'tags' in body) out.tags = sanitizeTags(body.tags);
+  if (!partial || 'status' in body) {
+    const status = readString(body, 'status', 'draft');
+    if (status !== 'draft' && status !== 'published') fail(400, '文章状态无效');
+    out.status = status;
+  }
+  if (!partial || 'pinned' in body) out.pinned = body.pinned === true;
+  return out;
+}
+
 const NOTE_SELECT = `
-  SELECT n.*, u.display_name AS author_name
+  SELECT n.*, u.display_name AS author_name, u.username AS author_username, u.avatar_seed AS author_avatar_seed
   FROM notes n
   JOIN users u ON u.id = n.user_id
 `;
@@ -1307,8 +1400,267 @@ async function adminOverview(env: Env, request: Request): Promise<Response> {
   return json({ overview });
 }
 
+/* ------------------------------------------------------------------ */
+/* 博客文章                                                             */
+/* ------------------------------------------------------------------ */
+
+async function loadPost(db: D1Database, id: string): Promise<PostRow | null> {
+  return first<PostRow>(db, `${POST_SELECT} WHERE p.id = ?`, id);
+}
+
+let postsSchemaPromise: Promise<void> | null = null;
+
+async function ensurePostsSchema(db: D1Database): Promise<void> {
+  if (!postsSchemaPromise) {
+    postsSchemaPromise = (async () => {
+      await db
+        .prepare(
+          `CREATE TABLE IF NOT EXISTS posts (
+            id TEXT PRIMARY KEY,
+            author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            title TEXT NOT NULL CHECK (length(title) BETWEEN 2 AND 140),
+            summary TEXT NOT NULL DEFAULT '' CHECK (length(summary) <= 300),
+            body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 40000),
+            cover_image TEXT NOT NULL DEFAULT '',
+            tags TEXT NOT NULL DEFAULT '[]',
+            status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published')),
+            pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+            published_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          )`,
+        )
+        .run();
+      await db
+        .prepare('CREATE INDEX IF NOT EXISTS posts_status_idx ON posts (status, pinned DESC, published_at DESC)')
+        .run();
+      await db
+        .prepare('CREATE INDEX IF NOT EXISTS posts_author_idx ON posts (author_id, updated_at DESC)')
+        .run();
+    })().catch((error) => {
+      postsSchemaPromise = null;
+      throw error;
+    });
+  }
+  return postsSchemaPromise;
+}
+
+async function listPublishedPosts(db: D1Database, limit = 60): Promise<Post[]> {
+  const rows = await all<PostRow>(
+    db,
+    `${POST_SELECT} WHERE p.status = 'published'
+     ORDER BY p.pinned DESC, COALESCE(p.published_at, p.updated_at) DESC
+     LIMIT ?`,
+    limit,
+  );
+  return rows.map(mapPost);
+}
+
+async function createPost(env: Env, request: Request, body: JsonRecord): Promise<Response> {
+  const admin = await requireAdmin(env.DB, request);
+  const input = readPostInput(body) as PostInput;
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const publishedAt = input.status === 'published' ? now : null;
+  await run(
+    env.DB,
+    `INSERT INTO posts (
+      id, author_id, title, summary, body, cover_image, tags, status, pinned,
+      published_at, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id,
+    admin.id,
+    input.title,
+    input.summary ?? '',
+    input.body,
+    input.coverImage ?? '',
+    JSON.stringify(input.tags ?? []),
+    input.status ?? 'draft',
+    input.pinned ? 1 : 0,
+    publishedAt,
+    now,
+    now,
+  );
+  const row = await loadPost(env.DB, id);
+  if (!row) fail(500, '保存文章失败，请稍后重试');
+  return json({ post: mapPost(row) }, 201);
+}
+
+async function updatePost(env: Env, request: Request, id: string, body: JsonRecord): Promise<Response> {
+  await requireAdmin(env.DB, request);
+  const existing = await loadPost(env.DB, id);
+  if (!existing) fail(404, '文章不存在或已被删除');
+  const patch = readPostInput(body, true);
+  const now = new Date().toISOString();
+  const nextStatus = patch.status ?? existing.status;
+  let publishedAt = existing.published_at;
+  if (nextStatus === 'published' && !publishedAt) publishedAt = now;
+  if (nextStatus === 'draft') publishedAt = null;
+  await run(
+    env.DB,
+    `UPDATE posts SET
+      title = ?, summary = ?, body = ?, cover_image = ?, tags = ?, status = ?, pinned = ?,
+      published_at = ?, updated_at = ?
+     WHERE id = ?`,
+    patch.title ?? existing.title,
+    patch.summary ?? existing.summary,
+    patch.body ?? existing.body,
+    patch.coverImage ?? existing.cover_image,
+    JSON.stringify(patch.tags ?? parseTagColumn(existing.tags)),
+    nextStatus,
+    (patch.pinned ?? existing.pinned === 1) ? 1 : 0,
+    publishedAt,
+    now,
+    id,
+  );
+  const row = await loadPost(env.DB, id);
+  if (!row) fail(500, '更新文章失败，请稍后重试');
+  return json({ post: mapPost(row) });
+}
+
+/* ------------------------------------------------------------------ */
+/* 管理员：注册用户管理                                                  */
+/* ------------------------------------------------------------------ */
+
+const INACTIVE_DAYS = 90;
+
+async function adminUsers(env: Env, request: Request, url: URL): Promise<Response> {
+  await requireAdmin(env.DB, request);
+  const query = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+  const role = url.searchParams.get('role') ?? 'all';
+  const inactiveOnly = url.searchParams.get('inactive') === '1';
+  const cutoff = new Date(Date.now() - INACTIVE_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const rows = await all<AdminUserRow>(
+    env.DB,
+    `SELECT u.*,
+      (SELECT COUNT(*) FROM notes n WHERE n.user_id = u.id) AS notes,
+      (SELECT COUNT(*) FROM threads t WHERE t.user_id = u.id) AS threads,
+      (SELECT COUNT(*) FROM comments c WHERE c.user_id = u.id) AS comments,
+      (SELECT COUNT(*) FROM reports r WHERE r.reporter_id = u.id) AS reports_filed,
+      (SELECT COUNT(*) FROM posts p WHERE p.author_id = u.id) AS posts
+     FROM users u
+     ORDER BY u.created_at DESC
+     LIMIT 500`,
+  );
+  const users = rows
+    .map((row) => ({
+      id: row.id,
+      username: usernameFromRow(row),
+      displayName: row.display_name,
+      role: row.role,
+      bio: row.bio,
+      avatarSeed: row.avatar_seed,
+      createdAt: row.created_at,
+      lastLoginAt: row.last_login_at ?? row.created_at,
+      notes: Number(row.notes ?? 0),
+      threads: Number(row.threads ?? 0),
+      comments: Number(row.comments ?? 0),
+      reportsFiled: Number(row.reports_filed ?? 0),
+      posts: Number(row.posts ?? 0),
+    }))
+    .filter((user) => {
+      if (role !== 'all' && user.role !== role) return false;
+      if (inactiveOnly && (user.role === 'admin' || user.lastLoginAt > cutoff)) return false;
+      if (!query) return true;
+      return `${user.username} ${user.displayName}`.toLowerCase().includes(query);
+    });
+
+  const summaryRow = await first<Record<string, number>>(
+    env.DB,
+    `SELECT
+      (SELECT COUNT(*) FROM users) AS users,
+      (SELECT COUNT(*) FROM users WHERE role = 'admin') AS admins,
+      (SELECT COUNT(*) FROM posts) AS posts,
+      (SELECT COUNT(*) FROM posts WHERE status = 'published') AS published_posts,
+      (SELECT COUNT(*) FROM threads) AS threads,
+      (SELECT COUNT(*) FROM threads WHERE status = 'hidden') AS hidden_threads,
+      (SELECT COUNT(*) FROM comments) AS comments,
+      (SELECT COUNT(*) FROM comments WHERE status = 'hidden') AS hidden_comments,
+      (SELECT COUNT(*) FROM reports WHERE status = 'open') AS open_reports,
+      (SELECT COUNT(*) FROM users
+        WHERE role != 'admin' AND datetime(COALESCE(last_login_at, created_at)) <= datetime(?)) AS inactive_users`,
+    cutoff,
+  );
+
+  return json({
+    users,
+    cutoff,
+    inactiveDays: INACTIVE_DAYS,
+    summary: {
+      users: Number(summaryRow?.users ?? 0),
+      admins: Number(summaryRow?.admins ?? 0),
+      posts: Number(summaryRow?.posts ?? 0),
+      publishedPosts: Number(summaryRow?.published_posts ?? 0),
+      threads: Number(summaryRow?.threads ?? 0),
+      hiddenThreads: Number(summaryRow?.hidden_threads ?? 0),
+      comments: Number(summaryRow?.comments ?? 0),
+      hiddenComments: Number(summaryRow?.hidden_comments ?? 0),
+      openReports: Number(summaryRow?.open_reports ?? 0),
+      inactiveUsers: Number(summaryRow?.inactive_users ?? 0),
+    },
+  });
+}
+
+async function adminDeleteUser(env: Env, request: Request, id: string): Promise<Response> {
+  const admin = await requireAdmin(env.DB, request);
+  if (id === admin.id) fail(400, '不能删除当前登录的管理员账号');
+  const target = await first<UserRow>(env.DB, 'SELECT * FROM users WHERE id = ?', id);
+  if (!target) return json({ ok: true, deleted: true });
+  if (target.role === 'admin') fail(400, '管理员账号请在站点配置中调整，后台不提供删除');
+  await deleteUserCompletely(env.DB, id);
+  return json({ ok: true, deleted: true });
+}
+
+async function adminNotes(env: Env, request: Request, url: URL): Promise<Response> {
+  await requireAdmin(env.DB, request);
+  const query = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+  const visibility = url.searchParams.get('visibility') ?? 'all';
+  const rows = await all<NoteRow>(
+    env.DB,
+    `${NOTE_SELECT}
+     ORDER BY n.updated_at DESC
+     LIMIT 300`,
+  );
+  const notes = rows
+    .map(mapNote)
+    .filter((note) => {
+      if (visibility !== 'all' && note.visibility !== visibility) return false;
+      if (!query) return true;
+      return `${note.title} ${note.authorName} ${note.body}`.toLowerCase().includes(query);
+    });
+  return json({ notes });
+}
+
+async function adminNoteAction(env: Env, request: Request, method: string, id: string): Promise<Response> {
+  await requireAdmin(env.DB, request);
+  const row = await loadNote(env.DB, id);
+  if (method === 'DELETE') {
+    if (!row) return json({ ok: true });
+    await run(env.DB, 'DELETE FROM notes WHERE id = ?', id);
+    return json({ ok: true });
+  }
+  if (method === 'PATCH') {
+    if (!row) fail(404, '笔记不存在或已被删除');
+    const body = await readBody(request);
+    const visibility = body.visibility === 'public' ? 'public' : body.visibility === 'private' ? 'private' : null;
+    if (!visibility) fail(400, '笔记可见性无效');
+    await run(
+      env.DB,
+      'UPDATE notes SET visibility = ?, updated_at = ? WHERE id = ?',
+      visibility,
+      new Date().toISOString(),
+      id,
+    );
+    const updated = await loadNote(env.DB, id);
+    if (!updated) fail(500, '保存笔记失败，请稍后重试');
+    return json({ note: mapNote(updated) });
+  }
+  methodNotAllowed();
+}
+
 async function route(request: Request, env: Env): Promise<Response> {
   if (!env.DB) fail(503, '云端数据库尚未绑定，请稍后重试');
+  await ensurePostsSchema(env.DB).catch(() => undefined);
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
   let parts: string[];
@@ -1556,6 +1908,58 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (path === '/admin/overview') {
     if (method !== 'GET') methodNotAllowed();
     return adminOverview(env, request);
+  }
+  if (path === '/posts' && method === 'GET') {
+    return json({ posts: await listPublishedPosts(env.DB) });
+  }
+  const publicPostMatch = path.match(/^\/posts\/([^/]+)$/);
+  if (publicPostMatch && method === 'GET') {
+    const row = await loadPost(env.DB, publicPostMatch[1]);
+    if (!row || row.status !== 'published') return json({ post: null });
+    return json({ post: mapPost(row) });
+  }
+  if (path === '/admin/posts') {
+    if (method === 'GET') {
+      await requireAdmin(env.DB, request);
+      const rows = await all<PostRow>(
+        env.DB,
+        `${POST_SELECT} ORDER BY p.pinned DESC, p.updated_at DESC LIMIT 200`,
+      );
+      return json({ posts: rows.map(mapPost) });
+    }
+    if (method !== 'POST') methodNotAllowed();
+    return createPost(env, request, await readBody(request));
+  }
+  const adminPostMatch = path.match(/^\/admin\/posts\/([^/]+)$/);
+  if (adminPostMatch) {
+    const postId = adminPostMatch[1];
+    if (method === 'PATCH') return updatePost(env, request, postId, await readBody(request));
+    if (method === 'DELETE') {
+      await requireAdmin(env.DB, request);
+      await run(env.DB, 'DELETE FROM posts WHERE id = ?', postId);
+      return json({ ok: true });
+    }
+    if (method === 'GET') {
+      await requireAdmin(env.DB, request);
+      const row = await loadPost(env.DB, postId);
+      return json({ post: row ? mapPost(row) : null });
+    }
+    methodNotAllowed();
+  }
+  if (path === '/admin/users' && method === 'GET') {
+    return adminUsers(env, request, url);
+  }
+  const adminUserMatch = path.match(/^\/admin\/users\/([^/]+)$/);
+  if (adminUserMatch) {
+    if (method !== 'DELETE') methodNotAllowed();
+    return adminDeleteUser(env, request, adminUserMatch[1]);
+  }
+  if (path === '/admin/notes' && method === 'GET') {
+    return adminNotes(env, request, url);
+  }
+  const adminNoteMatch = path.match(/^\/admin\/notes\/([^/]+)$/);
+  if (adminNoteMatch) {
+    return adminNoteAction(env, request, method, adminNoteMatch[1]);
   }
 
   const profileMatch = path.match(/^\/profiles\/([^/]+)$/);

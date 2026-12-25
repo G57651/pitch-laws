@@ -1,31 +1,64 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowRight,
+  BookOpen,
   Check,
   Clock,
   ExternalLink,
+  Eye,
+  EyeOff,
+  FileText,
   Flag,
+  LayoutDashboard,
   MessageSquare,
+  Pencil,
+  Pin,
+  Plus,
   RefreshCw,
   RotateCcw,
+  Save,
+  Search,
   Shield,
   ShieldAlert,
   ThumbsUp,
+  Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './AuthProvider';
-import { Avatar, BackendBadge, DemoStrip, EmptyState, Spinner } from './ui';
-import type { AdminOverview, ContentStatus, ModeChapters, Report, TargetType } from '@/lib/types';
+import { Avatar, BackendBadge, DemoStrip, EmptyState, MarkdownView, Spinner } from './ui';
+import type {
+  AdminSummary,
+  ContentStatus,
+  ModeChapters,
+  Post,
+  PostInput,
+  PostStatus,
+  Report,
+  Role,
+  TargetType,
+  Thread,
+} from '@/lib/types';
 import {
+  createPost,
+  deleteNoteByAdmin,
+  deletePost,
+  deleteUserByAdmin,
   getAdminOverview,
+  isDemoMode,
+  listAdminPosts,
+  listAdminNotes,
+  listAdminUsers,
+  listThreads,
   resolveReport,
+  setAdminNoteVisibility,
   setCommentStatus,
   setThreadStatus,
   signOut,
+  updatePost,
 } from '@/lib/backend';
-import { errorMessage, excerpt, timeAgo } from '@/lib/format';
-import { isDemoMode } from '@/lib/backend';
+import { chapterLabel } from '@/lib/chapters';
+import { errorMessage, excerpt, formatDate, formatDateTime, parseTags, timeAgo } from '@/lib/format';
 import { DEMO_PASSWORD } from '@/lib/demo-data';
 
 interface Notice {
@@ -33,24 +66,36 @@ interface Notice {
   text: string;
 }
 
+type AdminTab = 'dashboard' | 'posts' | 'notes' | 'users' | 'threads' | 'reports';
 type ReportView = 'all' | 'open' | 'done';
-type AdminTab = 'reports' | 'hidden';
+
+const EMPTY_POST: PostInput = {
+  title: '',
+  summary: '',
+  body: '',
+  coverImage: '',
+  tags: [],
+  status: 'draft',
+  pinned: false,
+};
+
+const TABS: Array<{ key: AdminTab; label: string; Icon: typeof LayoutDashboard }> = [
+  { key: 'dashboard', label: '总览', Icon: LayoutDashboard },
+  { key: 'posts', label: '文章', Icon: FileText },
+  { key: 'notes', label: '笔记', Icon: BookOpen },
+  { key: 'users', label: '注册用户', Icon: Users },
+  { key: 'threads', label: '讨论区', Icon: MessageSquare },
+  { key: 'reports', label: '举报', Icon: Flag },
+];
 
 function AdminInner({ modes }: { modes: ModeChapters[] }) {
-  void modes;
   const { user, loading: authLoading } = useAuth();
   const userId = user?.id ?? '';
   const isAdmin = user?.role === 'admin';
 
-  const [overview, setOverview] = useState<AdminOverview | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [reloadKey, setReloadKey] = useState(0);
+  const [tab, setTab] = useState<AdminTab>('dashboard');
   const [notice, setNotice] = useState<Notice | null>(null);
   const [actionKey, setActionKey] = useState<string | null>(null);
-  const [tab, setTab] = useState<AdminTab>('reports');
-  const [reportView, setReportView] = useState<ReportView>('all');
-  const [loginHref] = useState('/admin-login');
   const aliveRef = useRef(true);
 
   useEffect(() => {
@@ -66,32 +111,6 @@ function AdminInner({ modes }: { modes: ModeChapters[] }) {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  useEffect(() => {
-    if (authLoading) return;
-    if (!user || user.role !== 'admin') {
-      setOverview(null);
-      setLoading(false);
-      setError('');
-      return;
-    }
-    let alive = true;
-    setLoading(true);
-    setError('');
-    getAdminOverview()
-      .then((data) => {
-        if (alive) setOverview(data);
-      })
-      .catch((err) => {
-        if (alive) setError(errorMessage(err, '加载管理数据失败，请稍后重试'));
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [authLoading, userId, isAdmin, reloadKey]);
-
   const runAction = async (key: string, task: () => Promise<void>, successText: string) => {
     if (actionKey) return;
     setActionKey(key);
@@ -99,7 +118,6 @@ function AdminInner({ modes }: { modes: ModeChapters[] }) {
       await task();
       if (!aliveRef.current) return;
       setNotice({ type: 'success', text: successText });
-      setReloadKey((value) => value + 1);
     } catch (err) {
       if (!aliveRef.current) return;
       setNotice({ type: 'error', text: errorMessage(err, '操作失败，请稍后重试') });
@@ -107,58 +125,6 @@ function AdminInner({ modes }: { modes: ModeChapters[] }) {
       if (aliveRef.current) setActionKey(null);
     }
   };
-
-  const changeTargetStatus = async (targetType: TargetType, targetId: string, status: ContentStatus) => {
-    if (targetType === 'thread') await setThreadStatus(targetId, status);
-    else await setCommentStatus(targetId, status);
-  };
-
-  const handleHideAndResolve = (report: Report) =>
-    runAction(
-      `${report.id}:resolve`,
-      async () => {
-        await changeTargetStatus(report.targetType, report.targetId, 'hidden');
-        await resolveReport(report.id, 'resolved');
-      },
-      '已隐藏内容并结案，普通用户将看不到该内容',
-    );
-
-  const handleResolveKeepHidden = (report: Report) =>
-    runAction(`${report.id}:resolve`, () => resolveReport(report.id, 'resolved'), '举报已结案，内容保持隐藏');
-
-  const handleResolveDeleted = (report: Report) =>
-    runAction(`${report.id}:resolve`, () => resolveReport(report.id, 'resolved'), '举报已结案');
-
-  const handleRestoreAndResolve = (report: Report) =>
-    runAction(
-      `${report.id}:resolve`,
-      async () => {
-        await changeTargetStatus(report.targetType, report.targetId, 'visible');
-        await resolveReport(report.id, 'resolved');
-      },
-      '已恢复内容显示并结案',
-    );
-
-  const handleDismiss = (report: Report) =>
-    runAction(`${report.id}:dismiss`, () => resolveReport(report.id, 'dismissed'), '已驳回该举报');
-
-  const handleRestoreTarget = (targetType: TargetType, targetId: string, key: string) =>
-    runAction(key, () => changeTargetStatus(targetType, targetId, 'visible'), '内容已恢复显示');
-
-  const handleHideTarget = (targetType: TargetType, targetId: string, key: string) =>
-    runAction(key, () => changeTargetStatus(targetType, targetId, 'hidden'), '内容已隐藏');
-
-  const reports = overview?.reports ?? [];
-  const openReports = reports.filter((item) => item.status === 'open');
-  const doneReports = reports.filter((item) => item.status !== 'open');
-  const hiddenThreads = overview?.hiddenThreads ?? [];
-  const hiddenComments = overview?.hiddenComments ?? [];
-
-  const filteredReports = useMemo(() => {
-    if (reportView === 'open') return openReports;
-    if (reportView === 'done') return doneReports;
-    return reports;
-  }, [reports, reportView, openReports, doneReports]);
 
   const handleSwitchAccount = async () => {
     try {
@@ -169,22 +135,77 @@ function AdminInner({ modes }: { modes: ModeChapters[] }) {
     }
   };
 
+  if (authLoading) {
+    return (
+      <div className="shell py-16">
+        <Spinner label="正在读取登录状态…" />
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="shell py-10 sm:py-14">
+        <AdminGate
+          title="请先登录管理员账号"
+          desc={
+            isDemoMode
+              ? `演示模式下可在管理员入口使用 admin / ${DEMO_PASSWORD} 登录体验。`
+              : '管理后台只对管理员开放，请从独立的“管理员入口”使用管理员凭据登录。'
+          }
+          tone="neutral"
+          action={
+            <a href="/admin-login" className="btn btn-primary shrink-0">
+              前往管理员入口
+              <ArrowRight size={15} />
+            </a>
+          }
+        />
+      </div>
+    );
+  }
+
+  if (!isAdmin) {
+    return (
+      <div className="shell py-10 sm:py-14">
+        <AdminGate
+          title="当前账号没有管理员权限"
+          desc={`你正在以「${user.displayName}」（@${user.username || user.email}）登录，角色为普通成员。请退出后从管理员入口使用管理员凭据登录。`}
+          tone="danger"
+          action={
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => void handleSwitchAccount()}>
+                切换账号
+              </button>
+              <a href="/" className="btn btn-outline btn-sm">
+                返回首页
+              </a>
+            </div>
+          }
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="shell py-8 sm:py-10">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="eyebrow text-grass">Moderation</p>
+          <p className="eyebrow text-grass">Editorial Console</p>
           <h1 className="cn-title mt-2 text-[28px] text-ink sm:text-[34px]">管理后台</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted">
-            处理讨论区举报：隐藏违规帖子或回复、恢复误判内容、结案或驳回举报。隐藏操作不会物理删除内容，处理记录会保留。
+            以博客后台的方式管理站点：撰写与发布文章、查看注册用户、维护讨论区内容，并处理举报。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <BackendBadge />
-          <a href="/discussions" className="btn btn-outline btn-sm">
-            <MessageSquare size={14} />
-            返回讨论区
+          <a href="/" className="btn btn-outline btn-sm">
+            <ExternalLink size={14} />
+            查看站点
           </a>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void handleSwitchAccount()}>
+            退出
+          </button>
         </div>
       </div>
 
@@ -199,478 +220,1215 @@ function AdminInner({ modes }: { modes: ModeChapters[] }) {
         </div>
       )}
 
-      {authLoading ? (
-        <div className="mt-8">
-          <Spinner label="正在读取登录状态…" />
+      <nav className="mt-6 flex flex-wrap gap-1 rounded-2xl border border-line bg-white p-1.5" aria-label="后台模块">
+        {TABS.map(({ key, label, Icon }) => (
+          <button
+            key={key}
+            type="button"
+            aria-current={tab === key ? 'page' : undefined}
+            className={`inline-flex h-10 items-center gap-1.5 rounded-xl px-3.5 text-[13.5px] font-semibold transition-colors ${
+              tab === key ? 'bg-forest text-cream' : 'text-muted hover:bg-mist hover:text-ink'
+            }`}
+            onClick={() => setTab(key)}
+          >
+            <Icon size={15} aria-hidden="true" />
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      <div className="mt-5" key={userId}>
+        {tab === 'dashboard' && <DashboardTab onJump={setTab} />}
+        {tab === 'posts' && (
+          <PostsTab runAction={runAction} actionKey={actionKey} notice={setNotice} />
+        )}
+        {tab === 'notes' && <NotesTab runAction={runAction} actionKey={actionKey} modes={modes} />}
+        {tab === 'users' && (
+          <UsersTab runAction={runAction} actionKey={actionKey} currentUserId={userId} />
+        )}
+        {tab === 'threads' && <ThreadsTab runAction={runAction} actionKey={actionKey} />}
+        {tab === 'reports' && <ReportsTab runAction={runAction} actionKey={actionKey} />}
+      </div>
+    </div>
+  );
+}
+
+function AdminGate({
+  title,
+  desc,
+  tone,
+  action,
+}: {
+  title: string;
+  desc: string;
+  tone: 'neutral' | 'danger';
+  action: React.ReactNode;
+}) {
+  const danger = tone === 'danger';
+  return (
+    <div className="card flex flex-col items-start justify-between gap-4 p-6 sm:flex-row sm:items-center">
+      <div className="flex items-start gap-3">
+        <span
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${danger ? 'bg-[#fceeed] text-[#a3362d]' : 'bg-mist text-forest'}`}
+        >
+          {danger ? <ShieldAlert size={20} aria-hidden="true" /> : <Shield size={20} aria-hidden="true" />}
+        </span>
+        <div>
+          <h2 className="text-[16px] font-bold text-ink">{title}</h2>
+          <p className="mt-1 text-[13.5px] leading-relaxed text-muted">{desc}</p>
         </div>
-      ) : !user ? (
-        <div className="card mt-6 flex flex-col items-start justify-between gap-4 p-6 sm:flex-row sm:items-center">
-          <div className="flex items-start gap-3">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-mist text-forest">
-              <Shield size={20} aria-hidden="true" />
-            </span>
-            <div>
-              <h2 className="text-[16px] font-bold text-ink">请先登录管理员账号</h2>
-              <p className="mt-1 text-[13.5px] leading-relaxed text-muted">
-                管理后台只对管理员开放。{
-                  isDemoMode
-                    ? `演示模式下可在管理员入口使用 admin / ${DEMO_PASSWORD} 登录体验。`
-                    : '请从独立的“管理员入口”使用管理员凭据登录。'
-                }
-              </p>
+      </div>
+      {action}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 总览                                                                 */
+/* ------------------------------------------------------------------ */
+
+function useAdminData<T>(loader: () => Promise<T>, deps: unknown[]) {
+  const [data, setData] = useState<T | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError('');
+    loader()
+      .then((next) => {
+        if (alive) setData(next);
+      })
+      .catch((err) => {
+        if (alive) setError(errorMessage(err, '加载数据失败，请稍后重试'));
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [...deps, reloadKey]);
+
+  return { data, loading, error, reload: () => setReloadKey((value) => value + 1) };
+}
+
+function LoadingCard({ label }: { label: string }) {
+  return (
+    <div className="card mt-5 p-8">
+      <Spinner label={label} />
+    </div>
+  );
+}
+
+function ErrorCard({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div className="card mt-5 p-6">
+      <div className="notice notice-error flex-wrap items-center justify-between gap-2" role="alert">
+        <span>{message}</span>
+        <button type="button" className="btn btn-outline btn-sm" onClick={onRetry}>
+          <RefreshCw size={13} />
+          重试
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function StatCard({
+  label,
+  value,
+  hint,
+  Icon,
+  tone,
+  onClick,
+}: {
+  label: string;
+  value: number;
+  hint?: string;
+  Icon: typeof LayoutDashboard;
+  tone: string;
+  onClick?: () => void;
+}) {
+  const content = (
+    <>
+      <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tone}`}>
+        <Icon size={19} aria-hidden="true" />
+      </span>
+      <div className="min-w-0">
+        <p className="font-display text-[28px] font-bold leading-none text-ink">{value}</p>
+        <p className="mt-1 text-[12px] text-muted">{label}</p>
+        {hint && <p className="mt-0.5 truncate text-[11.5px] text-[#7c8a80]">{hint}</p>}
+      </div>
+    </>
+  );
+  const className = 'card flex items-center gap-3.5 p-4 text-left transition-colors';
+  return onClick ? (
+    <button type="button" className={`${className} hover:border-grass/50`} onClick={onClick}>
+      {content}
+    </button>
+  ) : (
+    <div className={className}>{content}</div>
+  );
+}
+
+function DashboardTab({ onJump }: { onJump: (tab: AdminTab) => void }) {
+  const { data, loading, error, reload } = useAdminData(
+    () => listAdminUsers(),
+    [],
+  );
+  const overview = useAdminData(() => getAdminOverview(), []);
+
+  if (loading && !data) return <LoadingCard label="正在加载站点概览…" />;
+  if (error && !data) return <ErrorCard message={error} onRetry={reload} />;
+  const summary: AdminSummary | undefined = data?.summary;
+  const openReports = (overview.data?.reports ?? []).filter((report) => report.status === 'open');
+
+  return (
+    <div className="space-y-5">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard label="注册用户" value={summary?.users ?? 0} hint={`管理员 ${summary?.admins ?? 0} 人`} Icon={Users} tone="text-[#14532d] bg-[#eaf5ec]" onClick={() => onJump('users')} />
+        <StatCard label="已发布文章" value={summary?.publishedPosts ?? 0} hint={`草稿 ${(summary?.posts ?? 0) - (summary?.publishedPosts ?? 0)} 篇`} Icon={FileText} tone="text-[#735509] bg-[#fdf3d2]" onClick={() => onJump('posts')} />
+        <StatCard label="讨论帖" value={summary?.threads ?? 0} hint={`隐藏 ${summary?.hiddenThreads ?? 0} · 回复 ${summary?.comments ?? 0}`} Icon={MessageSquare} tone="text-[#0d5f55] bg-[#e3f4f1]" onClick={() => onJump('threads')} />
+        <StatCard label="待处理举报" value={summary?.openReports ?? openReports.length} hint="点击处理" Icon={Flag} tone="text-[#8a5a0a] bg-[#fdf5e3]" onClick={() => onJump('reports')} />
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr]">
+        <section className="card p-5">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="flex items-center gap-2 text-[16px] font-bold text-ink">
+              <FileText size={17} className="text-grass" aria-hidden="true" />
+              最近文章
+            </h2>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => onJump('posts')}>
+              全部文章
+              <ArrowRight size={13} />
+            </button>
+          </div>
+          <RecentPosts onJump={onJump} />
+        </section>
+
+        <section className="card p-5">
+          <h2 className="flex items-center gap-2 text-[16px] font-bold text-ink">
+            <Clock size={16} className="text-grass" aria-hidden="true" />
+            账号健康
+          </h2>
+          <dl className="mt-4 space-y-3 text-[13px]">
+            <div className="flex items-center justify-between gap-3 rounded-xl bg-[#f8faf5] px-3.5 py-2.5">
+              <dt className="text-muted">超过 90 天未登录</dt>
+              <dd className="font-display text-[17px] font-bold text-ink">{summary?.inactiveUsers ?? 0}</dd>
             </div>
-          </div>
-          <a href={loginHref} className="btn btn-primary shrink-0">
-            前往管理员入口
-            <ArrowRight size={15} />
-          </a>
-        </div>
-      ) : !isAdmin ? (
-        <div className="card mt-6 p-6">
-          <div className="flex items-start gap-3">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#fceeed] text-[#a3362d]">
-              <ShieldAlert size={20} aria-hidden="true" />
-            </span>
-            <div>
-              <h2 className="text-[16px] font-bold text-ink">当前账号没有管理员权限</h2>
-              <p className="mt-1 text-[13.5px] leading-relaxed text-muted">
-                你正在以「{user.displayName}」（@{user.username || user.email}）登录，角色为普通成员。{
-                  isDemoMode
-                    ? '可以退出后从管理员入口使用演示管理员账号登录。'
-                    : '请退出后从管理员入口使用管理员凭据登录。'
-                }
-              </p>
-              <div className="mt-4 flex flex-wrap gap-2">
-                <button type="button" className="btn btn-primary btn-sm" onClick={() => void handleSwitchAccount()}>
-                  切换账号
-                </button>
-                <a href="/discussions" className="btn btn-outline btn-sm">
-                  返回讨论区
-                </a>
-              </div>
+            <div className="flex items-center justify-between gap-3 rounded-xl bg-[#f8faf5] px-3.5 py-2.5">
+              <dt className="text-muted">已隐藏帖子 / 回复</dt>
+              <dd className="font-display text-[17px] font-bold text-ink">
+                {summary?.hiddenThreads ?? 0} / {summary?.hiddenComments ?? 0}
+              </dd>
             </div>
+            <div className="flex items-center justify-between gap-3 rounded-xl bg-[#f8faf5] px-3.5 py-2.5">
+              <dt className="text-muted">全部文章</dt>
+              <dd className="font-display text-[17px] font-bold text-ink">{summary?.posts ?? 0}</dd>
+            </div>
+          </dl>
+          <p className="mt-4 text-[12px] leading-relaxed text-muted">
+            普通账号连续 90 天未登录会被自动清理，管理员账号不参与清理。
+          </p>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function RecentPosts({ onJump }: { onJump: (tab: AdminTab) => void }) {
+  const { data, loading, error } = useAdminData(() => listAdminPosts(), []);
+  if (loading && !data) return <p className="mt-4 text-[13px] text-muted">正在加载…</p>;
+  if (error) return <p className="mt-4 text-[13px] text-[#a3362d]">{error}</p>;
+  const posts = (data ?? []).slice(0, 5);
+  if (!posts.length) {
+    return (
+      <div className="mt-4 rounded-xl border border-dashed border-line px-4 py-6 text-center">
+        <p className="text-[13px] text-muted">还没有文章。</p>
+        <button type="button" className="btn btn-primary btn-sm mt-3" onClick={() => onJump('posts')}>
+          <Plus size={14} />
+          写第一篇文章
+        </button>
+      </div>
+    );
+  }
+  return (
+    <ul className="mt-4 divide-y divide-line">
+      {posts.map((post) => (
+        <li key={post.id} className="flex items-start gap-3 py-3">
+          <span className="mt-1 h-2 w-2 shrink-0 rounded-full" style={{ background: post.status === 'published' ? 'var(--color-grass)' : '#c9a227' }} aria-hidden="true" />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[14px] font-semibold text-ink">{post.title}</p>
+            <p className="mt-0.5 text-[12px] text-muted">
+              {post.status === 'published' ? '已发布' : '草稿'} · {timeAgo(post.updatedAt)} · {post.authorName}
+            </p>
           </div>
-        </div>
-      ) : loading && !overview ? (
-        <div className="mt-8 space-y-4">
-          <div className="grid gap-3 sm:grid-cols-4">
-            {[0, 1, 2, 3].map((item) => (
-              <span key={item} className="skeleton block h-24 rounded-2xl" />
-            ))}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 文章管理                                                             */
+/* ------------------------------------------------------------------ */
+
+function PostsTab({
+  runAction,
+  actionKey,
+  notice,
+}: {
+  runAction: (key: string, task: () => Promise<void>, successText: string) => Promise<void>;
+  actionKey: string | null;
+  notice: (value: Notice | null) => void;
+}) {
+  const { data, loading, error, reload } = useAdminData(() => listAdminPosts(), []);
+  const [statusFilter, setStatusFilter] = useState<'all' | PostStatus>('all');
+  const [query, setQuery] = useState('');
+  const [editing, setEditing] = useState<Post | null>(null);
+  const [draft, setDraft] = useState<PostInput>(EMPTY_POST);
+  const [tagText, setTagText] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [preview, setPreview] = useState(false);
+
+  const posts = useMemo(() => {
+    const list = data ?? [];
+    const keyword = query.trim().toLowerCase();
+    return list.filter((post) => {
+      if (statusFilter !== 'all' && post.status !== statusFilter) return false;
+      if (!keyword) return true;
+      return `${post.title} ${post.summary} ${post.tags.join(' ')}`.toLowerCase().includes(keyword);
+    });
+  }, [data, statusFilter, query]);
+
+  const openNew = () => {
+    setEditing(null);
+    setDraft(EMPTY_POST);
+    setTagText('');
+    setFormError('');
+    setPreview(false);
+  };
+
+  const openEdit = (post: Post) => {
+    setEditing(post);
+    setDraft({
+      title: post.title,
+      summary: post.summary,
+      body: post.body,
+      coverImage: post.coverImage,
+      tags: post.tags,
+      status: post.status,
+      pinned: post.pinned,
+    });
+    setTagText(post.tags.join('，'));
+    setFormError('');
+    setPreview(false);
+    window.scrollTo({ top: 0 });
+  };
+
+  const save = async (nextStatus?: PostStatus) => {
+    setFormError('');
+    const payload: PostInput = {
+      ...draft,
+      title: draft.title.trim(),
+      summary: draft.summary.trim(),
+      body: draft.body.trim(),
+      coverImage: draft.coverImage.trim(),
+      tags: parseTags(tagText),
+      status: nextStatus ?? draft.status,
+    };
+    if (payload.title.length < 2) return setFormError('标题至少需要 2 个字');
+    if (!payload.body) return setFormError('正文不能为空');
+    setSaving(true);
+    try {
+      if (editing) await updatePost(editing.id, payload);
+      else await createPost(payload);
+      notice({
+        type: 'success',
+        text: payload.status === 'published' ? '文章已发布' : '草稿已保存',
+      });
+      setEditing(null);
+      setDraft(EMPTY_POST);
+      setTagText('');
+      reload();
+    } catch (err) {
+      setFormError(errorMessage(err, '保存文章失败，请稍后重试'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const editingOpen = editing !== null || draft.title || draft.body;
+
+  return (
+    <div className="space-y-5">
+      <section className="card p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-[16px] font-bold text-ink">{editing ? '编辑文章' : '写新文章'}</h2>
+            <p className="mt-1 text-[12.5px] text-muted">
+              支持 Markdown 正文。发布后可在站点访问 <code className="rounded bg-mist px-1">/blog</code> 阅读。
+            </p>
           </div>
-          <Spinner label="正在加载管理数据…" />
-        </div>
-      ) : error && !overview ? (
-        <div className="card mt-6 p-6">
-          <div className="notice notice-error flex-wrap items-center justify-between gap-2" role="alert">
-            <span>{error}</span>
-            <button type="button" className="btn btn-outline btn-sm" onClick={() => setReloadKey((key) => key + 1)}>
-              <RefreshCw size={13} />
-              重试
+          <div className="flex flex-wrap items-center gap-2">
+            {editingOpen && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={openNew}>
+                <X size={14} />
+                清空
+              </button>
+            )}
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => setPreview((value) => !value)} disabled={!draft.body.trim()}>
+              {preview ? <EyeOff size={14} /> : <Eye size={14} />}
+              {preview ? '返回编辑' : '预览'}
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" disabled={saving} onClick={() => void save('draft')}>
+              <Save size={14} />
+              {saving ? '保存中…' : '存为草稿'}
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={() => void save('published')}>
+              <Check size={14} />
+              {saving ? '发布中…' : '发布'}
             </button>
           </div>
         </div>
-      ) : (
-        <div className="mt-6 space-y-5">
-          {/* 概览 */}
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+
+        {formError && <div className="notice notice-error mt-4" role="alert">{formError}</div>}
+
+        {preview ? (
+          <article className="mt-5 rounded-2xl border border-line bg-white p-5 sm:p-7">
+            <p className="eyebrow text-grass">预览</p>
+            <h3 className="cn-title mt-2 text-[26px] text-ink">{draft.title || '未命名文章'}</h3>
+            {draft.summary && <p className="mt-2 text-[14px] leading-relaxed text-muted">{draft.summary}</p>}
+            <div className="mt-5">
+              <MarkdownView markdown={draft.body} className="text-[15px] leading-relaxed text-[#2a3a31]" />
+            </div>
+          </article>
+        ) : (
+          <div className="mt-4 grid gap-3">
+            <div>
+              <label className="label" htmlFor="post-title">标题</label>
+              <input
+                id="post-title"
+                className="input"
+                value={draft.title}
+                maxLength={140}
+                placeholder="例如：2026/27 手球规则到底改了什么？"
+                onChange={(event) => setDraft({ ...draft, title: event.target.value })}
+              />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-[1.2fr_1fr]">
+              <div>
+                <label className="label" htmlFor="post-tags">标签（逗号分隔，最多 6 个）</label>
+                <input
+                  id="post-tags"
+                  className="input"
+                  value={tagText}
+                  placeholder="手球，越位，五人制"
+                  onChange={(event) => setTagText(event.target.value)}
+                />
+              </div>
+              <div>
+                <label className="label" htmlFor="post-cover">封面图地址（可选）</label>
+                <input
+                  id="post-cover"
+                  className="input"
+                  value={draft.coverImage}
+                  placeholder="/book/11-p059.webp 或 https://…"
+                  onChange={(event) => setDraft({ ...draft, coverImage: event.target.value })}
+                />
+              </div>
+            </div>
+            <div>
+              <label className="label" htmlFor="post-summary">摘要（可选，列表页展示）</label>
+              <textarea
+                id="post-summary"
+                className="input min-h-[72px] resize-y"
+                value={draft.summary}
+                maxLength={300}
+                placeholder="一句话说明这篇讲什么"
+                onChange={(event) => setDraft({ ...draft, summary: event.target.value })}
+              />
+            </div>
+            <div>
+              <label className="label" htmlFor="post-body">正文（Markdown）</label>
+              <textarea
+                id="post-body"
+                className="input min-h-[320px] resize-y font-mono text-[13.5px] leading-relaxed"
+                value={draft.body}
+                maxLength={40000}
+                placeholder={'## 小标题\n\n正文段落，支持 **加粗**、列表和 [链接](/laws/11/offside/)。'}
+                onChange={(event) => setDraft({ ...draft, body: event.target.value })}
+              />
+            </div>
+            <label className="inline-flex w-fit items-center gap-2 text-[13px] text-[#3b4e44]">
+              <input
+                type="checkbox"
+                className="h-4 w-4 accent-[var(--color-grass)]"
+                checked={draft.pinned}
+                onChange={(event) => setDraft({ ...draft, pinned: event.target.checked })}
+              />
+              <Pin size={13} />
+              在博客列表置顶
+            </label>
+          </div>
+        )}
+      </section>
+
+      <section className="card p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="flex items-center gap-2 text-[16px] font-bold text-ink">
+            <FileText size={17} className="text-grass" aria-hidden="true" />
+            全部文章
+            <span className="font-display text-[15px] font-semibold text-grass">{(data ?? []).length}</span>
+          </h2>
+          <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                { label: '待处理举报', value: openReports.length, Icon: AlertTriangle, tone: 'text-[#8a5a0a] bg-[#fdf5e3]' },
-                { label: '已处理举报', value: doneReports.length, Icon: Check, tone: 'text-[#14532d] bg-[#eaf5ec]' },
-                { label: '已隐藏帖子', value: hiddenThreads.length, Icon: MessageSquare, tone: 'text-[#3f5348] bg-mist' },
-                { label: '已隐藏回复', value: hiddenComments.length, Icon: Flag, tone: 'text-[#3f5348] bg-mist' },
+                ['all', '全部'],
+                ['published', '已发布'],
+                ['draft', '草稿'],
               ] as const
-            ).map(({ label, value, Icon, tone }) => (
-              <div key={label} className="card flex items-center gap-3.5 p-4">
-                <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tone}`}>
-                  <Icon size={19} aria-hidden="true" />
-                </span>
-                <div>
-                  <p className="font-display text-[30px] font-bold leading-none text-ink">{value}</p>
-                  <p className="mt-1 text-[12px] text-muted">{label}</p>
-                </div>
-              </div>
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={`tag-btn ${statusFilter === key ? 'is-active' : ''}`}
+                onClick={() => setStatusFilter(key)}
+              >
+                {label}
+              </button>
             ))}
-          </div>
-
-          {/* Tabs */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex rounded-full border border-line bg-white p-1" role="tablist" aria-label="管理模块">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'reports'}
-                className={`h-9 rounded-full px-4 text-[13.5px] font-semibold transition-colors ${
-                  tab === 'reports' ? 'bg-forest text-cream' : 'text-muted hover:text-ink'
-                }`}
-                onClick={() => setTab('reports')}
-              >
-                举报处理（{reports.length}）
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'hidden'}
-                className={`h-9 rounded-full px-4 text-[13.5px] font-semibold transition-colors ${
-                  tab === 'hidden' ? 'bg-forest text-cream' : 'text-muted hover:text-ink'
-                }`}
-                onClick={() => setTab('hidden')}
-              >
-                已隐藏内容（{hiddenThreads.length + hiddenComments.length}）
-              </button>
+            <div className="relative">
+              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+              <input
+                className="input !h-9 w-52 !pl-9 text-[13px]"
+                placeholder="搜索标题或标签"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
             </div>
-
-            {tab === 'reports' && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    ['all', `全部 ${reports.length}`],
-                    ['open', `待处理 ${openReports.length}`],
-                    ['done', `已处理 ${doneReports.length}`],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`tag-btn ${reportView === key ? 'is-active' : ''}`}
-                    onClick={() => setReportView(key)}
-                  >
-                    {label}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setReloadKey((key) => key + 1)}
-                  disabled={loading}
-                  title="刷新数据"
-                >
-                  <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-                  刷新
-                </button>
-              </div>
-            )}
           </div>
+        </div>
 
-          {/* 举报列表 */}
-          {tab === 'reports' && (
-            <div className="space-y-3">
-              {filteredReports.length === 0 && (
-                <EmptyState
-                  icon={<Shield size={28} />}
-                  title={reportView === 'open' ? '没有待处理的举报' : '还没有举报记录'}
-                  desc="讨论区一切正常。有新举报时会出现在这里，并显示被举报内容与作者。"
-                  action={
-                    reportView !== 'all' ? (
-                      <button type="button" className="btn btn-outline btn-sm" onClick={() => setReportView('all')}>
-                        查看全部
+        {loading && !data ? (
+          <div className="py-8"><Spinner label="正在加载文章…" /></div>
+        ) : error ? (
+          <div className="notice notice-error mt-4" role="alert">{error}</div>
+        ) : posts.length === 0 ? (
+          <EmptyState
+            icon={<FileText size={28} />}
+            title={query || statusFilter !== 'all' ? '没有符合条件的文章' : '还没有文章'}
+            desc="在上方写第一篇，发布后会出现在博客列表。"
+          />
+        ) : (
+          <ul className="mt-4 divide-y divide-line">
+            {posts.map((post) => {
+              const busy = actionKey !== null;
+              return (
+                <li key={post.id} className="flex flex-wrap items-start gap-3 py-4">
+                  {post.coverImage ? (
+                    <img src={post.coverImage} alt="" className="h-16 w-24 shrink-0 rounded-lg object-cover" loading="lazy" />
+                  ) : (
+                    <span className="flex h-16 w-24 shrink-0 items-center justify-center rounded-lg bg-mist text-[#9aab9f]">
+                      <FileText size={20} aria-hidden="true" />
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="truncate text-[15px] font-bold text-ink">{post.title}</p>
+                      {post.pinned && <span className="chip chip-yellow !h-5 !text-[11px]">置顶</span>}
+                      <span className={`chip !h-5 !text-[11px] ${post.status === 'published' ? 'chip-teal' : ''}`}>
+                        {post.status === 'published' ? '已发布' : '草稿'}
+                      </span>
+                    </div>
+                    <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-muted">
+                      {post.summary || excerpt(post.body, 120)}
+                    </p>
+                    <p className="mt-1 text-[12px] text-muted">
+                      {post.authorName} · 更新于 {formatDateTime(post.updatedAt)}
+                      {post.status === 'published' && post.publishedAt ? ` · 发布于 ${formatDate(post.publishedAt)}` : ''}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button type="button" className="btn btn-outline btn-sm" onClick={() => openEdit(post)}>
+                      <Pencil size={13} />
+                      编辑
+                    </button>
+                    {post.status === 'published' ? (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        disabled={busy}
+                        onClick={() => void runAction(`post-hide:${post.id}`, () => updatePost(post.id, { status: 'draft' }).then(() => undefined), '已转为草稿，站点不再显示').then(reload)}
+                      >
+                        <EyeOff size={13} />
+                        下线
                       </button>
-                    ) : undefined
-                  }
-                />
-              )}
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={busy}
+                        onClick={() => void runAction(`post-pub:${post.id}`, () => updatePost(post.id, { status: 'published' }).then(() => undefined), '文章已发布').then(reload)}
+                      >
+                        <Check size={13} />
+                        发布
+                      </button>
+                    )}
+                    {post.status === 'published' && (
+                      <a href={`/blog?id=${encodeURIComponent(post.id)}`} className="btn btn-ghost btn-sm" target="_blank" rel="noopener noreferrer">
+                        <ExternalLink size={13} />
+                        查看
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm text-[#a3362d]"
+                      disabled={busy}
+                      onClick={() => {
+                        if (!window.confirm(`确定删除《${post.title}》？删除后无法恢复。`)) return;
+                        void runAction(`post-del:${post.id}`, () => deletePost(post.id), '文章已删除').then(reload);
+                      }}
+                    >
+                      <Trash2 size={13} />
+                      删除
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
 
-              {filteredReports.map((report) => {
-                const busy = actionKey !== null;
-                const statusChip =
-                  report.status === 'open' ? (
+/* ------------------------------------------------------------------ */
+/* 注册用户管理                                                         */
+/* ------------------------------------------------------------------ */
+
+function NotesTab({
+  runAction,
+  actionKey,
+  modes,
+}: {
+  runAction: (key: string, task: () => Promise<void>, successText: string) => Promise<void>;
+  actionKey: string | null;
+  modes: ModeChapters[];
+}) {
+  const [query, setQuery] = useState('');
+  const [visibility, setVisibility] = useState<'all' | 'public' | 'private'>('all');
+  const [applied, setApplied] = useState({ query: '', visibility: 'all' as 'all' | 'public' | 'private' });
+  const { data, loading, error, reload } = useAdminData(
+    () => listAdminNotes(applied.query, applied.visibility),
+    [applied.query, applied.visibility],
+  );
+  const notes = data ?? [];
+
+  const apply = (nextQuery = query, nextVisibility = visibility) => {
+    setApplied({ query: nextQuery.trim(), visibility: nextVisibility });
+  };
+
+  return (
+    <div className="space-y-5">
+      <section className="card p-5">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-[16px] font-bold text-ink">
+              <BookOpen size={17} className="text-grass" aria-hidden="true" />
+              学习笔记
+              <span className="font-display text-[15px] font-semibold text-grass">{notes.length}</span>
+            </h2>
+            <p className="mt-1 text-[12.5px] leading-relaxed text-muted">
+              查看所有用户的学习笔记（含私有）。可将某条笔记的公开/私有状态切换，或删除违规笔记；删除后无法恢复。
+            </p>
+          </div>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={reload} disabled={loading}>
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+            刷新
+          </button>
+        </div>
+
+        <form
+          className="mt-4 flex flex-wrap items-end gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            apply();
+          }}
+        >
+          <div className="min-w-[220px] flex-1">
+            <label className="label" htmlFor="note-search">搜索标题、正文或作者</label>
+            <div className="relative">
+              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+              <input
+                id="note-search"
+                className="input !pl-9"
+                value={query}
+                placeholder="输入关键字后回车"
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </div>
+          </div>
+          <div>
+            <label className="label" htmlFor="note-visibility">可见性</label>
+            <select
+              id="note-visibility"
+              className="input w-32"
+              value={visibility}
+              onChange={(event) => {
+                const next = event.target.value as 'all' | 'public' | 'private';
+                setVisibility(next);
+                apply(query, next);
+              }}
+            >
+              <option value="all">全部</option>
+              <option value="public">公开</option>
+              <option value="private">私有</option>
+            </select>
+          </div>
+          <button type="submit" className="btn btn-primary btn-sm">
+            <Search size={14} />
+            筛选
+          </button>
+        </form>
+
+        {loading && !data ? (
+          <div className="py-8"><Spinner label="正在加载笔记…" /></div>
+        ) : error ? (
+          <div className="notice notice-error mt-4" role="alert">{error}</div>
+        ) : notes.length === 0 ? (
+          <EmptyState
+            icon={<BookOpen size={28} />}
+            title={applied.query || applied.visibility !== 'all' ? '没有符合条件的笔记' : '还没有学习笔记'}
+            desc="用户在任何章节写下的笔记都会出现在这里。"
+          />
+        ) : (
+          <ul className="mt-4 space-y-3">
+            {notes.map((note) => {
+              const busy = actionKey !== null;
+              return (
+                <li key={note.id} className="rounded-xl border border-line bg-white p-4">
+                  <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted">
+                    <Avatar name={note.authorName} seed={note.authorAvatarSeed ?? note.userId} size="sm" />
+                    <span className="font-medium text-[#3f5348]">{note.authorName}</span>
+                    <span className="divider-dot" aria-hidden="true" />
+                    <span>{timeAgo(note.updatedAt)}</span>
+                    <span
+                      className={`chip !h-5 !text-[11px] ${note.visibility === 'public' ? 'chip-teal' : ''}`}
+                    >
+                      {note.visibility === 'public' ? '公开' : '私有'}
+                    </span>
+                    <span className="chip !h-5 !text-[11px]">
+                      {chapterLabel(modes, note.lawMode, note.chapterSlug)}
+                    </span>
+                  </div>
+                  <p className="mt-2 text-[15px] font-bold leading-snug text-ink">{note.title}</p>
+                  <p className="mt-1 line-clamp-3 text-[13px] leading-relaxed text-muted">
+                    {excerpt(note.body, 220)}
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      disabled={busy}
+                      onClick={() => {
+                        const next = note.visibility === 'public' ? 'private' : 'public';
+                        void runAction(
+                          `note-vis:${note.id}`,
+                          () => setAdminNoteVisibility(note.id, next).then(() => undefined),
+                          next === 'public' ? '笔记已设为公开' : '笔记已设为私有，公开广场不再显示',
+                        ).then(reload);
+                      }}
+                    >
+                      {note.visibility === 'public' ? <EyeOff size={13} /> : <Eye size={13} />}
+                      {note.visibility === 'public' ? '设为私有' : '设为公开'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm text-[#a3362d]"
+                      disabled={busy}
+                      onClick={() => {
+                        if (!window.confirm(`确定删除笔记《${note.title}》？删除后无法恢复。`)) return;
+                        void runAction(`note-del:${note.id}`, () => deleteNoteByAdmin(note.id), '笔记已删除').then(reload);
+                      }}
+                    >
+                      <Trash2 size={13} />
+                      删除
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function UsersTab({
+  runAction,
+  actionKey,
+  currentUserId,
+}: {
+  runAction: (key: string, task: () => Promise<void>, successText: string) => Promise<void>;
+  actionKey: string | null;
+  currentUserId: string;
+}) {
+  const [query, setQuery] = useState('');
+  const [role, setRole] = useState<Role | 'all'>('all');
+  const [inactiveOnly, setInactiveOnly] = useState(false);
+  const [applied, setApplied] = useState({ query: '', role: 'all' as Role | 'all', inactive: false });
+  const { data, loading, error, reload } = useAdminData(
+    () => listAdminUsers(applied),
+    [applied.query, applied.role, applied.inactive],
+  );
+
+  const cutoff = data?.cutoff ? formatDate(data.cutoff) : '';
+  const users = data?.users ?? [];
+
+  const apply = () => setApplied({ query: query.trim(), role, inactive: inactiveOnly });
+
+  return (
+    <div className="space-y-5">
+      <section className="card p-5">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-[16px] font-bold text-ink">
+              <Users size={17} className="text-grass" aria-hidden="true" />
+              注册用户
+              <span className="font-display text-[15px] font-semibold text-grass">{users.length}</span>
+            </h2>
+            <p className="mt-1 text-[12.5px] leading-relaxed text-muted">
+              可查看每个账号的注册时间、最近登录与内容数量。超过 90 天未登录（{cutoff} 之前）的普通账号会自动清理。
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              className={`tag-btn ${inactiveOnly ? 'is-active' : ''}`}
+              onClick={() => {
+                const next = !inactiveOnly;
+                setInactiveOnly(next);
+                setApplied((prev) => ({ ...prev, inactive: next }));
+              }}
+            >
+              只看 90 天未登录
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={reload} disabled={loading}>
+              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+              刷新
+            </button>
+          </div>
+        </div>
+
+        <form
+          className="mt-4 flex flex-wrap items-end gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            apply();
+          }}
+        >
+          <div className="min-w-[200px] flex-1">
+            <label className="label" htmlFor="user-search">搜索用户名或昵称</label>
+            <div className="relative">
+              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+              <input
+                id="user-search"
+                className="input !pl-9"
+                value={query}
+                placeholder="输入关键字后回车"
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </div>
+          </div>
+          <div>
+            <label className="label" htmlFor="user-role">角色</label>
+            <select
+              id="user-role"
+              className="input w-32"
+              value={role}
+              onChange={(event) => setRole(event.target.value as Role | 'all')}
+            >
+              <option value="all">全部</option>
+              <option value="member">普通成员</option>
+              <option value="admin">管理员</option>
+            </select>
+          </div>
+          <button type="submit" className="btn btn-primary btn-sm">
+            <Search size={14} />
+            筛选
+          </button>
+        </form>
+
+        {loading && !data ? (
+          <div className="py-8"><Spinner label="正在加载用户…" /></div>
+        ) : error ? (
+          <div className="notice notice-error mt-4" role="alert">{error}</div>
+        ) : users.length === 0 ? (
+          <EmptyState icon={<Users size={28} />} title="没有符合条件的用户" desc="换个关键字或清空筛选试试。" />
+        ) : (
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full min-w-[760px] border-collapse text-left text-[13px]">
+              <thead>
+                <tr className="border-b border-line text-[12px] text-muted">
+                  <th className="py-2.5 pr-3 font-semibold">用户</th>
+                  <th className="px-3 py-2.5 font-semibold">角色</th>
+                  <th className="px-3 py-2.5 font-semibold">注册</th>
+                  <th className="px-3 py-2.5 font-semibold">最近登录</th>
+                  <th className="px-3 py-2.5 font-semibold">笔记 / 帖 / 回复</th>
+                  <th className="py-2.5 pl-3 text-right font-semibold">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {users.map((item) => {
+                  const inactive = item.role !== 'admin' && !!data?.cutoff && item.lastLoginAt <= data.cutoff;
+                  const busy = actionKey !== null;
+                  return (
+                    <tr key={item.id} className="border-b border-line last:border-b-0 align-top">
+                      <td className="py-3 pr-3">
+                        <div className="flex items-center gap-2.5">
+                          <Avatar name={item.displayName} seed={item.avatarSeed || item.id} size="sm" />
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-ink">
+                              {item.displayName}
+                              {item.id === currentUserId && <span className="ml-1.5 text-[11px] text-grass">（你）</span>}
+                            </p>
+                            <p className="truncate text-[12px] text-muted">@{item.username}</p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-3 py-3">
+                        <span className={`chip !h-5 !text-[11px] ${item.role === 'admin' ? 'chip-yellow' : ''}`}>
+                          {item.role === 'admin' ? '管理员' : '成员'}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-muted">{formatDate(item.createdAt)}</td>
+                      <td className="px-3 py-3 text-muted">
+                        {timeAgo(item.lastLoginAt)}
+                        {inactive && <span className="ml-1.5 chip chip-danger !h-5 !text-[11px]">待清理</span>}
+                      </td>
+                      <td className="px-3 py-3 text-muted">
+                        {item.notes} / {item.threads} / {item.comments}
+                      </td>
+                      <td className="py-3 pl-3 text-right">
+                        {item.role === 'admin' ? (
+                          <span className="text-[12px] text-muted">管理员账号</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm text-[#a3362d]"
+                            disabled={busy || item.id === currentUserId}
+                            onClick={() => {
+                              if (!window.confirm(`确定删除用户「${item.displayName}」？其笔记、帖子、回复与举报记录会一并删除，且无法恢复。`)) return;
+                              void runAction(`user-del:${item.id}`, () => deleteUserByAdmin(item.id), '用户已删除').then(reload);
+                            }}
+                          >
+                            <Trash2 size={13} />
+                            删除
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 讨论区管理                                                           */
+/* ------------------------------------------------------------------ */
+
+function ThreadsTab({
+  runAction,
+  actionKey,
+}: {
+  runAction: (key: string, task: () => Promise<void>, successText: string) => Promise<void>;
+  actionKey: string | null;
+}) {
+  const [view, setView] = useState<'visible' | 'hidden' | 'all'>('all');
+  const { data, loading, error, reload } = useAdminData(
+    () => listThreads({ includeHidden: true, sort: 'new' }),
+    [],
+  );
+  const threads = useMemo(() => {
+    const list = data ?? [];
+    if (view === 'visible') return list.filter((thread) => thread.status === 'visible');
+    if (view === 'hidden') return list.filter((thread) => thread.status === 'hidden');
+    return list;
+  }, [data, view]);
+  const [keyword, setKeyword] = useState('');
+  const filtered = threads.filter((thread) => {
+    if (!keyword.trim()) return true;
+    const k = keyword.trim().toLowerCase();
+    return `${thread.title} ${thread.body} ${thread.authorName}`.toLowerCase().includes(k);
+  });
+
+  const toggle = (thread: Thread) =>
+    runAction(
+      `thread:${thread.id}`,
+      () => setThreadStatus(thread.id, thread.status === 'visible' ? 'hidden' : 'visible'),
+      thread.status === 'visible' ? '帖子已隐藏，普通用户不可见' : '帖子已恢复显示',
+    ).then(reload);
+
+  return (
+    <div className="space-y-5">
+      <section className="card p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="flex items-center gap-2 text-[16px] font-bold text-ink">
+            <MessageSquare size={17} className="text-grass" aria-hidden="true" />
+            讨论帖
+            <span className="font-display text-[15px] font-semibold text-grass">{filtered.length}</span>
+          </h2>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ['all', '全部'],
+                ['visible', '显示中'],
+                ['hidden', '已隐藏'],
+              ] as const
+            ).map(([key, label]) => (
+              <button key={key} type="button" className={`tag-btn ${view === key ? 'is-active' : ''}`} onClick={() => setView(key)}>
+                {label}
+              </button>
+            ))}
+            <div className="relative">
+              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+              <input
+                className="input !h-9 w-48 !pl-9 text-[13px]"
+                placeholder="搜索标题、正文、作者"
+                value={keyword}
+                onChange={(event) => setKeyword(event.target.value)}
+              />
+            </div>
+          </div>
+        </div>
+
+        {loading && !data ? (
+          <div className="py-8"><Spinner label="正在加载讨论…" /></div>
+        ) : error ? (
+          <div className="notice notice-error mt-4" role="alert">{error}</div>
+        ) : filtered.length === 0 ? (
+          <EmptyState icon={<MessageSquare size={28} />} title="没有讨论帖" desc="讨论区还没有内容，或当前筛选没有结果。" />
+        ) : (
+          <ul className="mt-4 space-y-3">
+            {filtered.map((thread) => (
+              <li key={thread.id} className="rounded-xl border border-line bg-white p-4">
+                <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted">
+                  <Avatar name={thread.authorName} seed={thread.userId} size="sm" />
+                  <span className="font-medium text-[#3f5348]">{thread.authorName}</span>
+                  <span className="divider-dot" aria-hidden="true" />
+                  <span>{timeAgo(thread.createdAt)}</span>
+                  <span className="divider-dot" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1"><MessageSquare size={11} />{thread.replyCount}</span>
+                  <span className="inline-flex items-center gap-1"><ThumbsUp size={11} />{thread.likeCount}</span>
+                  {thread.status === 'hidden' && <span className="chip chip-danger !h-5 !text-[11px]">已隐藏</span>}
+                  {thread.lawMode && (
+                    <span className="chip !h-5 !text-[11px]">{thread.lawMode === '11' ? '十一人制' : '五人制'}</span>
+                  )}
+                </div>
+                <p className="mt-2 text-[15px] font-bold leading-snug text-ink">{thread.title}</p>
+                <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-muted">{excerpt(thread.body, 160)}</p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <a href={`/discussions?id=${encodeURIComponent(thread.id)}`} className="btn btn-outline btn-sm" target="_blank" rel="noopener noreferrer">
+                    <ExternalLink size={13} />
+                    查看原帖
+                  </a>
+                  <button type="button" className="btn btn-ghost btn-sm" disabled={actionKey !== null} onClick={() => void toggle(thread)}>
+                    {thread.status === 'visible' ? (
+                      <>
+                        <EyeOff size={13} />
+                        隐藏
+                      </>
+                    ) : (
+                      <>
+                        <RotateCcw size={13} />
+                        恢复
+                      </>
+                    )}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 举报处理                                                             */
+/* ------------------------------------------------------------------ */
+
+function ReportsTab({
+  runAction,
+  actionKey,
+}: {
+  runAction: (key: string, task: () => Promise<void>, successText: string) => Promise<void>;
+  actionKey: string | null;
+}) {
+  const { data, loading, error, reload } = useAdminData(() => getAdminOverview(), []);
+  const [reportView, setReportView] = useState<ReportView>('open');
+  const reports = data?.reports ?? [];
+  const open = reports.filter((item) => item.status === 'open');
+  const done = reports.filter((item) => item.status !== 'open');
+  const filtered = reportView === 'open' ? open : reportView === 'done' ? done : reports;
+
+  const changeTargetStatus = async (targetType: TargetType, targetId: string, status: ContentStatus) => {
+    if (targetType === 'thread') await setThreadStatus(targetId, status);
+    else await setCommentStatus(targetId, status);
+  };
+
+  const act = (report: Report, kind: 'hide' | 'keep' | 'restore' | 'dismiss') => {
+    const key = `${report.id}:${kind}`;
+    const map: Record<typeof kind, { task: () => Promise<void>; text: string }> = {
+      hide: {
+        task: async () => {
+          await changeTargetStatus(report.targetType, report.targetId, 'hidden');
+          await resolveReport(report.id, 'resolved');
+        },
+        text: '已隐藏内容并结案',
+      },
+      keep: { task: () => resolveReport(report.id, 'resolved'), text: '举报已结案' },
+      restore: {
+        task: async () => {
+          await changeTargetStatus(report.targetType, report.targetId, 'visible');
+          await resolveReport(report.id, 'resolved');
+        },
+        text: '已恢复内容显示并结案',
+      },
+      dismiss: { task: () => resolveReport(report.id, 'dismissed'), text: '已驳回该举报' },
+    };
+    return runAction(key, map[kind].task, map[kind].text).then(reload);
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {(
+          [
+            ['open', `待处理 ${open.length}`],
+            ['done', `已处理 ${done.length}`],
+            ['all', `全部 ${reports.length}`],
+          ] as const
+        ).map(([key, label]) => (
+          <button key={key} type="button" className={`tag-btn ${reportView === key ? 'is-active' : ''}`} onClick={() => setReportView(key)}>
+            {label}
+          </button>
+        ))}
+        <button type="button" className="btn btn-ghost btn-sm" onClick={reload} disabled={loading}>
+          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+          刷新
+        </button>
+      </div>
+
+      {loading && !data ? (
+        <LoadingCard label="正在加载举报…" />
+      ) : error ? (
+        <ErrorCard message={error} onRetry={reload} />
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          icon={<Shield size={28} />}
+          title={reportView === 'open' ? '没有待处理的举报' : '还没有举报记录'}
+          desc="讨论区一切正常。有新举报时会出现在这里。"
+        />
+      ) : (
+        <div className="space-y-3">
+          {filtered.map((report) => {
+            const busy = actionKey !== null;
+            return (
+              <article key={report.id} className="card p-5">
+                <div className="flex flex-wrap items-center gap-2">
+                  {report.status === 'open' ? (
                     <span className="chip chip-yellow !h-5 !text-[11px]">待处理</span>
                   ) : report.status === 'resolved' ? (
                     <span className="chip chip-teal !h-5 !text-[11px]">已结案</span>
                   ) : (
                     <span className="chip !h-5 !text-[11px]">已驳回</span>
-                  );
-                const targetChip =
-                  report.targetStatus === 'hidden' ? (
+                  )}
+                  <span className="chip !h-5 !text-[11px]">{report.targetType === 'thread' ? '举报帖子' : '举报回复'}</span>
+                  {report.targetStatus === 'hidden' ? (
                     <span className="chip chip-danger !h-5 !text-[11px]">内容已隐藏</span>
                   ) : report.targetStatus === 'deleted' ? (
                     <span className="chip !h-5 !text-[11px]">内容已删除</span>
                   ) : (
                     <span className="chip chip-outline !h-5 !text-[11px]">内容正常显示</span>
-                  );
-
-                return (
-                  <article key={report.id} className="card p-5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {statusChip}
-                      <span className="chip !h-5 !text-[11px]">
-                        {report.targetType === 'thread' ? '举报帖子' : '举报回复'}
-                      </span>
-                      {targetChip}
-                      <span className="ml-auto inline-flex items-center gap-1 text-[11.5px] text-muted">
-                        <Clock size={11} />
-                        {timeAgo(report.createdAt)}
-                      </span>
-                    </div>
-
-                    <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                      <h2 className="text-[16px] font-bold text-ink">
-                        <span className="mr-2 rounded-md bg-[#fceeed] px-2 py-0.5 text-[12.5px] font-semibold text-[#a3362d]">
-                          {report.reason}
-                        </span>
-                      </h2>
-                      <span className="text-[12.5px] text-muted">
-                        举报人：
-                        <span className="font-medium text-[#3f5348]">{report.reporterName}</span>
-                      </span>
-                    </div>
-
-                    {report.detail && (
-                      <p className="mt-2 rounded-xl bg-[#f8faf5] px-3.5 py-2.5 text-[13px] leading-relaxed text-[#3b4e44]">
-                        “{report.detail}”
-                      </p>
-                    )}
-
-                    <div className="mt-3 rounded-xl border border-line bg-white p-3.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-[12px] text-muted">
-                          {report.targetType === 'thread' ? '被举报帖子' : '被举报回复（所属帖子）'}
-                        </p>
-                        {report.targetThreadId && report.targetStatus !== 'deleted' && (
-                          <a
-                            href={`/discussions?id=${encodeURIComponent(report.targetThreadId)}`}
-                            className="inline-flex items-center gap-1 text-[12px] font-semibold text-grass hover:underline"
-                          >
-                            <ExternalLink size={12} />
-                            查看原帖（管理员可见隐藏内容）
-                          </a>
-                        )}
-                      </div>
-                      <p className="mt-1.5 text-[14px] font-semibold leading-snug text-ink">
-                        {report.targetTitle || '（内容已删除）'}
-                      </p>
-                      {report.targetExcerpt && (
-                        <p className="mt-1 line-clamp-3 text-[13px] leading-relaxed text-muted">“{report.targetExcerpt}”</p>
+                  )}
+                  <span className="ml-auto text-[11.5px] text-muted">{timeAgo(report.createdAt)}</span>
+                </div>
+                <p className="mt-3 text-[15px] font-bold text-ink">
+                  <span className="mr-2 rounded-md bg-[#fceeed] px-2 py-0.5 text-[12.5px] font-semibold text-[#a3362d]">{report.reason}</span>
+                  {report.targetTitle || '（内容已删除）'}
+                </p>
+                {report.detail && (
+                  <p className="mt-2 rounded-xl bg-[#f8faf5] px-3.5 py-2.5 text-[13px] leading-relaxed text-[#3b4e44]">“{report.detail}”</p>
+                )}
+                <p className="mt-2 text-[12px] text-muted">
+                  举报人：{report.reporterName}
+                  {report.targetAuthor ? ` · 内容作者：${report.targetAuthor}` : ''}
+                </p>
+                <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
+                  {report.targetThreadId && report.targetStatus !== 'deleted' && (
+                    <a href={`/discussions?id=${encodeURIComponent(report.targetThreadId)}`} className="btn btn-outline btn-sm" target="_blank" rel="noopener noreferrer">
+                      <ExternalLink size={13} />
+                      查看原帖
+                    </a>
+                  )}
+                  {report.status === 'open' ? (
+                    <>
+                      {report.targetStatus === 'visible' && (
+                        <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => void act(report, 'hide')}>
+                          <Shield size={14} />
+                          隐藏并结案
+                        </button>
                       )}
-                      {report.targetAuthor && (
-                        <p className="mt-2 text-[12px] text-muted">
-                          内容作者：<span className="font-medium text-[#3f5348]">{report.targetAuthor}</span>
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
-                      {report.status === 'open' ? (
+                      {report.targetStatus === 'hidden' && (
                         <>
-                          {report.targetStatus === 'visible' && (
-                            <button
-                              type="button"
-                              className="btn btn-danger btn-sm"
-                              disabled={busy}
-                              onClick={() => void handleHideAndResolve(report)}
-                            >
-                              <Shield size={14} />
-                              {actionKey === `${report.id}:resolve` ? '处理中…' : '隐藏内容并结案'}
-                            </button>
-                          )}
-                          {report.targetStatus === 'hidden' && (
-                            <>
-                              <button
-                                type="button"
-                                className="btn btn-primary btn-sm"
-                                disabled={busy}
-                                onClick={() => void handleResolveKeepHidden(report)}
-                              >
-                                <Check size={14} />
-                                {actionKey === `${report.id}:resolve` ? '处理中…' : '保持隐藏并结案'}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-outline btn-sm"
-                                disabled={busy}
-                                onClick={() => void handleRestoreAndResolve(report)}
-                              >
-                                <RotateCcw size={14} />
-                                恢复显示并结案
-                              </button>
-                            </>
-                          )}
-                          {report.targetStatus === 'deleted' && (
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-sm"
-                              disabled={busy}
-                              onClick={() => void handleResolveDeleted(report)}
-                            >
-                              <Check size={14} />
-                              {actionKey === `${report.id}:resolve` ? '处理中…' : '结案（内容已删除）'}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm ml-auto"
-                            disabled={busy}
-                            onClick={() => void handleDismiss(report)}
-                          >
-                            <X size={14} />
-                            {actionKey === `${report.id}:dismiss` ? '处理中…' : '驳回举报'}
+                          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void act(report, 'keep')}>
+                            <Check size={14} />
+                            保持隐藏并结案
+                          </button>
+                          <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={() => void act(report, 'restore')}>
+                            <RotateCcw size={14} />
+                            恢复并结案
                           </button>
                         </>
-                      ) : (
-                        <>
-                          <span className="text-[12.5px] text-muted">
-                            {report.status === 'resolved' ? '已结案' : '已驳回'}
-                            {report.resolvedAt ? ` · ${timeAgo(report.resolvedAt)}` : ''}
-                          </span>
-                          {report.targetStatus === 'hidden' && (
-                            <button
-                              type="button"
-                              className="btn btn-outline btn-sm ml-auto"
-                              disabled={busy}
-                              onClick={() =>
-                                void handleRestoreTarget(
-                                  report.targetType,
-                                  report.targetId,
-                                  `${report.id}:restore-target`,
-                                )
-                              }
-                            >
-                              <RotateCcw size={14} />
-                              {actionKey === `${report.id}:restore-target` ? '处理中…' : '恢复显示该内容'}
-                            </button>
-                          )}
-                          {report.status === 'dismissed' && report.targetStatus === 'visible' && (
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm ml-auto"
-                              disabled={busy}
-                              onClick={() =>
-                                void handleHideTarget(report.targetType, report.targetId, `${report.id}:hide-target`)
-                              }
-                            >
-                              <Shield size={14} />
-                              {actionKey === `${report.id}:hide-target` ? '处理中…' : '隐藏该内容'}
-                            </button>
-                          )}
-                        </>
                       )}
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-
-          {/* 已隐藏内容 */}
-          {tab === 'hidden' && (
-            <div className="space-y-5">
-              {hiddenThreads.length === 0 && hiddenComments.length === 0 && (
-                <EmptyState
-                  icon={<Shield size={28} />}
-                  title="没有被隐藏的内容"
-                  desc="在「举报处理」中隐藏违规帖子或回复后，会出现在这里，随时可以恢复显示。"
-                />
-              )}
-
-              {hiddenThreads.length > 0 && (
-                <section className="card p-5">
-                  <h2 className="flex items-center gap-2 text-[16px] font-bold text-ink">
-                    <MessageSquare size={17} className="text-grass" aria-hidden="true" />
-                    已隐藏帖子
-                    <span className="font-display text-[17px] font-semibold text-grass">{hiddenThreads.length}</span>
-                  </h2>
-                  <ul className="mt-4 space-y-3">
-                    {hiddenThreads.map((thread) => (
-                      <li key={thread.id} className="rounded-xl border border-dashed border-line bg-[#fafaf7] p-4">
-                        <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted">
-                          <Avatar name={thread.authorName} seed={thread.userId} size="sm" />
-                          <span className="font-medium text-[#3f5348]">{thread.authorName}</span>
-                          <span className="divider-dot" aria-hidden="true" />
-                          <span>{timeAgo(thread.createdAt)}</span>
-                          <span className="divider-dot" aria-hidden="true" />
-                          <span className="inline-flex items-center gap-1">
-                            <MessageSquare size={11} />
-                            {thread.replyCount}
-                          </span>
-                          <span className="inline-flex items-center gap-1">
-                            <ThumbsUp size={11} />
-                            {thread.likeCount}
-                          </span>
-                          <span className="chip chip-danger !h-5 !text-[11px]">已隐藏</span>
-                        </div>
-                        <p className="mt-2 text-[15px] font-bold leading-snug text-ink">{thread.title}</p>
-                        <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-muted">
-                          {excerpt(thread.body, 140)}
-                        </p>
-                        <div className="mt-3 flex flex-wrap items-center gap-2">
-                          <a
-                            href={`/discussions?id=${encodeURIComponent(thread.id)}`}
-                            className="btn btn-outline btn-sm"
-                          >
-                            <ExternalLink size={13} />
-                            查看原帖
-                          </a>
-                          <button
-                            type="button"
-                            className="btn btn-primary btn-sm"
-                            disabled={actionKey !== null}
-                            onClick={() => void handleRestoreTarget('thread', thread.id, `hidden-thread:${thread.id}`)}
-                          >
-                            <RotateCcw size={13} />
-                            {actionKey === `hidden-thread:${thread.id}` ? '处理中…' : '恢复显示'}
-                          </button>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
-
-              {hiddenComments.length > 0 && (
-                <section className="card p-5">
-                  <h2 className="flex items-center gap-2 text-[16px] font-bold text-ink">
-                    <Flag size={16} className="text-grass" aria-hidden="true" />
-                    已隐藏回复
-                    <span className="font-display text-[17px] font-semibold text-grass">{hiddenComments.length}</span>
-                  </h2>
-                  <ul className="mt-4 space-y-3">
-                    {hiddenComments.map((comment) => (
-                      <li key={comment.id} className="rounded-xl border border-dashed border-line bg-[#fafaf7] p-4">
-                        <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted">
-                          <Avatar name={comment.authorName} seed={comment.userId} size="sm" />
-                          <span className="font-medium text-[#3f5348]">{comment.authorName}</span>
-                          <span className="divider-dot" aria-hidden="true" />
-                          <span>{timeAgo(comment.createdAt)}</span>
-                          <span className="chip chip-danger !h-5 !text-[11px]">已隐藏</span>
-                        </div>
-                        <p className="mt-2 whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-[#26362e]">
-                          {comment.body}
-                        </p>
-                        <p className="mt-1.5 text-[12px] text-muted">所属帖子：{comment.threadTitle}</p>
-                        <div className="mt-3 flex flex-wrap items-center gap-2">
-                          {comment.threadId && (
-                            <a
-                              href={`/discussions?id=${encodeURIComponent(comment.threadId)}`}
-                              className="btn btn-outline btn-sm"
-                            >
-                              <ExternalLink size={13} />
-                              查看原帖
-                            </a>
-                          )}
-                          <button
-                            type="button"
-                            className="btn btn-primary btn-sm"
-                            disabled={actionKey !== null}
-                            onClick={() =>
-                              void handleRestoreTarget('comment', comment.id, `hidden-comment:${comment.id}`)
-                            }
-                          >
-                            <RotateCcw size={13} />
-                            {actionKey === `hidden-comment:${comment.id}` ? '处理中…' : '恢复显示'}
-                          </button>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
-            </div>
-          )}
-
-          <p className="px-1 text-[12px] leading-relaxed text-muted">
-            说明：管理员可以在讨论详情页直接隐藏帖子或回复，也可以在举报卡片中一键「隐藏内容并结案」。隐藏内容不会出现在普通用户的列表与详情里，但管理员仍可通过原帖链接查看与恢复。
-          </p>
+                      {report.targetStatus === 'deleted' && (
+                        <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void act(report, 'keep')}>
+                          <Check size={14} />
+                          结案
+                        </button>
+                      )}
+                      <button type="button" className="btn btn-ghost btn-sm ml-auto" disabled={busy} onClick={() => void act(report, 'dismiss')}>
+                        <X size={14} />
+                        驳回
+                      </button>
+                    </>
+                  ) : (
+                    <span className="text-[12.5px] text-muted">
+                      {report.status === 'resolved' ? '已结案' : '已驳回'}
+                      {report.resolvedAt ? ` · ${timeAgo(report.resolvedAt)}` : ''}
+                    </span>
+                  )}
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
     </div>

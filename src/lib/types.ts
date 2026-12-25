@@ -29,6 +29,8 @@ export interface Note {
   id: string;
   userId: string;
   authorName: string;
+  authorUsername?: string;
+  authorAvatarSeed?: string;
   title: string;
   body: string;
   visibility: Visibility;
@@ -122,6 +124,70 @@ export interface AdminOverview {
   reports: Report[];
   hiddenThreads: Thread[];
   hiddenComments: (Comment & { threadTitle: string })[];
+}
+
+export type PostStatus = 'draft' | 'published';
+
+export interface Post {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorRole: Role;
+  title: string;
+  summary: string;
+  body: string;
+  coverImage: string;
+  tags: string[];
+  status: PostStatus;
+  pinned: boolean;
+  publishedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PostInput {
+  title: string;
+  summary: string;
+  body: string;
+  coverImage: string;
+  tags: string[];
+  status: PostStatus;
+  pinned: boolean;
+}
+
+export interface AdminUser {
+  id: string;
+  username: string;
+  displayName: string;
+  role: Role;
+  bio: string;
+  avatarSeed: string;
+  createdAt: string;
+  lastLoginAt: string;
+  notes: number;
+  threads: number;
+  comments: number;
+  reportsFiled: number;
+  posts: number;
+}
+
+export interface AdminSummary {
+  users: number;
+  admins: number;
+  posts: number;
+  publishedPosts: number;
+  threads: number;
+  hiddenThreads: number;
+  comments: number;
+  hiddenComments: number;
+  openReports: number;
+  inactiveUsers: number;
+}
+
+export interface AdminUserFilter {
+  query?: string;
+  role?: Role | 'all';
+  inactive?: boolean;
 }
 
 export interface ProfileData {

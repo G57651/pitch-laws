@@ -1,4 +1,4 @@
-import type { Comment, Note, Report, TargetType, Thread } from './types';
+import type { Comment, Note, Post, Report, TargetType, Thread } from './types';
 
 export interface DemoUser {
   id: string;
@@ -28,6 +28,8 @@ export type StoredReport = Omit<
   'targetTitle' | 'targetExcerpt' | 'targetAuthor' | 'targetStatus' | 'targetThreadId' | 'reporterName'
 >;
 
+export type StoredPost = Omit<Post, 'authorName' | 'authorRole'>;
+
 export interface DemoDB {
   version: 1;
   users: DemoUser[];
@@ -36,6 +38,7 @@ export interface DemoDB {
   comments: StoredComment[];
   reactions: DemoReaction[];
   reports: StoredReport[];
+  posts?: StoredPost[];
   sessionUserId: string | null;
 }
 
@@ -535,6 +538,90 @@ export async function createSeed(now = Date.now()): Promise<DemoDB> {
     },
   ];
 
+  const posts: StoredPost[] = [
+    {
+      id: 'post-welcome',
+      authorId: 'u-admin',
+      title: '为什么我们决定把规则书做成一个可讨论的网站',
+      summary: '规则不该只躺在 PDF 里。我们希望每一章都能被检索、被做笔记、被讨论，也能被写成一篇文章。',
+      body: [
+        '## 从一个具体的问题开始',
+        '',
+        '看球的时候，最容易吵起来的从来不是比分，而是「这球到底犯不犯规」。越位、手球、DOGSO，每一条规则背后都有具体的场景。',
+        '',
+        '我们把 2026/27 的十一人制与五人制规则整理成了 34 章，每一章都对应到球场上的位置，也保留了原书插图。',
+        '',
+        '## 这个站点能做什么',
+        '',
+        '- 按章节查规则原文，配合原书插图理解判罚',
+        '- 把理解写成自己的学习笔记，公开或私有',
+        '- 在讨论区围绕具体条款交流，遇到问题可以举报',
+        '- 在博客里读更完整的专题文章',
+        '',
+        '> 本站为独立学习工具，正式执裁请以 IFAB / FIFA 官方最新文本为准。',
+        '',
+        '如果你也想写点什么，欢迎在讨论区留言。',
+      ].join('\n'),
+      coverImage: '/book/11-p024.webp',
+      tags: ['站点说明', '规则学习'],
+      status: 'published',
+      pinned: true,
+      publishedAt: ago(3 * DAY, now),
+      createdAt: ago(3 * DAY, now),
+      updatedAt: ago(3 * DAY, now),
+    },
+    {
+      id: 'post-handball',
+      authorId: 'u-admin',
+      title: '手球到底怎么判：从「腋窝线」说起',
+      summary: '2026/27 的手球条款把手臂上端边界定义为腋窝底部。理解这一点，才能判断「身体是否不自然扩大」。',
+      body: [
+        '## 判断顺序',
+        '',
+        '先看手臂位置是否让身体**不自然地扩大**，再看球是否来自自己或队友的身体反弹。',
+        '',
+        '1. 手臂是否处于自然动作形成的合理位置',
+        '2. 球是否直接进入对方球门（即使是意外手球）',
+        '3. 是否在进球或明显得分机会前手球',
+        '',
+        '原书第 12 章给出了图示，可以直接对照：[查看手球章节](/laws/11/fouls-and-misconduct/#fouls-handball)。',
+      ].join('\n'),
+      coverImage: '/book/11-p059.webp',
+      tags: ['手球', '犯规'],
+      status: 'published',
+      pinned: false,
+      publishedAt: ago(DAY, now),
+      createdAt: ago(DAY, now),
+      updatedAt: ago(DAY, now),
+    },
+    {
+      id: 'post-futsal-4s',
+      authorId: 'u-admin',
+      title: '五人制的 4 秒：为什么它改变了比赛节奏',
+      summary: '踢界外球、角球、任意球、球门球与门将控球都必须在 4 秒内发出，这让五人制几乎没有「拖延」的空间。',
+      body: [
+        '## 4 秒适用于哪些恢复比赛',
+        '',
+        '- 踢界外球',
+        '- 角球',
+        '- 直接与间接任意球（含 DFKSAF）',
+        '- 球门球',
+        '- 守门员在本方半场控球',
+        '',
+        '开球与罚球点球不计四秒。',
+        '',
+        '对照条款：[五人制第 13 章 任意球](/laws/futsal/free-kicks/)。',
+      ].join('\n'),
+      coverImage: '',
+      tags: ['五人制', '4 秒'],
+      status: 'draft',
+      pinned: false,
+      publishedAt: null,
+      createdAt: ago(120, now),
+      updatedAt: ago(60, now),
+    },
+  ];
+
   return {
     version: 1,
     users,
@@ -543,6 +630,7 @@ export async function createSeed(now = Date.now()): Promise<DemoDB> {
     comments: commentsFinal,
     reactions,
     reports,
+    posts,
     sessionUserId: null,
   };
 }

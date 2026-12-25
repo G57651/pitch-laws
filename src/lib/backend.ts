@@ -1,12 +1,18 @@
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 import type {
   AdminOverview,
+  AdminSummary,
+  AdminUser,
+  AdminUserFilter,
   AuthUser,
   Comment,
   ContentStatus,
   LawMode,
   Note,
   NoteInput,
+  Post,
+  PostInput,
+  PostStatus,
   ProfileData,
   ProfileSummary,
   Report,
@@ -24,6 +30,7 @@ import {
   type DemoUser,
   type StoredComment,
   type StoredNote,
+  type StoredPost,
   type StoredThread,
 } from './demo-data';
 import { excerpt } from './format';
@@ -193,6 +200,12 @@ async function readDemoDB(): Promise<DemoDB> {
     try {
       const parsed = JSON.parse(raw) as DemoDB;
       if (parsed && parsed.version === 1 && Array.isArray(parsed.users) && Array.isArray(parsed.threads)) {
+        if (!Array.isArray(parsed.posts)) {
+          const seed = await (demoSeedPromise ?? createSeed());
+          demoSeedPromise = null;
+          parsed.posts = seed.posts ?? [];
+          demoStorage().setItem(DEMO_KEY, JSON.stringify(parsed));
+        }
         return parsed;
       }
     } catch {
@@ -673,11 +686,13 @@ async function likedSet(userId: string | undefined, targetType: TargetType, ids:
   return new Set(((data ?? []) as Row[]).map((r) => String(r.target_id)));
 }
 
-function mapNoteRow(row: Row, authorName: string): Note {
+function mapNoteRow(row: Row, authorName: string, avatarSeed?: string): Note {
   return {
     id: row.id,
     userId: row.user_id,
     authorName,
+    authorUsername: '',
+    authorAvatarSeed: avatarSeed ?? String(row.user_id ?? ''),
     title: row.title ?? '',
     body: row.body ?? '',
     visibility: row.visibility === 'public' ? 'public' : 'private',
@@ -687,6 +702,26 @@ function mapNoteRow(row: Row, authorName: string): Note {
     sectionId: row.section_id ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at ?? row.created_at,
+  };
+}
+
+function mapPostRow(row: Row, author: { displayName: string; role: Role }): Post {
+  const status: PostStatus = row.status === 'published' ? 'published' : 'draft';
+  return {
+    id: String(row.id),
+    authorId: String(row.author_id),
+    authorName: author.displayName,
+    authorRole: author.role,
+    title: String(row.title ?? ''),
+    summary: String(row.summary ?? ''),
+    body: String(row.body ?? ''),
+    coverImage: String(row.cover_image ?? ''),
+    tags: Array.isArray(row.tags) ? row.tags.map(String) : [],
+    status,
+    pinned: row.pinned === true || Number(row.pinned ?? 0) === 1,
+    publishedAt: row.published_at ?? null,
+    createdAt: String(row.created_at ?? ''),
+    updatedAt: String(row.updated_at ?? row.created_at ?? ''),
   };
 }
 
@@ -739,7 +774,12 @@ function mapCommentRow(
 
 function demoNote(db: DemoDB, note: StoredNote): Note {
   const author = db.users.find((u) => u.id === note.userId);
-  return { ...note, authorName: author?.displayName ?? '未知用户' };
+  return {
+    ...note,
+    authorName: author?.displayName ?? '未知用户',
+    authorUsername: author ? usernameFromEmail(author.email) : '',
+    authorAvatarSeed: author?.avatarSeed ?? note.userId,
+  };
 }
 
 export async function listPublicNotes(): Promise<Note[]> {
@@ -1717,4 +1757,382 @@ export async function getProfile(id: string): Promise<ProfileData | null> {
     notes,
     threads,
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* 博客文章                                                             */
+/* ------------------------------------------------------------------ */
+
+function demoPost(db: DemoDB, post: StoredPost): Post {
+  const author = db.users.find((user) => user.id === post.authorId);
+  return {
+    ...post,
+    authorName: author?.displayName ?? '未知作者',
+    authorRole: author?.role ?? 'member',
+  };
+}
+
+function sortDemoPosts(list: StoredPost[]): StoredPost[] {
+  return [...list].sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    return (b.publishedAt ?? b.updatedAt).localeCompare(a.publishedAt ?? a.updatedAt);
+  });
+}
+
+export async function listPublishedPosts(): Promise<Post[]> {
+  if (backendMode === 'cloudflare') return cloudflare.listPublishedPosts();
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    return sortDemoPosts((db.posts ?? []).filter((post) => post.status === 'published')).map((post) =>
+      demoPost(db, post),
+    );
+  }
+  const { data } = await sb()
+    .from('posts')
+    .select('*')
+    .eq('status', 'published')
+    .order('pinned', { ascending: false })
+    .order('published_at', { ascending: false });
+  const rows = (data ?? []) as Row[];
+  const profiles = await profileMap(rows.map((row) => String(row.author_id)));
+  return rows.map((row) =>
+    mapPostRow(row, profiles.get(String(row.author_id)) ?? { displayName: '未知作者', role: 'member' }),
+  );
+}
+
+export async function getPublishedPost(id: string): Promise<Post | null> {
+  if (backendMode === 'cloudflare') return cloudflare.getPublishedPost(id);
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    const post = (db.posts ?? []).find((item) => item.id === id && item.status === 'published');
+    return post ? demoPost(db, post) : null;
+  }
+  const { data } = await sb().from('posts').select('*').eq('id', id).eq('status', 'published').maybeSingle();
+  if (!data) return null;
+  const row = data as Row;
+  const profiles = await profileMap([String(row.author_id)]);
+  return mapPostRow(row, profiles.get(String(row.author_id)) ?? { displayName: '未知作者', role: 'member' });
+}
+
+export async function listAdminPosts(): Promise<Post[]> {
+  if (backendMode === 'cloudflare') return cloudflare.listAdminPosts();
+  if (backendMode === 'demo') {
+    await requireAdmin();
+    const db = await readDemoDB();
+    return [...(db.posts ?? [])]
+      .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
+      .map((post) => demoPost(db, post));
+  }
+  await requireAdmin();
+  const { data } = await sb().from('posts').select('*').order('updated_at', { ascending: false });
+  const rows = (data ?? []) as Row[];
+  const profiles = await profileMap(rows.map((row) => String(row.author_id)));
+  return rows.map((row) =>
+    mapPostRow(row, profiles.get(String(row.author_id)) ?? { displayName: '未知作者', role: 'member' }),
+  );
+}
+
+export async function createPost(input: PostInput): Promise<Post> {
+  if (backendMode === 'cloudflare') return cloudflare.createPost(input);
+  if (backendMode === 'demo') {
+    const admin = await requireAdmin();
+    const db = await readDemoDB();
+    const now = new Date().toISOString();
+    const post: StoredPost = {
+      id: crypto.randomUUID(),
+      authorId: admin.id,
+      title: input.title.trim(),
+      summary: input.summary.trim(),
+      body: input.body.trim(),
+      coverImage: input.coverImage.trim(),
+      tags: input.tags,
+      status: input.status,
+      pinned: input.pinned,
+      publishedAt: input.status === 'published' ? now : null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.posts = [...(db.posts ?? []), post];
+    writeDemoDB(db);
+    return demoPost(db, post);
+  }
+  const admin = await requireAdmin();
+  const now = new Date().toISOString();
+  const row = {
+    id: crypto.randomUUID(),
+    author_id: admin.id,
+    title: input.title.trim(),
+    summary: input.summary.trim(),
+    body: input.body.trim(),
+    cover_image: input.coverImage.trim(),
+    tags: input.tags,
+    status: input.status,
+    pinned: input.pinned,
+    published_at: input.status === 'published' ? now : null,
+    created_at: now,
+    updated_at: now,
+  };
+  const { error } = await sb().from('posts').insert(row);
+  if (error) throw new Error(error.message);
+  return mapPostRow(row as Row, { displayName: admin.displayName, role: admin.role });
+}
+
+export async function updatePost(id: string, patch: Partial<PostInput>): Promise<Post> {
+  if (backendMode === 'cloudflare') return cloudflare.updatePost(id, patch);
+  if (backendMode === 'demo') {
+    await requireAdmin();
+    const db = await readDemoDB();
+    const list = db.posts ?? [];
+    const current = list.find((item) => item.id === id);
+    if (!current) throw new Error('文章不存在或已被删除');
+    const now = new Date().toISOString();
+    const nextStatus = patch.status ?? current.status;
+    const next: StoredPost = {
+      ...current,
+      title: patch.title !== undefined ? patch.title.trim() : current.title,
+      summary: patch.summary !== undefined ? patch.summary.trim() : current.summary,
+      body: patch.body !== undefined ? patch.body.trim() : current.body,
+      coverImage: patch.coverImage !== undefined ? patch.coverImage.trim() : current.coverImage,
+      tags: patch.tags ?? current.tags,
+      status: nextStatus,
+      pinned: patch.pinned ?? current.pinned,
+      publishedAt:
+        nextStatus === 'published'
+          ? current.publishedAt ?? now
+          : null,
+      updatedAt: now,
+    };
+    db.posts = list.map((item) => (item.id === id ? next : item));
+    writeDemoDB(db);
+    return demoPost(db, next);
+  }
+  await requireAdmin();
+  const { data: current, error: readError } = await sb().from('posts').select('*').eq('id', id).maybeSingle();
+  if (readError) throw new Error(readError.message);
+  if (!current) throw new Error('文章不存在或已被删除');
+  const row = current as Row;
+  const nextStatus = patch.status ?? row.status;
+  const update: Row = { updated_at: new Date().toISOString() };
+  if (patch.title !== undefined) update.title = patch.title.trim();
+  if (patch.summary !== undefined) update.summary = patch.summary.trim();
+  if (patch.body !== undefined) update.body = patch.body.trim();
+  if (patch.coverImage !== undefined) update.cover_image = patch.coverImage.trim();
+  if (patch.tags !== undefined) update.tags = patch.tags;
+  if (patch.status !== undefined) update.status = patch.status;
+  if (patch.pinned !== undefined) update.pinned = patch.pinned;
+  if (nextStatus === 'published' && !row.published_at) update.published_at = new Date().toISOString();
+  if (nextStatus === 'draft') update.published_at = null;
+  const { data, error } = await sb().from('posts').update(update).eq('id', id).select('*').single();
+  if (error) throw new Error(error.message);
+  const saved = data as Row;
+  const profiles = await profileMap([String(saved.author_id)]);
+  return mapPostRow(saved, profiles.get(String(saved.author_id)) ?? { displayName: '未知作者', role: 'member' });
+}
+
+export async function deletePost(id: string): Promise<void> {
+  if (backendMode === 'cloudflare') return cloudflare.deletePost(id);
+  if (backendMode === 'demo') {
+    await requireAdmin();
+    const db = await readDemoDB();
+    db.posts = (db.posts ?? []).filter((post) => post.id !== id);
+    writeDemoDB(db);
+    return;
+  }
+  await requireAdmin();
+  const { error } = await sb().from('posts').delete().eq('id', id);
+  if (error) throw new Error(error.message);
+}
+
+/* ------------------------------------------------------------------ */
+/* 管理员：注册用户管理                                                  */
+/* ------------------------------------------------------------------ */
+
+const INACTIVE_DAYS = 90;
+
+function demoAdminUsers(db: DemoDB, filter: AdminUserFilter): { users: AdminUser[]; summary: AdminSummary } {
+  const cutoff = new Date(Date.now() - INACTIVE_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const users = db.users
+    .map((user) => ({
+      id: user.id,
+      username: usernameFromEmail(user.email),
+      displayName: user.displayName,
+      role: user.role,
+      bio: user.bio,
+      avatarSeed: user.avatarSeed,
+      createdAt: user.createdAt,
+      lastLoginAt: user.createdAt,
+      notes: db.notes.filter((n) => n.userId === user.id).length,
+      threads: db.threads.filter((t) => t.userId === user.id).length,
+      comments: db.comments.filter((c) => c.userId === user.id).length,
+      reportsFiled: db.reports.filter((r) => r.reporterId === user.id).length,
+      posts: (db.posts ?? []).filter((p) => p.authorId === user.id).length,
+    }))
+    .filter((user) => {
+      if (filter.role && filter.role !== 'all' && user.role !== filter.role) return false;
+      if (filter.inactive && (user.role === 'admin' || user.lastLoginAt > cutoff)) return false;
+      if (!filter.query) return true;
+      return `${user.username} ${user.displayName}`.toLowerCase().includes(filter.query.toLowerCase());
+    });
+  const summary: AdminSummary = {
+    users: db.users.length,
+    admins: db.users.filter((u) => u.role === 'admin').length,
+    posts: (db.posts ?? []).length,
+    publishedPosts: (db.posts ?? []).filter((p) => p.status === 'published').length,
+    threads: db.threads.length,
+    hiddenThreads: db.threads.filter((t) => t.status === 'hidden').length,
+    comments: db.comments.length,
+    hiddenComments: db.comments.filter((c) => c.status === 'hidden').length,
+    openReports: db.reports.filter((r) => r.status === 'open').length,
+    inactiveUsers: users.filter((u) => u.role !== 'admin' && u.lastLoginAt <= cutoff).length,
+  };
+  return { users, summary };
+}
+
+export async function listAdminUsers(
+  filter: AdminUserFilter = {},
+): Promise<{ users: AdminUser[]; summary: AdminSummary; cutoff: string; inactiveDays: number }> {
+  const cutoff = new Date(Date.now() - INACTIVE_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  if (backendMode === 'cloudflare') return cloudflare.listAdminUsers(filter);
+  if (backendMode === 'demo') {
+    await requireAdmin();
+    const db = await readDemoDB();
+    const { users, summary } = demoAdminUsers(db, filter);
+    return { users, summary, cutoff, inactiveDays: INACTIVE_DAYS };
+  }
+  await requireAdmin();
+  const { data } = await sb()
+    .from('users')
+    .select('id, display_name, role, bio, avatar_seed, created_at')
+    .order('created_at', { ascending: false })
+    .limit(500);
+  const rows = (data ?? []) as Row[];
+  const users: AdminUser[] = rows.map((row) => ({
+    id: String(row.id),
+    username: usernameFromEmail(String(row.id)),
+    displayName: String(row.display_name ?? ''),
+    role: row.role === 'admin' ? 'admin' : 'member',
+    bio: String(row.bio ?? ''),
+    avatarSeed: String(row.avatar_seed ?? row.id),
+    createdAt: String(row.created_at ?? ''),
+    lastLoginAt: String(row.created_at ?? ''),
+    notes: 0,
+    threads: 0,
+    comments: 0,
+    reportsFiled: 0,
+    posts: 0,
+  }));
+  const summary: AdminSummary = {
+    users: users.length,
+    admins: users.filter((user) => user.role === 'admin').length,
+    posts: 0,
+    publishedPosts: 0,
+    threads: 0,
+    hiddenThreads: 0,
+    comments: 0,
+    hiddenComments: 0,
+    openReports: 0,
+    inactiveUsers: users.filter((user) => user.role !== 'admin' && user.lastLoginAt <= cutoff).length,
+  };
+  return { users, summary, cutoff, inactiveDays: INACTIVE_DAYS };
+}
+
+export async function deleteUserByAdmin(id: string): Promise<void> {
+  if (backendMode === 'cloudflare') return cloudflare.deleteUserByAdmin(id);
+  if (backendMode === 'demo') {
+    const admin = await requireAdmin();
+    if (admin.id === id) throw new Error('不能删除当前登录的管理员账号');
+    const db = await readDemoDB();
+    const target = db.users.find((user) => user.id === id);
+    if (!target) return;
+    if (target.role === 'admin') throw new Error('管理员账号不能在这里删除');
+    db.users = db.users.filter((user) => user.id !== id);
+    db.notes = db.notes.filter((note) => note.userId !== id);
+    db.threads = db.threads.filter((thread) => thread.userId !== id);
+    db.comments = db.comments.filter((comment) => comment.userId !== id);
+    db.reports = db.reports.filter((report) => report.reporterId !== id);
+    db.posts = (db.posts ?? []).filter((post) => post.authorId !== id);
+    writeDemoDB(db);
+    notifyDemoAuth(db);
+    return;
+  }
+  await requireAdmin();
+  const { error } = await sb().from('users').delete().eq('id', id);
+  if (error) throw new Error(error.message);
+}
+
+/* ------------------------------------------------------------------ */
+/* 管理员：笔记管理                                                      */
+/* ------------------------------------------------------------------ */
+
+export async function listAdminNotes(query = '', visibility = 'all'): Promise<Note[]> {
+  if (backendMode === 'cloudflare') return cloudflare.listAdminNotes(query, visibility);
+  if (backendMode === 'demo') {
+    await requireAdmin();
+    const db = await readDemoDB();
+    const keyword = query.trim().toLowerCase();
+    return db.notes
+      .filter((note) => {
+        if (visibility !== 'all' && note.visibility !== visibility) return false;
+        if (!keyword) return true;
+        return `${note.title} ${note.body}`.toLowerCase().includes(keyword);
+      })
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((note) => demoNote(db, note));
+  }
+  await requireAdmin();
+  const { data } = await sb()
+    .from('notes')
+    .select('*')
+    .order('updated_at', { ascending: false })
+    .limit(300);
+  const rows = (data ?? []) as Row[];
+  const profiles = await profileMap(rows.map((row) => String(row.user_id)));
+  return rows
+    .map((row) => mapNoteRow(row, profiles.get(String(row.user_id))?.displayName ?? '未知用户'))
+    .filter((note) => {
+      if (visibility !== 'all' && note.visibility !== visibility) return false;
+      if (!query.trim()) return true;
+      return `${note.title} ${note.body}`
+        .toLowerCase()
+        .includes(query.trim().toLowerCase());
+    });
+}
+
+export async function setAdminNoteVisibility(id: string, visibility: 'public' | 'private'): Promise<Note> {
+  if (backendMode === 'cloudflare') return cloudflare.setAdminNoteVisibility(id, visibility);
+  if (backendMode === 'demo') {
+    await requireAdmin();
+    const db = await readDemoDB();
+    const current = db.notes.find((note) => note.id === id);
+    if (!current) throw new Error('笔记不存在或已被删除');
+    const next: StoredNote = { ...current, visibility, updatedAt: new Date().toISOString() };
+    db.notes = db.notes.map((note) => (note.id === id ? next : note));
+    writeDemoDB(db);
+    return demoNote(db, next);
+  }
+  await requireAdmin();
+  const { data, error } = await sb()
+    .from('notes')
+    .update({ visibility, updated_at: new Date().toISOString() })
+    .eq('id', id)
+    .select('*')
+    .single();
+  if (error) throw new Error(error.message);
+  const row = data as Row;
+  const profiles = await profileMap([String(row.user_id)]);
+  return mapNoteRow(row, profiles.get(String(row.user_id))?.displayName ?? '未知用户');
+}
+
+export async function deleteNoteByAdmin(id: string): Promise<void> {
+  if (backendMode === 'cloudflare') return cloudflare.deleteNoteByAdmin(id);
+  if (backendMode === 'demo') {
+    await requireAdmin();
+    const db = await readDemoDB();
+    db.notes = db.notes.filter((note) => note.id !== id);
+    writeDemoDB(db);
+    return;
+  }
+  await requireAdmin();
+  const { error } = await sb().from('notes').delete().eq('id', id);
+  if (error) throw new Error(error.message);
 }

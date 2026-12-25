@@ -26,6 +26,7 @@ const navItems = [
     href: isFutsal || pathname === '/figures/futsal' ? '/figures/futsal' : '/figures/11',
     active: isFigures,
   },
+  { key: 'blog', label: '博客', href: '/blog', active: pathname.startsWith('/blog') },
   { key: 'discussions', label: '讨论区', href: '/discussions', active: pathname.startsWith('/discussions') },
   { key: 'notes', label: '学习笔记', href: '/notes', active: pathname.startsWith('/notes') },
   { key: 'compare', label: '条款对比', href: '/compare', active: pathname.startsWith('/compare') },
