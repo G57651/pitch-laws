@@ -1125,3 +1125,14 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+@media (max-width: 1180px) {
+  .site-header .nav-link {
+    padding-inline: 0.55rem;
+    font-size: 13.5px;
+  }
+  .site-header .nav-link::after {
+    left: 0.55rem;
+    right: 0.55rem;
+  }
+}
