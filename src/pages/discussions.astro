@@ -1,0 +1,15 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import DiscussionsApp from '@/components/DiscussionsApp';
+import { getChaptersForClient } from '@/lib/laws';
+
+const modes = getChaptersForClient();
+---
+
+<BaseLayout
+  title="规则讨论区"
+  description="围绕十一人制与五人制规则条款发帖、回复、点赞与举报：讲清比赛场景，对事不对人，一起把规则聊透。"
+  noindex
+>
+  <DiscussionsApp client:load modes={modes} />
+</BaseLayout>

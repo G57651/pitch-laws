@@ -1,0 +1,372 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import {
+  getAllChapters,
+  getAdjacentChapters,
+  getChapter,
+} from '@/lib/laws';
+import { MODE_META } from '@/lib/chapters';
+import type { LawMode } from '@/lib/types';
+import {
+  ArrowLeftRight,
+  ArrowRight,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  ExternalLink,
+  Info,
+  Lightbulb,
+  MessageSquare,
+  PenLine,
+  Sparkles,
+} from 'lucide-react';
+
+export function getStaticPaths() {
+  const paths: Array<{ params: { mode: string; chapter: string }; props: { mode: LawMode; slug: string } }> = [];
+  for (const mode of ['11', 'futsal'] as LawMode[]) {
+    for (const chapter of getAllChapters(mode)) {
+      paths.push({ params: { mode, chapter: chapter.slug }, props: { mode, slug: chapter.slug } });
+    }
+  }
+  return paths;
+}
+
+const { mode, slug } = Astro.props as { mode: LawMode; slug: string };
+const chapter = getChapter(mode, slug);
+if (!chapter) throw new Error(`未找到章节：${mode}/${slug}`);
+const { prev, next } = getAdjacentChapters(mode, slug);
+
+const meta = MODE_META[mode];
+const isFutsal = mode === 'futsal';
+const otherMode: LawMode = isFutsal ? '11' : 'futsal';
+const otherMeta = MODE_META[otherMode];
+const otherChapter = getAllChapters(otherMode).find((c) => c.number === chapter.number) ?? null;
+
+const pageTitle = `${meta.label}第 ${chapter.number} 章 ${chapter.title}`;
+const noteHref = `/notes?law=${mode}&chapter=${encodeURIComponent(chapter.slug)}`;
+const discussHref = `/discussions?law=${mode}&chapter=${encodeURIComponent(chapter.slug)}`;
+const hubHref = `/laws/${mode}/`;
+---
+
+<BaseLayout title={pageTitle} description={`${chapter.summary}（${meta.label} 2026/27 规则要点摘要）`}>
+  <div class="read-progress" id="read-progress" data-mode={mode} aria-hidden="true"></div>
+
+  <header class={`hero-bg mood-${mode} relative text-cream`} style="background-color: var(--mood-bg)">
+    <div class="shell relative py-8 sm:py-10">
+      <nav class="flex flex-wrap items-center gap-2 text-[12.5px] text-cream/55" aria-label="面包屑">
+        <a href="/" class="transition-colors hover:text-cream">首页</a>
+        <span aria-hidden="true">/</span>
+        <a href={hubHref} class="transition-colors hover:text-cream">{meta.label}规则</a>
+        <span aria-hidden="true">/</span>
+        <span class="text-cream/85">第 {chapter.number} 章 {chapter.title}</span>
+      </nav>
+
+      <div class="mt-6 max-w-4xl">
+        <div class="flex items-start gap-4 sm:gap-5">
+          <span class="flex h-[62px] w-[58px] shrink-0 flex-col items-center justify-center rounded-2xl border border-cream/20 bg-cream/10 font-display leading-none sm:h-[70px] sm:w-[64px]">
+            <span class="text-[10px] font-semibold tracking-[0.16em] text-cream/60">LAW</span>
+            <span class="mt-1 text-[28px] font-bold text-cream sm:text-[32px]">{String(chapter.number).padStart(2, '0')}</span>
+          </span>
+          <div class="min-w-0">
+            <p class="eyebrow text-cream/55">{meta.english} · 2026/27 Edition</p>
+            <h1 class="cn-title mt-1.5 text-[28px] leading-tight text-cream sm:text-[38px]">{chapter.title}</h1>
+          </div>
+        </div>
+
+        <p class="mt-4 max-w-3xl text-[15px] leading-relaxed text-cream/78">{chapter.summary}</p>
+
+        <div class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-[12.5px] text-cream/60">
+          <span class="inline-flex items-center gap-1.5">
+            <Clock size={13} aria-hidden="true" />
+            约 {chapter.readMinutes} 分钟
+          </span>
+          <span class="divider-dot" aria-hidden="true"></span>
+          <span>{chapter.toc.length} 个小节</span>
+          <span class="divider-dot" aria-hidden="true"></span>
+          <span>更新于 {chapter.updatedAt || '2026-12-25'}</span>
+          {chapter.newRules.length > 0 && (
+            <span class="chip chip-yellow !h-6">
+              <Sparkles size={12} />
+              2026/27 新规 {chapter.newRules.length} 条
+            </span>
+          )}
+          <span class="chip chip-on-dark !h-6">内容状态：摘要整理</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div class="shell py-8 sm:py-10">
+    <div class="grid gap-6 xl:grid-cols-[220px_minmax(0,1fr)_304px] xl:gap-8 lg:grid-cols-[212px_minmax(0,1fr)]">
+      <!-- 桌面端目录 -->
+      <aside class="hidden lg:col-start-1 lg:row-start-1 lg:block">
+        <div class="sticky top-[88px]">
+          <p class="eyebrow px-3 text-muted">本章目录</p>
+          <nav class="mt-3" aria-label="本章目录">
+            {
+              chapter.toc.map((item) => (
+                <a href={`#${item.id}`} class="toc-link rounded-r-lg" data-toc-link>
+                  {item.title}
+                </a>
+              ))
+            }
+          </nav>
+          <div class="mt-5 flex items-center justify-between border-t border-line px-3 pt-4 text-[12px] text-muted">
+            <span>阅读进度</span>
+            <span id="toc-progress" class="font-display text-[14px] font-semibold text-forest">0%</span>
+          </div>
+          <a
+            href={hubHref}
+            class="mt-3 inline-flex items-center gap-1.5 px-3 text-[12.5px] font-medium text-muted transition-colors hover:text-grass"
+          >
+            <ChevronLeft size={14} />
+            返回 {meta.label}目录
+          </a>
+        </div>
+      </aside>
+
+      <!-- 正文 -->
+      <div class="min-w-0 lg:col-start-2 lg:row-start-1">
+        <details class="mb-5 rounded-xl border border-line bg-white lg:hidden">
+          <summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-ink">
+            <span class="inline-flex items-center gap-2">
+              <span class="font-display text-[12px] font-semibold tracking-[0.14em] text-muted">TOC</span>
+              本章目录 · {chapter.toc.length} 个小节
+            </span>
+            <ChevronDown size={16} className="text-muted" aria-hidden="true" />
+          </summary>
+          <nav class="border-t border-line px-2 py-2" aria-label="本章目录（移动端）">
+            {
+              chapter.toc.map((item) => (
+                <a href={`#${item.id}`} class="toc-link rounded-r-lg" data-toc-link>
+                  {item.title}
+                </a>
+              ))
+            }
+          </nav>
+        </details>
+
+        <article class="card overflow-hidden">
+          <div id="law-article" class="law-article p-5 sm:p-8 lg:p-10" set:html={chapter.html} />
+        </article>
+
+        <div class="mt-4 flex flex-wrap items-center gap-2 px-1">
+          <span class="text-[12px] text-muted">本章标签</span>
+          {chapter.tags.map((tag) => <span class="chip">{tag}</span>)}
+        </div>
+
+        <nav class="mt-6 grid gap-3 sm:grid-cols-2" aria-label="章节翻页">
+          {
+            prev ? (
+              <a href={`/laws/${mode}/${prev.slug}/`} class="card-flat group flex items-center gap-3 p-4 transition-colors hover:border-grass/50">
+                <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-mist text-forest transition-colors group-hover:bg-forest group-hover:text-cream">
+                  <ChevronLeft size={17} />
+                </span>
+                <span class="min-w-0">
+                  <span class="eyebrow block text-muted">上一章</span>
+                  <span class="mt-0.5 block truncate text-[14px] font-semibold text-ink">
+                    第 {prev.number} 章 {prev.title}
+                  </span>
+                </span>
+              </a>
+            ) : (
+              <a href={hubHref} class="card-flat flex items-center gap-3 p-4 transition-colors hover:border-grass/50">
+                <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-mist text-forest">
+                  <ChevronLeft size={17} />
+                </span>
+                <span>
+                  <span class="eyebrow block text-muted">目录</span>
+                  <span class="mt-0.5 block text-[14px] font-semibold text-ink">返回 {meta.label}规则目录</span>
+                </span>
+              </a>
+            )
+          }
+          {
+            next ? (
+              <a href={`/laws/${mode}/${next.slug}/`} class="card-flat group flex items-center justify-end gap-3 p-4 text-right transition-colors hover:border-grass/50">
+                <span class="min-w-0">
+                  <span class="eyebrow block text-muted">下一章</span>
+                  <span class="mt-0.5 block truncate text-[14px] font-semibold text-ink">
+                    第 {next.number} 章 {next.title}
+                  </span>
+                </span>
+                <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-mist text-forest transition-colors group-hover:bg-forest group-hover:text-cream">
+                  <ChevronRight size={17} />
+                </span>
+              </a>
+            ) : (
+              <a href={hubHref} class="card-flat flex items-center justify-end gap-3 p-4 text-right transition-colors hover:border-grass/50">
+                <span>
+                  <span class="eyebrow block text-muted">完成</span>
+                  <span class="mt-0.5 block text-[14px] font-semibold text-ink">回到目录，看看新规章节</span>
+                </span>
+                <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-mist text-forest">
+                  <ArrowRight size={17} />
+                </span>
+              </a>
+            )
+          }
+        </nav>
+      </div>
+
+      <!-- 右栏 -->
+      <aside class="space-y-4 lg:col-start-2 lg:row-start-2 xl:col-start-3 xl:row-start-1">
+        <section class="card p-5">
+          <div class="flex items-center gap-2">
+            <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-mist text-forest">
+              <Lightbulb size={15} aria-hidden="true" />
+            </span>
+            <h2 class="text-[14.5px] font-bold text-ink">本章要点</h2>
+          </div>
+          <ul class="mt-3 space-y-2.5">
+            {
+              chapter.keyPoints.map((point) => (
+                <li class="flex gap-2.5 text-[13px] leading-relaxed text-[#3b4e44]">
+                  <span class="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-sm bg-grass" aria-hidden="true" />
+                  <span>{point}</span>
+                </li>
+              ))
+            }
+          </ul>
+        </section>
+
+        {
+          chapter.newRules.length > 0 && (
+            <section class="rounded-2xl border border-[#f0dca6] bg-[#fdf8ea] p-5">
+              <div class="flex items-center gap-2">
+                <span class="chip chip-yellow !h-6">2026/27 新规</span>
+                <span class="text-[12px] text-[#7a5210]">共 {chapter.newRules.length} 条</span>
+              </div>
+              <ul class="mt-3 space-y-3">
+                {chapter.newRules.map((rule) => (
+                  <li class="flex gap-2.5 text-[13px] leading-relaxed text-[#5c471d]">
+                    <span class="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-sm bg-[#d99a1f]" aria-hidden="true" />
+                    <span>{rule}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )
+        }
+
+        <section class="card p-5">
+          <div class="flex items-center gap-2">
+            <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-mist text-forest">
+              <ArrowLeftRight size={15} aria-hidden="true" />
+            </span>
+            <h2 class="text-[14.5px] font-bold text-ink">与{otherMeta.label}的区别</h2>
+          </div>
+          <p class="mt-3 text-[13px] leading-relaxed text-[#3b4e44]">{chapter.compare}</p>
+          {
+            otherChapter && (
+              <a
+                href={`/laws/${otherMode}/${otherChapter.slug}/`}
+                class="link-quiet mt-3 inline-flex items-center gap-1 text-[13px]"
+              >
+                查看{otherMeta.label}第 {otherChapter.number} 章《{otherChapter.title}》
+                <ArrowRight size={13} />
+              </a>
+            )
+          }
+        </section>
+
+        <section
+          class={`rounded-2xl p-5 text-cream mood-${mode}`}
+          style="background-color: var(--mood-bg-2)"
+        >
+          <h2 class="text-[15px] font-bold text-cream">把这一章变成你的笔记</h2>
+          <p class="mt-1.5 text-[13px] leading-relaxed text-cream/70">
+            自动关联「{meta.label} · 第 {chapter.number} 章 {chapter.title}」。也可以把鼠标移到任意小节标题右侧，只记那一节。
+          </p>
+          <a href={noteHref} class={`btn btn-block mt-4 ${isFutsal ? 'btn-teal' : 'btn-accent'}`}>
+            <PenLine size={15} />
+            记一条本章笔记
+          </a>
+          <a href={discussHref} class="btn btn-outline-light btn-block mt-2">
+            <MessageSquare size={15} />
+            本章讨论 · 发帖提问
+          </a>
+        </section>
+
+        <section class="rounded-2xl border border-line bg-white/70 p-4 text-[12px] leading-relaxed text-muted">
+          <p class="flex items-center gap-1.5 font-semibold text-ink">
+            <Info size={13} aria-hidden="true" />
+            内容说明
+          </p>
+          <p class="mt-1.5">
+            本章为 2026/27 规则要点摘要整理，并非官方逐字译文。正式执裁、赛事组织与争议处理，请以官方规则原文及竞赛规程为准。
+          </p>
+          <a
+            href={chapter.officialUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="mt-2 inline-flex items-center gap-1 font-semibold text-grass hover:underline"
+          >
+            {isFutsal ? 'FIFA 官方文件' : 'IFAB 官方原文'}
+            <ExternalLink size={12} />
+          </a>
+          <p class="mt-1.5">
+            发现表述问题？<a href={discussHref} class="font-semibold text-grass hover:underline">到讨论区反馈</a>
+          </p>
+        </section>
+      </aside>
+    </div>
+  </div>
+</BaseLayout>
+
+<script>
+  const bar = document.getElementById('read-progress');
+  const article = document.getElementById('law-article');
+  const progressLabel = document.getElementById('toc-progress');
+  const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('[data-toc-link]'));
+
+  const seen = new Set<string>();
+  const sections: HTMLElement[] = [];
+  for (const link of links) {
+    const href = link.getAttribute('href') ?? '';
+    if (!href.startsWith('#') || seen.has(href)) continue;
+    const target = document.querySelector<HTMLElement>(href);
+    if (target) {
+      seen.add(href);
+      sections.push(target);
+    }
+  }
+
+  let ticking = false;
+
+  const update = () => {
+    ticking = false;
+
+    if (article && bar) {
+      const rect = article.getBoundingClientRect();
+      const viewport = window.innerHeight;
+      const startOffset = viewport * 0.25;
+      const total = Math.max(rect.height - viewport * 0.6, 1);
+      const scrolled = Math.min(Math.max(startOffset - rect.top, 0), total);
+      const pct = Math.round((scrolled / total) * 100);
+      bar.style.width = `${pct}%`;
+      if (progressLabel) progressLabel.textContent = `${pct}%`;
+    }
+
+    let activeHref: string | null = sections.length ? `#${sections[0].id}` : null;
+    for (const section of sections) {
+      if (section.getBoundingClientRect().top <= 150) activeHref = `#${section.id}`;
+      else break;
+    }
+    for (const link of links) {
+      link.classList.toggle('is-active', link.getAttribute('href') === activeHref);
+    }
+  };
+
+  const onScroll = () => {
+    if (!ticking) {
+      ticking = true;
+      window.requestAnimationFrame(update);
+    }
+  };
+
+  update();
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', onScroll, { passive: true });
+</script>

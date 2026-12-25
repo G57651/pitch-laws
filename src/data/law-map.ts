@@ -1,0 +1,51 @@
+import type { LawMode } from '@/lib/types';
+
+export interface LawSpot {
+  number: number;
+  slug: string;
+  label: string;
+  x: number;
+  y: number;
+}
+
+/** 球场示意图上的 17 个规则热点（坐标基于 680×440 的 viewBox） */
+export const LAW_SPOTS: Record<LawMode, LawSpot[]> = {
+  '11': [
+    { number: 1, slug: 'the-field-of-play', label: '比赛场地', x: 340, y: 108 },
+    { number: 2, slug: 'the-ball', label: '球', x: 455, y: 150 },
+    { number: 3, slug: 'the-players', label: '队员', x: 225, y: 150 },
+    { number: 4, slug: 'the-players-equipment', label: '队员装备', x: 190, y: 245 },
+    { number: 5, slug: 'the-referee', label: '裁判员', x: 310, y: 318 },
+    { number: 6, slug: 'the-other-match-officials', label: '其他比赛官员', x: 580, y: 330 },
+    { number: 7, slug: 'the-duration-of-the-match', label: '比赛时间', x: 110, y: 82 },
+    { number: 8, slug: 'the-start-and-restart-of-play', label: '比赛开始与恢复', x: 340, y: 220 },
+    { number: 9, slug: 'the-ball-in-and-out-of-play', label: '比赛进行与停止', x: 575, y: 80 },
+    { number: 10, slug: 'determining-the-outcome-of-a-match', label: '确定比赛结果', x: 110, y: 360 },
+    { number: 11, slug: 'offside', label: '越位', x: 505, y: 275 },
+    { number: 12, slug: 'fouls-and-misconduct', label: '犯规与不正当行为', x: 385, y: 300 },
+    { number: 13, slug: 'free-kicks', label: '任意球', x: 440, y: 348 },
+    { number: 14, slug: 'the-penalty-kick', label: '罚球点球', x: 577, y: 220 },
+    { number: 15, slug: 'the-throw-in', label: '掷界外球', x: 170, y: 40 },
+    { number: 16, slug: 'the-goal-kick', label: '球门球', x: 80, y: 220 },
+    { number: 17, slug: 'the-corner-kick', label: '角球', x: 52, y: 52 },
+  ],
+  futsal: [
+    { number: 1, slug: 'the-pitch', label: '比赛场地', x: 340, y: 112 },
+    { number: 2, slug: 'the-ball', label: '球', x: 450, y: 140 },
+    { number: 3, slug: 'the-players', label: '队员', x: 230, y: 140 },
+    { number: 4, slug: 'the-players-equipment', label: '队员装备', x: 190, y: 320 },
+    { number: 5, slug: 'the-referees', label: '裁判员', x: 340, y: 305 },
+    { number: 6, slug: 'the-other-match-officials', label: '其他比赛官员', x: 555, y: 345 },
+    { number: 7, slug: 'the-duration-of-the-match', label: '比赛时间', x: 100, y: 75 },
+    { number: 8, slug: 'the-start-and-restart-of-play', label: '比赛开始与恢复', x: 340, y: 220 },
+    { number: 9, slug: 'the-ball-in-and-out-of-play', label: '比赛进行与停止', x: 580, y: 75 },
+    { number: 10, slug: 'determining-the-outcome-of-a-match', label: '确定比赛结果', x: 100, y: 365 },
+    { number: 11, slug: 'offside', label: '越位（五人制无越位）', x: 510, y: 285 },
+    { number: 12, slug: 'fouls-and-misconduct', label: '犯规与不正当行为', x: 400, y: 300 },
+    { number: 13, slug: 'free-kicks', label: '任意球', x: 455, y: 335 },
+    { number: 14, slug: 'the-penalty-kick', label: '罚球点球', x: 132, y: 290 },
+    { number: 15, slug: 'the-kick-in', label: '踢界外球', x: 180, y: 40 },
+    { number: 16, slug: 'the-goal-clearance', label: '球门球', x: 600, y: 220 },
+    { number: 17, slug: 'the-corner-kick', label: '角球', x: 52, y: 52 },
+  ],
+};

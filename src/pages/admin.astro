@@ -1,0 +1,15 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import AdminApp from '@/components/AdminApp';
+import { getChaptersForClient } from '@/lib/laws';
+
+const modes = getChaptersForClient();
+---
+
+<BaseLayout
+  title="管理后台"
+  description="管理员处理讨论区举报：隐藏违规内容、恢复误判内容、结案或驳回举报，并查看已隐藏内容。"
+  noindex
+>
+  <AdminApp client:load modes={modes} />
+</BaseLayout>

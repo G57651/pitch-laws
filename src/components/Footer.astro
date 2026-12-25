@@ -1,0 +1,75 @@
+---
+import Logo from './Logo.astro';
+const year = new Date().getFullYear();
+---
+
+<footer class="bg-[#041a13] text-cream">
+  <div class="shell grid gap-10 py-12 md:grid-cols-2 lg:grid-cols-[1.35fr_0.8fr_0.8fr_1.15fr] lg:gap-8">
+    <div>
+      <a href="/" class="inline-flex" aria-label="球场法则首页">
+        <Logo />
+      </a>
+      <p class="mt-4 max-w-sm text-[13.5px] leading-relaxed text-cream/60">
+        把 2026/27 足球与五人制竞赛规则读成战术。规则速查、章节学习笔记与同好讨论，一个为足球学习者准备的规则站。
+      </p>
+      <div class="mt-4 flex flex-wrap gap-2">
+        <span class="chip chip-on-dark !h-6">十一人制 · 17 章</span>
+        <span class="chip chip-on-dark !h-6">五人制 · 17 章</span>
+        <span class="chip chip-on-dark !h-6">2026/27 版</span>
+      </div>
+    </div>
+
+    <div>
+      <h2 class="eyebrow text-cream/45">规则 Rules</h2>
+      <ul class="mt-4 space-y-2.5 text-[13.5px] text-cream/75">
+        <li><a href="/laws/11/" class="transition-colors hover:text-card-yellow">十一人制规则</a></li>
+        <li><a href="/laws/futsal/" class="transition-colors hover:text-card-yellow">五人制规则</a></li>
+        <li><a href="/#changes" class="transition-colors hover:text-card-yellow">2026/27 新规速览</a></li>
+        <li><a href="/laws/11/offside/" class="transition-colors hover:text-card-yellow">越位专题</a></li>
+        <li><a href="/laws/futsal/free-kicks/" class="transition-colors hover:text-card-yellow">五人制累计犯规</a></li>
+      </ul>
+    </div>
+
+    <div>
+      <h2 class="eyebrow text-cream/45">社区 Community</h2>
+      <ul class="mt-4 space-y-2.5 text-[13.5px] text-cream/75">
+        <li><a href="/notes" class="transition-colors hover:text-card-yellow">我的学习笔记</a></li>
+        <li><a href="/notes?tab=public" class="transition-colors hover:text-card-yellow">公开笔记广场</a></li>
+        <li><a href="/discussions" class="transition-colors hover:text-card-yellow">规则讨论区</a></li>
+        <li><a href="/login" class="transition-colors hover:text-card-yellow">登录 / 注册</a></li>
+        <li><a href="/u" class="transition-colors hover:text-card-yellow">个人主页</a></li>
+      </ul>
+    </div>
+
+    <div>
+      <h2 class="eyebrow text-cream/45">说明 Disclaimer</h2>
+      <p class="mt-4 text-[12.5px] leading-relaxed text-cream/60">
+        本站为独立学习工具，与 IFAB、FIFA 无隶属或授权关系。当前规则正文为
+        <strong class="font-semibold text-cream/80">依据官方规则整理的要点摘要</strong>，正式执裁、赛事组织与争议处理请以官方最新文本和竞赛规程为准。
+      </p>
+      <div class="mt-4 flex flex-wrap gap-2 text-[12.5px]">
+        <a
+          href="https://www.theifab.com/laws/latest/"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex items-center gap-1 rounded-lg border border-cream/15 px-2.5 py-1.5 text-cream/75 transition-colors hover:border-cream/40 hover:text-cream"
+          >IFAB 规则原文 ↗</a
+        >
+        <a
+          href="https://legal.fifa.com/en/legal/documents"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex items-center gap-1 rounded-lg border border-cream/15 px-2.5 py-1.5 text-cream/75 transition-colors hover:border-cream/40 hover:text-cream"
+          >FIFA 法律文件 ↗</a
+        >
+      </div>
+    </div>
+  </div>
+
+  <div class="border-t border-cream/10">
+    <div class="shell flex flex-col gap-2 py-5 text-[12px] text-cream/45 sm:flex-row sm:items-center sm:justify-between">
+      <p>© {year} 球场法则 Pitch Laws · 2026/27 Edition · 独立规则学习站</p>
+      <p>内容状态：summary 摘要整理版 · 欢迎在讨论区纠错与补充</p>
+    </div>
+  </div>
+</footer>

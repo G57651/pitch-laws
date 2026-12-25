@@ -1,0 +1,437 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import HeroPitch from '@/components/HeroPitch';
+import PitchSvg from '@/components/PitchSvg';
+import HomeActivity from '@/components/HomeActivity';
+import { getChaptersForClient, getChapterCount } from '@/lib/laws';
+import { MODE_META } from '@/lib/chapters';
+import {
+  ArrowRight,
+  BookOpen,
+  Bookmark,
+  ChevronRight,
+  Clock,
+  MessageSquare,
+  PenLine,
+  Search,
+  Sparkles,
+  Users,
+} from 'lucide-react';
+
+const modes = getChaptersForClient();
+const counts = getChapterCount();
+const chapter11 = modes.find((m) => m.mode === '11')!.chapters;
+const chaptersFutsal = modes.find((m) => m.mode === 'futsal')!.chapters;
+const newRuleChapterCount = {
+  '11': chapter11.filter((c) => c.newRulesCount > 0).length,
+  futsal: chaptersFutsal.filter((c) => c.newRulesCount > 0).length,
+};
+
+const changes = [
+  {
+    mode: '11' as const,
+    items: [
+      {
+        title: '换人离场 10 秒',
+        desc: '被换下队员须在 10 秒内离场；超时后替补要等到比赛恢复满 1 分钟后的首次死球才能进场。',
+        href: '/laws/11/the-players/#substitution',
+      },
+      {
+        title: '伤员场内治疗等 1 分钟',
+        desc: '因伤停表或非门将球员在场内接受评估/治疗，通常须离场满 1 分钟才能回场（规则列明情形除外）。',
+        href: '/laws/11/the-players/#players-injury',
+      },
+      {
+        title: '掷界外球 5 秒倒计时',
+        desc: '裁判员以可视方式倒数 5 秒，超时改判对方掷界外球。',
+        href: '/laws/11/the-throw-in/#throw-in-countdown',
+      },
+      {
+        title: '球门球 5 秒倒计时',
+        desc: '球门球同样采用 5 秒可视倒计时，超时改判对方角球。',
+        href: '/laws/11/the-goal-kick/#goal-kick-countdown',
+      },
+    ],
+  },
+  {
+    mode: 'futsal' as const,
+    items: [
+      {
+        title: '4 秒发球统一节奏',
+        desc: '踢界外球、角球、任意球、球门球与守门员控球须在 4 秒内发出；开球与罚球点球不受此限。',
+        href: '/laws/futsal/free-kicks/#futsal-free-kick-types',
+      },
+      {
+        title: '第 6 次累计犯规：10 米无墙任意球',
+        desc: '球放 10 米第二罚球点，除主罚与守门员外全部退到球后 5 米，须在 4 秒内直接射门。',
+        href: '/laws/futsal/free-kicks/#futsal-dfksaf',
+      },
+      {
+        title: '替补席出牌计入累计犯规',
+        desc: '教练或替补因异议、侮辱性言行被出牌计入球队累计；若因此达到第 6 次，不立即判 10 米球。',
+        href: '/laws/futsal/free-kicks/#futsal-free-kick-new',
+      },
+      {
+        title: '视频支持复核范围扩展',
+        desc: '新增第二张黄牌、进球前的踢界外球/角球、第 6 次累计犯规任意球；每队每半场仍 1 次挑战。',
+        href: '/laws/futsal/the-referees/#futsal-referees-video',
+      },
+    ],
+  },
+];
+
+const formatCards = [
+  {
+    mode: '11' as const,
+    index: '01',
+    title: '十一人制足球竞赛规则',
+    desc: '从场地尺寸到越位三要素，再到 2026/27 的换人 10 秒与 5 秒倒计时。适合球员、教练、裁判与看球想看懂判罚的球迷。',
+    facts: ['45 分钟 × 2，毛时 + 补时', '每队 11 人，越位与 11 米罚球点', '换人受限，2026/27 新增 10 秒离场'],
+    highlights: ['offside', 'fouls-and-misconduct', 'the-penalty-kick'],
+    href: '/laws/11/',
+    cta: '进入十一人制规则',
+  },
+  {
+    mode: 'futsal' as const,
+    index: '02',
+    title: '五人制足球竞赛规则',
+    desc: '20 分钟净时、无限换人、无越位，以及最容易被忽略的 4 秒发球与累计犯规 10 米无墙任意球。',
+    facts: ['20 分钟 × 2，净比赛时间', '每队 5 人，无越位，换人不限次数', '4 秒发球 + 第 6 次累计犯规 10 米无墙'],
+    highlights: ['free-kicks', 'the-kick-in', 'the-penalty-kick'],
+    href: '/laws/futsal/',
+    cta: '进入五人制规则',
+  },
+];
+
+const steps = [
+  {
+    icon: Search,
+    step: '01',
+    title: '查规则',
+    desc: '在球场互动图上点编号，或按 / 唤起搜索，直接定位到具体条款，不用翻完整本规则。',
+    action: { label: '打开搜索说明', href: '/laws/11/#law-map' },
+  },
+  {
+    icon: PenLine,
+    step: '02',
+    title: '记笔记',
+    desc: '每章右侧一键起笔记，自动关联赛制与章节；可设为公开分享，也可仅自己可见，支持 Markdown 与导出。',
+    action: { label: '去学习笔记', href: '/notes' },
+  },
+  {
+    icon: MessageSquare,
+    step: '03',
+    title: '一起讨论',
+    desc: '围绕具体条款发帖、回复、点赞；遇到不友善或广告内容可举报，由管理员处理并保留记录。',
+    action: { label: '去讨论区', href: '/discussions' },
+  },
+];
+---
+
+<BaseLayout
+  title="球场法则 Pitch Laws · 读懂每一次哨声"
+  description="2026/27 足球与五人制竞赛规则在线查看：34 章规则要点、球场互动图、章节搜索、学习笔记与讨论区。免费使用，持续更新。"
+>
+  <!-- HERO -->
+  <section class="hero-bg relative">
+    <div class="shell relative grid items-center gap-10 py-12 lg:grid-cols-[minmax(0,1.02fr)_minmax(0,1fr)] lg:gap-12 lg:py-16">
+      <div>
+        <div class="anim-fade-up inline-flex items-center gap-2 rounded-full border border-cream/20 bg-cream/[0.07] px-3 py-1.5">
+          <span class="h-1.5 w-1.5 rounded-full bg-card-yellow" aria-hidden="true"></span>
+          <span class="eyebrow text-cream/80">2026/27 赛季版 · IFAB &amp; FIFA 规则</span>
+        </div>
+
+        <h1 class="anim-fade-up anim-fade-up-1 cn-title mt-5 text-[40px] leading-[1.12] text-cream sm:text-[52px] lg:text-[58px]">
+          把规则<br />
+          读成<span class="relative inline-block text-card-yellow">
+            战术
+            <svg
+              class="absolute -bottom-2 left-0 h-3 w-full text-card-yellow/80"
+              viewBox="0 0 120 12"
+              preserveAspectRatio="none"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path d="M2 9C26 3 58 3 118 8" stroke="currentColor" stroke-width="4" stroke-linecap="round"></path>
+            </svg>
+          </span>。
+        </h1>
+
+        <p class="anim-fade-up anim-fade-up-2 mt-6 max-w-xl text-[15.5px] leading-relaxed text-cream/75 sm:text-base">
+          十一人制 × 五人制，两份 17 章规则目录在线速查。把枯燥的条文读成能理解、能记忆、能讨论的足球语言——还可以写下自己的学习笔记，和同好围绕具体条款聊透。
+        </p>
+
+        <div class="anim-fade-up anim-fade-up-3 mt-8 flex flex-wrap gap-3">
+          <a href="/laws/11/" class="btn btn-accent btn-lg">
+            进入十一人制规则
+            <ArrowRight size={17} />
+          </a>
+          <a href="/laws/futsal/" class="btn btn-outline-light btn-lg">
+            进入五人制规则
+          </a>
+        </div>
+
+        <div class="anim-fade-up anim-fade-up-3 mt-9 grid max-w-lg grid-cols-3 gap-4 border-t border-cream/15 pt-6">
+          <div>
+            <p class="font-display text-[34px] font-bold leading-none text-cream">{counts['11'] + counts.futsal}</p>
+            <p class="mt-1.5 text-[12.5px] leading-snug text-cream/60">规则章节<br />十一人制 + 五人制</p>
+          </div>
+          <div class="border-l border-cream/15 pl-4">
+            <p class="font-display text-[34px] font-bold leading-none text-cream">2</p>
+            <p class="mt-1.5 text-[12.5px] leading-snug text-cream/60">赛制一键切换<br />共享 17 章框架</p>
+          </div>
+          <div class="border-l border-cream/15 pl-4">
+            <p class="font-display text-[34px] font-bold leading-none text-card-yellow">0</p>
+            <p class="mt-1.5 text-[12.5px] leading-snug text-cream/60">元使用<br />笔记与讨论免费</p>
+          </div>
+        </div>
+
+        <p class="mt-6 flex items-start gap-2 text-[12px] leading-relaxed text-cream/45">
+          <Sparkles size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+          本站内容为学习摘要，正式执裁请以 IFAB / FIFA 官方最新文本与赛事规程为准。
+        </p>
+      </div>
+
+      <div class="anim-fade-up anim-fade-up-2">
+        <HeroPitch client:load modes={modes} />
+      </div>
+    </div>
+  </section>
+
+  <!-- FORMATS -->
+  <section class="shell py-14 sm:py-16">
+    <div class="mb-7 max-w-2xl">
+      <p class="eyebrow text-grass">Choose your format</p>
+      <h2 class="cn-title mt-2 text-2xl text-ink sm:text-[30px]">先选你的赛场</h2>
+      <p class="mt-2.5 text-sm leading-relaxed text-muted">
+        两块场地，两套完全不同的节奏。十一人制看越位、补时与换人限制；五人制看净时、4 秒发球与累计犯规升级。
+      </p>
+    </div>
+
+    <div class="grid gap-5 md:grid-cols-2">
+      {
+        formatCards.map((card) => {
+          const meta = MODE_META[card.mode];
+          const chapters = modes.find((m) => m.mode === card.mode)!.chapters;
+          return (
+            <article class="card flex flex-col overflow-hidden" data-mode={card.mode}>
+              <div class={`mood-${card.mode} relative p-4 sm:p-5`} style="background-color: var(--mood-bg)">
+                <div class="flex items-center justify-between">
+                  <span class="eyebrow text-cream/55">Format {card.index}</span>
+                  <span class="font-display text-[12.5px] font-semibold tracking-[0.18em] text-cream/55">
+                    {meta.english}
+                  </span>
+                </div>
+                <div class="mt-3">
+                  <PitchSvg mode={card.mode} showSpots={false} />
+                </div>
+              </div>
+              <div class="flex flex-1 flex-col p-5 sm:p-6">
+                <div class="flex flex-wrap items-center gap-2">
+                  <h3 class="cn-title text-xl text-ink sm:text-[22px]">{card.title}</h3>
+                  <span class={`chip ${card.mode === 'futsal' ? 'chip-teal' : 'chip-yellow'}`}>
+                    新规 {newRuleChapterCount[card.mode]} 章
+                  </span>
+                </div>
+                <p class="mt-2.5 text-sm leading-relaxed text-muted">{card.desc}</p>
+
+                <ul class="mt-4 space-y-2">
+                  {card.facts.map((fact) => (
+                    <li class="flex items-start gap-2.5 text-[13.5px] leading-snug text-[#32463c]">
+                      <span
+                        class={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-sm ${
+                          card.mode === 'futsal' ? 'bg-court-teal' : 'bg-card-yellow'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      {fact}
+                    </li>
+                  ))}
+                </ul>
+
+                <div class="mt-4 flex flex-wrap gap-1.5">
+                  {card.highlights.map((slug) => {
+                    const chapter = chapters.find((c) => c.slug === slug);
+                    return chapter ? (
+                      <a
+                        href={`/laws/${card.mode}/${chapter.slug}/`}
+                        class="chip chip-outline transition-colors hover:border-grass hover:text-forest"
+                      >
+                        第 {chapter.number} 章 {chapter.title}
+                      </a>
+                    ) : null;
+                  })}
+                </div>
+
+                <div class="mt-5 flex flex-wrap items-center gap-2 border-t border-line pt-4">
+                  <a href={card.href} class={`btn ${card.mode === 'futsal' ? 'btn-teal' : 'btn-primary'}`}>
+                    {card.cta}
+                    <ArrowRight size={15} />
+                  </a>
+                  <a
+                    href={card.mode === 'futsal' ? '/laws/futsal/offside/' : '/laws/11/offside/'}
+                    class="btn btn-ghost btn-sm"
+                  >
+                    {card.mode === 'futsal' ? '五人制真的没有越位？' : '从越位开始读'}
+                    <ChevronRight size={14} />
+                  </a>
+                </div>
+              </div>
+            </article>
+          );
+        })
+      }
+    </div>
+  </section>
+
+  <!-- 2026/27 CHANGES -->
+  <section id="changes" class="scroll-mt-header bg-[#f1f3ec] py-14 sm:py-16">
+    <div class="shell">
+      <div class="mb-7 flex flex-wrap items-end justify-between gap-4">
+        <div class="max-w-2xl">
+          <p class="eyebrow text-grass">2026/27 Key Changes</p>
+          <h2 class="cn-title mt-2 text-2xl text-ink sm:text-[30px]">值得先记住的规则变化</h2>
+          <p class="mt-2.5 text-sm leading-relaxed text-muted">
+            先抓变化最大的几条：十一人制的「时间约束」与五人制的「4 秒 + 累计犯规」。每一章详情页都会标注是否涉及新规。
+          </p>
+        </div>
+        <span class="chip chip-outline hidden sm:inline-flex">
+          <Clock size={13} />
+          内容更新于 2026-12-25
+        </span>
+      </div>
+
+      <div class="grid gap-5 lg:grid-cols-2">
+        {
+          changes.map((group) => (
+            <div class="card p-4 sm:p-5">
+              <div class="mb-3 flex items-center justify-between gap-2 px-1">
+                <div class="flex items-center gap-2">
+                  <span class={`chip ${group.mode === 'futsal' ? 'chip-teal' : 'chip-yellow'}`}>
+                    {MODE_META[group.mode].label}
+                  </span>
+                  <span class="text-[12.5px] text-muted">2026/27 重点变化</span>
+                </div>
+                <a
+                  href={`/laws/${group.mode}/`}
+                  class="link-quiet inline-flex items-center gap-1 text-[13px]"
+                >
+                  全部章节
+                  <ArrowRight size={13} />
+                </a>
+              </div>
+              <ul class="space-y-2">
+                {group.items.map((item, index) => (
+                  <li>
+                    <a
+                      href={item.href}
+                      class="group flex items-start gap-3 rounded-xl px-2 py-2.5 transition-colors hover:bg-[#f4f6ef]"
+                    >
+                      <span
+                        class={`mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-display text-[15px] font-bold ${
+                          group.mode === 'futsal'
+                            ? 'bg-[#e3f4f1] text-[#0d5f55]'
+                            : 'bg-[#fdf3d2] text-[#735509]'
+                        }`}
+                      >
+                        {String(index + 1).padStart(2, '0')}
+                      </span>
+                      <span class="min-w-0 flex-1">
+                        <span class="block text-[14.5px] font-semibold leading-snug text-ink transition-colors group-hover:text-grass">
+                          {item.title}
+                        </span>
+                        <span class="mt-1 block text-[13px] leading-relaxed text-muted">{item.desc}</span>
+                      </span>
+                      <ChevronRight
+                        size={16}
+                        className="mt-1 shrink-0 text-[#b3bfb5] transition-transform group-hover:translate-x-0.5 group-hover:text-grass"
+                        aria-hidden="true"
+                      />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))
+        }
+      </div>
+    </div>
+  </section>
+
+  <!-- HOW IT WORKS -->
+  <section class="shell py-14 sm:py-16">
+    <div class="mb-7 max-w-2xl">
+      <p class="eyebrow text-grass">How it works</p>
+      <h2 class="cn-title mt-2 text-2xl text-ink sm:text-[30px]">查、记、讨论，一条学习闭环</h2>
+      <p class="mt-2.5 text-sm leading-relaxed text-muted">
+        不用在 PDF、聊天记录和零散截图之间来回切换：规则原文摘要、个人笔记、同好讨论都挂在同一个章节上。
+      </p>
+    </div>
+    <div class="grid gap-4 md:grid-cols-3">
+      {
+        steps.map((step) => {
+          const Icon = step.icon;
+          return (
+            <div class="card-flat relative flex flex-col p-5 sm:p-6">
+              <div class="flex items-center justify-between">
+                <span class="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-mist text-forest">
+                  <Icon size={21} aria-hidden="true" />
+                </span>
+                <span class="font-display text-[30px] font-bold leading-none text-[#d5ddd4]">{step.step}</span>
+              </div>
+              <h3 class="mt-4 text-[17px] font-bold text-ink">{step.title}</h3>
+              <p class="mt-2 flex-1 text-[13.5px] leading-relaxed text-muted">{step.desc}</p>
+              <a href={step.action.href} class="link-quiet mt-4 inline-flex items-center gap-1 text-[13.5px]">
+                {step.action.label}
+                <ArrowRight size={14} />
+              </a>
+            </div>
+          );
+        })
+      }
+    </div>
+  </section>
+
+  <!-- ACTIVITY -->
+  <section class="bg-white py-14 sm:py-16 border-y border-line">
+    <div class="shell">
+      <div class="mb-6 max-w-2xl">
+        <p class="eyebrow text-grass">From the community</p>
+        <h2 class="cn-title mt-2 text-2xl text-ink sm:text-[30px]">社区正在聊什么</h2>
+        <p class="mt-2.5 text-sm leading-relaxed text-muted">
+          讨论区与笔记广场的公开内容会实时显示在这里。登录后即可发帖、回复、点赞和写自己的笔记。
+        </p>
+      </div>
+      <HomeActivity client:load modes={modes} />
+    </div>
+  </section>
+
+  <!-- CTA -->
+  <section class="shell py-14 sm:py-16">
+    <div class="hero-bg relative overflow-hidden rounded-[28px] px-6 py-10 sm:px-10 sm:py-12">
+      <div class="relative flex flex-col items-start justify-between gap-6 lg:flex-row lg:items-center">
+        <div class="max-w-2xl">
+          <p class="eyebrow text-card-yellow">Kick-off</p>
+          <h2 class="cn-title mt-2 text-2xl text-cream sm:text-[30px]">从你最想弄懂的那一条规则开始</h2>
+          <p class="mt-3 text-sm leading-relaxed text-cream/70">
+            越位为什么有时不判？五人制第 6 次累计犯规到底怎么罚？打开一页规则，右边就能起一条自己的笔记，再带着问题去讨论区。
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-2.5">
+          <a href="/laws/11/offside/" class="btn btn-accent">
+            <Bookmark size={16} />
+            从越位开始
+          </a>
+          <a href="/laws/futsal/free-kicks/" class="btn btn-outline-light">
+            <Users size={16} />
+            五人制累计犯规
+          </a>
+          <a href="/notes" class="btn btn-outline-light">
+            <BookOpen size={16} />
+            写第一条笔记
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

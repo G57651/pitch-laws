@@ -1,0 +1,15 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import ProfileApp from '@/components/ProfileApp';
+import { getChaptersForClient } from '@/lib/laws';
+
+const modes = getChaptersForClient();
+---
+
+<BaseLayout
+  title="个人主页"
+  description="查看球友的公开笔记与讨论记录，或编辑自己的昵称与简介。"
+  noindex
+>
+  <ProfileApp client:load modes={modes} />
+</BaseLayout>

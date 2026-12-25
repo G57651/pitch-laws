@@ -1,0 +1,1505 @@
+import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
+import type {
+  AdminOverview,
+  AuthUser,
+  Comment,
+  ContentStatus,
+  LawMode,
+  Note,
+  NoteInput,
+  ProfileData,
+  ProfileSummary,
+  Report,
+  ReportStatus,
+  Role,
+  TargetType,
+  Thread,
+  ThreadFilter,
+  ThreadInput,
+} from './types';
+import {
+  createSeed,
+  hashPassword,
+  type DemoDB,
+  type DemoUser,
+  type StoredComment,
+  type StoredNote,
+  type StoredThread,
+} from './demo-data';
+import { excerpt } from './format';
+
+const SUPABASE_URL = (import.meta.env.PUBLIC_SUPABASE_URL ?? '').trim();
+const SUPABASE_ANON_KEY = (import.meta.env.PUBLIC_SUPABASE_ANON_KEY ?? '').trim();
+
+export type BackendMode = 'demo' | 'supabase';
+
+export const backendMode: BackendMode = SUPABASE_URL && SUPABASE_ANON_KEY ? 'supabase' : 'demo';
+export const isDemoMode = backendMode === 'demo';
+export const backendLabel = isDemoMode ? '本地演示模式' : 'Supabase 云端模式';
+
+type Row = Record<string, any>;
+type AuthListener = (user: AuthUser | null) => void;
+
+/* ------------------------------------------------------------------ */
+/* 通用工具                                                             */
+/* ------------------------------------------------------------------ */
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DEMO_KEY = 'pitchlaws_demo_v1';
+
+function uid(prefix: string): string {
+  const raw =
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}-${raw}`;
+}
+
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+function sanitizeTags(tags: unknown): string[] {
+  if (!Array.isArray(tags)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of tags) {
+    const tag = String(item).trim().replace(/^#/, '').slice(0, 16);
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+function validateEmail(email: string): void {
+  if (!EMAIL_RE.test(email)) throw new Error('请输入有效的邮箱地址');
+}
+
+function validateTitle(title: string, label = '标题'): string {
+  const value = title.trim();
+  if (value.length < 2) throw new Error(`${label}至少需要 2 个字`);
+  if (value.length > 120) throw new Error(`${label}不能超过 120 个字`);
+  return value;
+}
+
+function validateBody(body: string, label = '正文', max = 20000): string {
+  const value = body.trim();
+  if (value.length < 1) throw new Error(`${label}不能为空`);
+  if (value.length > max) throw new Error(`${label}不能超过 ${max} 个字`);
+  return value;
+}
+
+/* ------------------------------------------------------------------ */
+/* Supabase 客户端与错误处理                                             */
+/* ------------------------------------------------------------------ */
+
+let supaClient: SupabaseClient | null = null;
+
+function sb(): SupabaseClient {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+    throw new Error('尚未配置 Supabase 环境变量');
+  }
+  if (!supaClient) {
+    supaClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: false,
+      },
+    });
+  }
+  return supaClient;
+}
+
+function failSupabase(error: unknown, fallback: string): never {
+  const message = String((error as { message?: string } | null)?.message ?? '');
+  if (/invalid login credentials/i.test(message)) throw new Error('邮箱或密码不正确');
+  if (/email not confirmed/i.test(message)) throw new Error('邮箱尚未验证，请先查收验证邮件');
+  if (/user already registered|already been registered|already exists/i.test(message)) {
+    throw new Error('该邮箱已注册，请直接登录');
+  }
+  if (/password should be at least/i.test(message)) throw new Error('密码至少需要 6 位');
+  if (/rate limit|too many/i.test(message)) throw new Error('操作过于频繁，请稍后再试');
+  if (/duplicate key|unique constraint/i.test(message)) throw new Error('请勿重复提交');
+  if (/permission denied|row-level security/i.test(message)) throw new Error('没有执行该操作的权限');
+  if (/failed to fetch|networkerror|network request failed/i.test(message)) {
+    throw new Error('网络连接失败，请检查网络后重试');
+  }
+  throw new Error(fallback);
+}
+
+/* ------------------------------------------------------------------ */
+/* Demo 存储                                                            */
+/* ------------------------------------------------------------------ */
+
+let demoSeedPromise: Promise<DemoDB> | null = null;
+const demoListeners = new Set<AuthListener>();
+let demoStorageBound = false;
+
+function demoStorage(): Storage {
+  return window.localStorage;
+}
+
+async function readDemoDB(): Promise<DemoDB> {
+  if (typeof window === 'undefined') throw new Error('演示模式数据只能在浏览器中读取');
+  const raw = demoStorage().getItem(DEMO_KEY);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as DemoDB;
+      if (parsed && parsed.version === 1 && Array.isArray(parsed.users) && Array.isArray(parsed.threads)) {
+        return parsed;
+      }
+    } catch {
+      /* 数据损坏时重新生成示例数据 */
+    }
+  }
+  if (!demoSeedPromise) demoSeedPromise = createSeed();
+  const seed = await demoSeedPromise;
+  demoStorage().setItem(DEMO_KEY, JSON.stringify(seed));
+  demoSeedPromise = null;
+  return seed;
+}
+
+function writeDemoDB(db: DemoDB): void {
+  demoStorage().setItem(DEMO_KEY, JSON.stringify(db));
+}
+
+function mapDemoUser(user: DemoUser): AuthUser {
+  return {
+    id: user.id,
+    email: user.email,
+    displayName: user.displayName,
+    role: user.role,
+    bio: user.bio,
+    avatarSeed: user.avatarSeed,
+    createdAt: user.createdAt,
+  };
+}
+
+function notifyDemoAuth(db: DemoDB): void {
+  const current = db.users.find((u) => u.id === db.sessionUserId);
+  const mapped = current ? mapDemoUser(current) : null;
+  demoListeners.forEach((listener) => listener(mapped));
+}
+
+function ensureDemoStorageSync(): void {
+  if (demoStorageBound || typeof window === 'undefined') return;
+  demoStorageBound = true;
+  window.addEventListener('storage', (event) => {
+    if (event.key !== DEMO_KEY) return;
+    void readDemoDB().then((db) => notifyDemoAuth(db));
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Auth                                                                 */
+/* ------------------------------------------------------------------ */
+
+let cachedUser: AuthUser | null = null;
+const supaListeners = new Set<AuthListener>();
+let supaAuthStarted = false;
+
+function fallbackAuthUser(user: User): AuthUser {
+  const metaName = typeof user.user_metadata?.display_name === 'string' ? user.user_metadata.display_name : '';
+  const email = user.email ?? '';
+  return {
+    id: user.id,
+    email,
+    displayName: metaName || email.split('@')[0] || '球员',
+    role: 'member',
+    bio: '',
+    avatarSeed: user.id,
+    createdAt: user.created_at ?? new Date().toISOString(),
+  };
+}
+
+function startSupaAuth(): void {
+  if (supaAuthStarted) return;
+  supaAuthStarted = true;
+  sb().auth.onAuthStateChange((_event, session) => {
+    const user = session?.user ?? null;
+    if (!user) {
+      cachedUser = null;
+      supaListeners.forEach((listener) => listener(null));
+      return;
+    }
+    void fetchProfileById(user.id).then((profile) => {
+      cachedUser = profile ? { ...profile, email: user.email ?? '' } : fallbackAuthUser(user);
+      supaListeners.forEach((listener) => listener(cachedUser));
+    });
+  });
+}
+
+export function onAuthChange(listener: AuthListener): () => void {
+  if (backendMode === 'demo') {
+    ensureDemoStorageSync();
+    demoListeners.add(listener);
+    void readDemoDB().then((db) => {
+      const current = db.users.find((u) => u.id === db.sessionUserId);
+      listener(current ? mapDemoUser(current) : null);
+    });
+    return () => {
+      demoListeners.delete(listener);
+    };
+  }
+
+  if (typeof window === 'undefined') return () => undefined;
+  supaListeners.add(listener);
+  startSupaAuth();
+  return () => {
+    supaListeners.delete(listener);
+  };
+}
+
+async function currentUser(): Promise<AuthUser | null> {
+  if (backendMode === 'demo') {
+    if (typeof window === 'undefined') return null;
+    const db = await readDemoDB();
+    const found = db.users.find((u) => u.id === db.sessionUserId);
+    return found ? mapDemoUser(found) : null;
+  }
+  if (typeof window === 'undefined') return null;
+  const { data } = await sb().auth.getSession();
+  const authUser = data.session?.user;
+  if (!authUser) return null;
+  if (cachedUser && cachedUser.id === authUser.id) return cachedUser;
+  const profile = await fetchProfileById(authUser.id);
+  cachedUser = profile ? { ...profile, email: authUser.email ?? '' } : fallbackAuthUser(authUser);
+  return cachedUser;
+}
+
+async function requireUser(): Promise<AuthUser> {
+  const user = await currentUser();
+  if (!user) throw new Error('请先登录后再操作');
+  return user;
+}
+
+async function requireAdmin(): Promise<AuthUser> {
+  const user = await requireUser();
+  if (user.role !== 'admin') throw new Error('需要管理员权限');
+  return user;
+}
+
+export async function getSession(): Promise<AuthUser | null> {
+  if (backendMode === 'demo') return currentUser();
+  if (typeof window === 'undefined') return null;
+  const { data } = await sb().auth.getSession();
+  const authUser = data.session?.user;
+  if (!authUser) return null;
+  if (cachedUser && cachedUser.id === authUser.id) return cachedUser;
+  const profile = await fetchProfileById(authUser.id);
+  cachedUser = profile ? { ...profile, email: authUser.email ?? '' } : fallbackAuthUser(authUser);
+  return cachedUser;
+}
+
+export async function signUp(
+  emailInput: string,
+  password: string,
+  displayNameInput: string,
+): Promise<{ user: AuthUser | null; needsEmailConfirmation: boolean }> {
+  const email = normalizeEmail(emailInput);
+  const displayName = displayNameInput.trim().slice(0, 24);
+  validateEmail(email);
+  if (password.length < 6) throw new Error('密码至少需要 6 位');
+  if (!displayName) throw new Error('请填写昵称');
+
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    if (db.users.some((u) => u.email === email)) throw new Error('该邮箱已注册，请直接登录');
+    const user: DemoUser = {
+      id: uid('u'),
+      email,
+      passwordHash: await hashPassword(email, password),
+      displayName,
+      role: db.users.length === 0 ? 'admin' : 'member',
+      bio: '',
+      avatarSeed: email,
+      createdAt: new Date().toISOString(),
+    };
+    db.users.push(user);
+    db.sessionUserId = user.id;
+    writeDemoDB(db);
+    notifyDemoAuth(db);
+    return { user: mapDemoUser(user), needsEmailConfirmation: false };
+  }
+
+  const { data, error } = await sb().auth.signUp({
+    email,
+    password,
+    options: { data: { display_name: displayName } },
+  });
+  if (error) failSupabase(error, '注册失败，请稍后重试');
+  if (!data.user) throw new Error('注册失败，请稍后重试');
+  if (!data.session) return { user: null, needsEmailConfirmation: true };
+  const profile = await fetchProfileById(data.user.id);
+  const user = profile ? { ...profile, email: data.user.email ?? email } : fallbackAuthUser(data.user);
+  cachedUser = user;
+  return { user, needsEmailConfirmation: false };
+}
+
+export async function signIn(emailInput: string, password: string): Promise<AuthUser> {
+  const email = normalizeEmail(emailInput);
+  validateEmail(email);
+  if (!password) throw new Error('请输入密码');
+
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    const existing = db.users.find((u) => u.email === email);
+    if (existing) {
+      const hash = await hashPassword(email, password);
+      if (hash !== existing.passwordHash) throw new Error('密码不正确，请重试');
+      db.sessionUserId = existing.id;
+      writeDemoDB(db);
+      notifyDemoAuth(db);
+      return mapDemoUser(existing);
+    }
+    if (password.length < 6) throw new Error('演示模式下，新邮箱会自动注册，密码至少需要 6 位');
+    const user: DemoUser = {
+      id: uid('u'),
+      email,
+      passwordHash: await hashPassword(email, password),
+      displayName: email.split('@')[0].slice(0, 24) || '新球员',
+      role: db.users.length === 0 ? 'admin' : 'member',
+      bio: '',
+      avatarSeed: email,
+      createdAt: new Date().toISOString(),
+    };
+    db.users.push(user);
+    db.sessionUserId = user.id;
+    writeDemoDB(db);
+    notifyDemoAuth(db);
+    return mapDemoUser(user);
+  }
+
+  const { data, error } = await sb().auth.signInWithPassword({ email, password });
+  if (error) failSupabase(error, '登录失败，请检查邮箱和密码');
+  if (!data.user) throw new Error('登录失败，请检查邮箱和密码');
+  const profile = await fetchProfileById(data.user.id);
+  const user = profile ? { ...profile, email: data.user.email ?? email } : fallbackAuthUser(data.user);
+  cachedUser = user;
+  return user;
+}
+
+export async function signOut(): Promise<void> {
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    db.sessionUserId = null;
+    writeDemoDB(db);
+    notifyDemoAuth(db);
+    return;
+  }
+  const { error } = await sb().auth.signOut();
+  cachedUser = null;
+  if (error) failSupabase(error, '退出登录失败，请稍后重试');
+}
+
+export async function updateProfile(patch: { displayName?: string; bio?: string }): Promise<AuthUser> {
+  const user = await requireUser();
+  const displayName =
+    patch.displayName !== undefined ? patch.displayName.trim().slice(0, 24) : user.displayName;
+  const bio = patch.bio !== undefined ? patch.bio.trim().slice(0, 200) : user.bio;
+  if (!displayName) throw new Error('昵称不能为空');
+  if (displayName.length < 2) throw new Error('昵称至少需要 2 个字');
+
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    const found = db.users.find((u) => u.id === user.id);
+    if (!found) throw new Error('账号不存在，请重新登录');
+    found.displayName = displayName;
+    found.bio = bio;
+    writeDemoDB(db);
+    notifyDemoAuth(db);
+    return mapDemoUser(found);
+  }
+
+  const { data, error } = await sb()
+    .from('profiles')
+    .update({ display_name: displayName, bio })
+    .eq('id', user.id)
+    .select('id, display_name, role, bio, avatar_seed, created_at')
+    .single();
+  if (error || !data) failSupabase(error, '保存资料失败，请稍后重试');
+  const mapped = mapProfileRow(data as Row);
+  cachedUser = { ...mapped, email: user.email };
+  return cachedUser;
+}
+
+/* ------------------------------------------------------------------ */
+/* Supabase 数据映射与辅助                                               */
+/* ------------------------------------------------------------------ */
+
+function mapProfileRow(row: Row): ProfileSummary {
+  return {
+    id: row.id,
+    displayName: row.display_name ?? '用户',
+    role: row.role === 'admin' ? 'admin' : 'member',
+    bio: row.bio ?? '',
+    avatarSeed: row.avatar_seed ?? row.id ?? 'seed',
+    createdAt: row.created_at ?? new Date().toISOString(),
+  };
+}
+
+async function fetchProfileById(id: string): Promise<ProfileSummary | null> {
+  const { data, error } = await sb()
+    .from('profiles')
+    .select('id, display_name, role, bio, avatar_seed, created_at')
+    .eq('id', id)
+    .maybeSingle();
+  if (error || !data) return null;
+  return mapProfileRow(data as Row);
+}
+
+async function profileMap(ids: string[]): Promise<Map<string, { displayName: string; role: Role }>> {
+  const result = new Map<string, { displayName: string; role: Role }>();
+  const unique = Array.from(new Set(ids.filter(Boolean)));
+  if (!unique.length) return result;
+  const { data, error } = await sb().from('profiles').select('id, display_name, role').in('id', unique);
+  if (error) return result;
+  for (const row of (data ?? []) as Row[]) {
+    result.set(row.id, {
+      displayName: row.display_name ?? '用户',
+      role: row.role === 'admin' ? 'admin' : 'member',
+    });
+  }
+  return result;
+}
+
+async function likedSet(userId: string | undefined, targetType: TargetType, ids: string[]): Promise<Set<string>> {
+  if (!userId || !ids.length) return new Set();
+  const { data, error } = await sb()
+    .from('reactions')
+    .select('target_id')
+    .eq('user_id', userId)
+    .eq('target_type', targetType)
+    .eq('kind', 'like')
+    .in('target_id', ids);
+  if (error) return new Set();
+  return new Set(((data ?? []) as Row[]).map((r) => String(r.target_id)));
+}
+
+function mapNoteRow(row: Row, authorName: string): Note {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    authorName,
+    title: row.title ?? '',
+    body: row.body ?? '',
+    visibility: row.visibility === 'public' ? 'public' : 'private',
+    tags: Array.isArray(row.tags) ? row.tags.map(String) : [],
+    lawMode: row.law_mode === '11' || row.law_mode === 'futsal' ? (row.law_mode as LawMode) : null,
+    chapterSlug: row.chapter_slug ?? null,
+    sectionId: row.section_id ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at ?? row.created_at,
+  };
+}
+
+function mapThreadRow(
+  row: Row,
+  author: { displayName: string; role: Role },
+  likedByMe: boolean,
+): Thread {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    authorName: author.displayName,
+    authorRole: author.role,
+    title: row.title ?? '',
+    body: row.body ?? '',
+    lawMode: row.law_mode === '11' || row.law_mode === 'futsal' ? (row.law_mode as LawMode) : null,
+    chapterSlug: row.chapter_slug ?? null,
+    tags: Array.isArray(row.tags) ? row.tags.map(String) : [],
+    status: row.status === 'hidden' ? 'hidden' : 'visible',
+    replyCount: Number(row.reply_count ?? 0),
+    likeCount: Number(row.like_count ?? 0),
+    likedByMe,
+    lastActivityAt: row.last_activity_at ?? row.created_at,
+    createdAt: row.created_at,
+  };
+}
+
+function mapCommentRow(
+  row: Row,
+  author: { displayName: string; role: Role },
+  likedByMe: boolean,
+): Comment {
+  return {
+    id: row.id,
+    threadId: row.thread_id,
+    userId: row.user_id,
+    authorName: author.displayName,
+    authorRole: author.role,
+    body: row.body ?? '',
+    status: row.status === 'hidden' ? 'hidden' : 'visible',
+    likeCount: Number(row.like_count ?? 0),
+    likedByMe,
+    createdAt: row.created_at,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 学习笔记                                                             */
+/* ------------------------------------------------------------------ */
+
+function demoNote(db: DemoDB, note: StoredNote): Note {
+  const author = db.users.find((u) => u.id === note.userId);
+  return { ...note, authorName: author?.displayName ?? '未知用户' };
+}
+
+export async function listPublicNotes(): Promise<Note[]> {
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    return db.notes
+      .filter((n) => n.visibility === 'public')
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((n) => demoNote(db, n));
+  }
+  const { data, error } = await sb()
+    .from('notes')
+    .select('*')
+    .eq('visibility', 'public')
+    .order('updated_at', { ascending: false })
+    .limit(100);
+  if (error) failSupabase(error, '加载公开笔记失败，请稍后重试');
+  const rows = (data ?? []) as Row[];
+  const authors = await profileMap(rows.map((r) => r.user_id));
+  return rows.map((row) => mapNoteRow(row, authors.get(row.user_id)?.displayName ?? '未知用户'));
+}
+
+export async function listMyNotes(): Promise<Note[]> {
+  const user = await requireUser();
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    return db.notes
+      .filter((n) => n.userId === user.id)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((n) => demoNote(db, n));
+  }
+  const { data, error } = await sb()
+    .from('notes')
+    .select('*')
+    .eq('user_id', user.id)
+    .order('updated_at', { ascending: false });
+  if (error) failSupabase(error, '加载我的笔记失败，请稍后重试');
+  return ((data ?? []) as Row[]).map((row) => mapNoteRow(row, user.displayName));
+}
+
+export async function getNote(id: string): Promise<Note | null> {
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    const note = db.notes.find((n) => n.id === id);
+    if (!note) return null;
+    if (note.visibility === 'private' && note.userId !== db.sessionUserId) return null;
+    return demoNote(db, note);
+  }
+  const { data, error } = await sb().from('notes').select('*').eq('id', id).maybeSingle();
+  if (error || !data) return null;
+  const row = data as Row;
+  const authors = await profileMap([row.user_id]);
+  return mapNoteRow(row, authors.get(row.user_id)?.displayName ?? '未知用户');
+}
+
+export async function createNote(input: NoteInput): Promise<Note> {
+  const user = await requireUser();
+  const title = validateTitle(input.title, '笔记标题');
+  const body = validateBody(input.body, '笔记正文', 30000);
+  const visibility = input.visibility === 'public' ? 'public' : 'private';
+  const tags = sanitizeTags(input.tags);
+  const lawMode = input.lawMode === '11' || input.lawMode === 'futsal' ? input.lawMode : null;
+  const chapterSlug = lawMode && input.chapterSlug ? input.chapterSlug : null;
+  const sectionId = chapterSlug && input.sectionId ? input.sectionId : null;
+
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    const now = new Date().toISOString();
+    const note: StoredNote = {
+      id: uid('note'),
+      userId: user.id,
+      title,
+      body,
+      visibility,
+      tags,
+      lawMode,
+      chapterSlug,
+      sectionId,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.notes.unshift(note);
+    writeDemoDB(db);
+    return { ...note, authorName: user.displayName };
+  }
+
+  const { data, error } = await sb()
+    .from('notes')
+    .insert({
+      user_id: user.id,
+      title,
+      body,
+      visibility,
+      tags,
+      law_mode: lawMode,
+      chapter_slug: chapterSlug,
+      section_id: sectionId,
+    })
+    .select('*')
+    .single();
+  if (error || !data) failSupabase(error, '保存笔记失败，请稍后重试');
+  return mapNoteRow(data as Row, user.displayName);
+}
+
+export async function updateNote(id: string, patch: Partial<NoteInput>): Promise<Note> {
+  const user = await requireUser();
+
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    const note = db.notes.find((n) => n.id === id);
+    if (!note) throw new Error('笔记不存在或已被删除');
+    if (note.userId !== user.id) throw new Error('无权修改他人的笔记');
+    if (patch.title !== undefined) note.title = validateTitle(patch.title, '笔记标题');
+    if (patch.body !== undefined) note.body = validateBody(patch.body, '笔记正文', 30000);
+    if (patch.visibility !== undefined) note.visibility = patch.visibility === 'public' ? 'public' : 'private';
+    if (patch.tags !== undefined) note.tags = sanitizeTags(patch.tags);
+    if (patch.lawMode !== undefined) {
+      note.lawMode = patch.lawMode === '11' || patch.lawMode === 'futsal' ? patch.lawMode : null;
+      if (!note.lawMode) {
+        note.chapterSlug = null;
+        note.sectionId = null;
+      }
+    }
+    if (patch.chapterSlug !== undefined) {
+      note.chapterSlug = note.lawMode && patch.chapterSlug ? patch.chapterSlug : null;
+      if (!note.chapterSlug) note.sectionId = null;
+    }
+    if (patch.sectionId !== undefined) {
+      note.sectionId = note.chapterSlug && patch.sectionId ? patch.sectionId : null;
+    }
+    note.updatedAt = new Date().toISOString();
+    writeDemoDB(db);
+    return demoNote(db, note);
+  }
+
+  const update: Row = {};
+  if (patch.title !== undefined) update.title = validateTitle(patch.title, '笔记标题');
+  if (patch.body !== undefined) update.body = validateBody(patch.body, '笔记正文', 30000);
+  if (patch.visibility !== undefined) update.visibility = patch.visibility === 'public' ? 'public' : 'private';
+  if (patch.tags !== undefined) update.tags = sanitizeTags(patch.tags);
+  const existing = await getNote(id);
+  if (!existing) throw new Error('笔记不存在或已被删除');
+  if (existing.userId !== user.id) throw new Error('无权修改他人的笔记');
+  if (patch.lawMode !== undefined) {
+    update.law_mode = patch.lawMode === '11' || patch.lawMode === 'futsal' ? patch.lawMode : null;
+    if (!update.law_mode) {
+      update.chapter_slug = null;
+      update.section_id = null;
+    }
+  }
+  if (patch.chapterSlug !== undefined) {
+    const mode = patch.lawMode !== undefined ? update.law_mode : existing.lawMode;
+    update.chapter_slug = mode && patch.chapterSlug ? patch.chapterSlug : null;
+    if (!update.chapter_slug) update.section_id = null;
+  }
+  if (patch.sectionId !== undefined) {
+    const slug = patch.chapterSlug !== undefined ? update.chapter_slug : existing.chapterSlug;
+    update.section_id = slug && patch.sectionId ? patch.sectionId : null;
+  }
+  update.updated_at = new Date().toISOString();
+
+  const { data, error } = await sb()
+    .from('notes')
+    .update(update)
+    .eq('id', id)
+    .eq('user_id', user.id)
+    .select('*')
+    .single();
+  if (error || !data) failSupabase(error, '保存笔记失败，请稍后重试');
+  return mapNoteRow(data as Row, user.displayName);
+}
+
+export async function deleteNote(id: string): Promise<void> {
+  const user = await requireUser();
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    const note = db.notes.find((n) => n.id === id);
+    if (!note) return;
+    if (note.userId !== user.id) throw new Error('无权删除他人的笔记');
+    db.notes = db.notes.filter((n) => n.id !== id);
+    writeDemoDB(db);
+    return;
+  }
+  const { error } = await sb().from('notes').delete().eq('id', id).eq('user_id', user.id);
+  if (error) failSupabase(error, '删除笔记失败，请稍后重试');
+}
+
+/* ------------------------------------------------------------------ */
+/* 讨论区：帖子                                                          */
+/* ------------------------------------------------------------------ */
+
+function demoThread(db: DemoDB, thread: StoredThread, viewerId: string | null, isAdmin = false): Thread {
+  const author = db.users.find((u) => u.id === thread.userId);
+  return {
+    ...thread,
+    authorName: author?.displayName ?? '未知用户',
+    authorRole: author?.role ?? 'member',
+    likedByMe: Boolean(
+      viewerId &&
+        db.reactions.some(
+          (r) => r.userId === viewerId && r.targetType === 'thread' && r.targetId === thread.id && r.kind === 'like',
+        ),
+    ),
+    status: thread.status === 'hidden' && !isAdmin ? 'hidden' : thread.status,
+  };
+}
+
+export async function listThreads(filter: ThreadFilter = {}): Promise<Thread[]> {
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    const viewer = db.users.find((u) => u.id === db.sessionUserId) ?? null;
+    const isAdmin = viewer?.role === 'admin';
+    const includeHidden = Boolean(filter.includeHidden && isAdmin);
+    let rows = db.threads.slice();
+    if (!includeHidden) rows = rows.filter((t) => t.status === 'visible');
+    if (filter.lawMode !== undefined) {
+      rows = rows.filter((t) => t.lawMode === filter.lawMode);
+    }
+    if (filter.chapterSlug) rows = rows.filter((t) => t.chapterSlug === filter.chapterSlug);
+    if (filter.tag) rows = rows.filter((t) => t.tags.includes(filter.tag as string));
+    if (filter.userId) rows = rows.filter((t) => t.userId === filter.userId);
+
+    const sort = filter.sort ?? 'active';
+    rows.sort((a, b) => {
+      if (sort === 'new') return b.createdAt.localeCompare(a.createdAt);
+      if (sort === 'replies') return b.replyCount - a.replyCount || b.lastActivityAt.localeCompare(a.lastActivityAt);
+      return b.lastActivityAt.localeCompare(a.lastActivityAt);
+    });
+    return rows.map((t) => demoThread(db, t, viewer?.id ?? null, isAdmin));
+  }
+
+  const user = await currentUser();
+  const isAdmin = user?.role === 'admin';
+  let query = sb().from('threads').select('*');
+  if (!(filter.includeHidden && isAdmin)) query = query.eq('status', 'visible');
+  if (filter.lawMode !== undefined) {
+    if (filter.lawMode === null) query = query.is('law_mode', null);
+    else query = query.eq('law_mode', filter.lawMode);
+  }
+  if (filter.chapterSlug) query = query.eq('chapter_slug', filter.chapterSlug);
+  if (filter.tag) query = query.contains('tags', [filter.tag]);
+  if (filter.userId) query = query.eq('user_id', filter.userId);
+
+  const sort = filter.sort ?? 'active';
+  const orderColumn = sort === 'new' ? 'created_at' : sort === 'replies' ? 'reply_count' : 'last_activity_at';
+  const { data, error } = await query.order(orderColumn, { ascending: false }).limit(200);
+  if (error) failSupabase(error, '加载讨论列表失败，请稍后重试');
+  const rows = (data ?? []) as Row[];
+  const authors = await profileMap(rows.map((r) => r.user_id));
+  const liked = await likedSet(user?.id, 'thread', rows.map((r) => r.id));
+  return rows.map((row) =>
+    mapThreadRow(row, authors.get(row.user_id) ?? { displayName: '未知用户', role: 'member' }, liked.has(row.id)),
+  );
+}
+
+export async function getThread(id: string): Promise<Thread | null> {
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    const viewer = db.users.find((u) => u.id === db.sessionUserId) ?? null;
+    const thread = db.threads.find((t) => t.id === id);
+    if (!thread) return null;
+    if (thread.status === 'hidden' && viewer?.role !== 'admin') return null;
+    return demoThread(db, thread, viewer?.id ?? null, viewer?.role === 'admin');
+  }
+  const user = await currentUser();
+  const { data, error } = await sb().from('threads').select('*').eq('id', id).maybeSingle();
+  if (error || !data) return null;
+  const row = data as Row;
+  const authors = await profileMap([row.user_id]);
+  const liked = await likedSet(user?.id, 'thread', [row.id]);
+  return mapThreadRow(
+    row,
+    authors.get(row.user_id) ?? { displayName: '未知用户', role: 'member' },
+    liked.has(row.id),
+  );
+}
+
+export async function createThread(input: ThreadInput): Promise<Thread> {
+  const user = await requireUser();
+  const title = validateTitle(input.title, '帖子标题');
+  const body = validateBody(input.body, '帖子正文', 10000);
+  const tags = sanitizeTags(input.tags);
+  const lawMode = input.lawMode === '11' || input.lawMode === 'futsal' ? input.lawMode : null;
+  const chapterSlug = lawMode && input.chapterSlug ? input.chapterSlug : null;
+
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    const now = new Date().toISOString();
+    const thread: StoredThread = {
+      id: uid('thread'),
+      userId: user.id,
+      title,
+      body,
+      lawMode,
+      chapterSlug,
+      tags,
+      status: 'visible',
+      replyCount: 0,
+      likeCount: 0,
+      createdAt: now,
+      lastActivityAt: now,
+    };
+    db.threads.unshift(thread);
+    writeDemoDB(db);
+    return demoThread(db, thread, user.id, user.role === 'admin');
+  }
+
+  const { data, error } = await sb()
+    .from('threads')
+    .insert({
+      user_id: user.id,
+      title,
+      body,
+      law_mode: lawMode,
+      chapter_slug: chapterSlug,
+      tags,
+      status: 'visible',
+    })
+    .select('*')
+    .single();
+  if (error || !data) failSupabase(error, '发布讨论失败，请稍后重试');
+  return mapThreadRow(data as Row, { displayName: user.displayName, role: user.role }, false);
+}
+
+export async function deleteThread(id: string): Promise<void> {
+  if (backendMode === 'demo') {
+    const user = await requireUser();
+    const db = await readDemoDB();
+    const thread = db.threads.find((t) => t.id === id);
+    if (!thread) return;
+    if (thread.userId !== user.id && user.role !== 'admin') throw new Error('无权删除他人的帖子');
+    const commentIds = new Set(db.comments.filter((c) => c.threadId === id).map((c) => c.id));
+    db.threads = db.threads.filter((t) => t.id !== id);
+    db.comments = db.comments.filter((c) => c.threadId !== id);
+    db.reactions = db.reactions.filter(
+      (r) => !(r.targetType === 'thread' && r.targetId === id) && !(r.targetType === 'comment' && commentIds.has(r.targetId)),
+    );
+    db.reports = db.reports.filter(
+      (r) => !(r.targetType === 'thread' && r.targetId === id) && !(r.targetType === 'comment' && commentIds.has(r.targetId)),
+    );
+    writeDemoDB(db);
+    return;
+  }
+  await requireUser();
+  const { error } = await sb().from('threads').delete().eq('id', id);
+  if (error) failSupabase(error, '删除帖子失败，请稍后重试');
+}
+
+export async function setThreadStatus(id: string, status: ContentStatus): Promise<void> {
+  const admin = await requireAdmin();
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    const thread = db.threads.find((t) => t.id === id);
+    if (!thread) throw new Error('帖子不存在或已被删除');
+    thread.status = status;
+    writeDemoDB(db);
+    return;
+  }
+  void admin;
+  const { error } = await sb().from('threads').update({ status }).eq('id', id);
+  if (error) failSupabase(error, '更新帖子状态失败');
+}
+
+/* ------------------------------------------------------------------ */
+/* 讨论区：回复                                                          */
+/* ------------------------------------------------------------------ */
+
+function recomputeDemoThread(db: DemoDB, threadId: string): void {
+  const thread = db.threads.find((t) => t.id === threadId);
+  if (!thread) return;
+  thread.replyCount = db.comments.filter((c) => c.threadId === threadId && c.status === 'visible').length;
+}
+
+function demoComment(db: DemoDB, comment: StoredComment, viewerId: string | null): Comment {
+  const author = db.users.find((u) => u.id === comment.userId);
+  return {
+    ...comment,
+    authorName: author?.displayName ?? '未知用户',
+    authorRole: author?.role ?? 'member',
+    likedByMe: Boolean(
+      viewerId &&
+        db.reactions.some(
+          (r) => r.userId === viewerId && r.targetType === 'comment' && r.targetId === comment.id && r.kind === 'like',
+        ),
+    ),
+  };
+}
+
+export async function listComments(threadId: string): Promise<Comment[]> {
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    const viewer = db.users.find((u) => u.id === db.sessionUserId) ?? null;
+    const isAdmin = viewer?.role === 'admin';
+    const thread = db.threads.find((t) => t.id === threadId);
+    if (!thread) return [];
+    if (thread.status === 'hidden' && !isAdmin) return [];
+    return db.comments
+      .filter((c) => c.threadId === threadId && (isAdmin || c.status === 'visible'))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map((c) => demoComment(db, c, viewer?.id ?? null));
+  }
+  const user = await currentUser();
+  const { data, error } = await sb()
+    .from('comments')
+    .select('*')
+    .eq('thread_id', threadId)
+    .order('created_at', { ascending: true })
+    .limit(500);
+  if (error) failSupabase(error, '加载回复失败，请稍后重试');
+  const rows = (data ?? []) as Row[];
+  const authors = await profileMap(rows.map((r) => r.user_id));
+  const liked = await likedSet(user?.id, 'comment', rows.map((r) => r.id));
+  return rows.map((row) =>
+    mapCommentRow(row, authors.get(row.user_id) ?? { displayName: '未知用户', role: 'member' }, liked.has(row.id)),
+  );
+}
+
+export async function createComment(threadId: string, bodyInput: string): Promise<Comment> {
+  const user = await requireUser();
+  const body = validateBody(bodyInput, '回复内容', 2000);
+
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    const thread = db.threads.find((t) => t.id === threadId);
+    if (!thread) throw new Error('帖子不存在或已被删除');
+    if (thread.status === 'hidden' && user.role !== 'admin') throw new Error('该讨论已被隐藏，无法回复');
+    const now = new Date().toISOString();
+    const comment: StoredComment = {
+      id: uid('comment'),
+      threadId,
+      userId: user.id,
+      body,
+      status: 'visible',
+      likeCount: 0,
+      createdAt: now,
+    };
+    db.comments.push(comment);
+    thread.lastActivityAt = now;
+    recomputeDemoThread(db, threadId);
+    writeDemoDB(db);
+    return demoComment(db, comment, user.id);
+  }
+
+  const thread = await getThread(threadId);
+  if (!thread) throw new Error('帖子不存在或已被删除');
+  if (thread.status === 'hidden' && user.role !== 'admin') throw new Error('该讨论已被隐藏，无法回复');
+  const { data, error } = await sb()
+    .from('comments')
+    .insert({ thread_id: threadId, user_id: user.id, body, status: 'visible' })
+    .select('*')
+    .single();
+  if (error || !data) failSupabase(error, '发布回复失败，请稍后重试');
+  return mapCommentRow(data as Row, { displayName: user.displayName, role: user.role }, false);
+}
+
+export async function deleteComment(id: string): Promise<void> {
+  if (backendMode === 'demo') {
+    const user = await requireUser();
+    const db = await readDemoDB();
+    const comment = db.comments.find((c) => c.id === id);
+    if (!comment) return;
+    if (comment.userId !== user.id && user.role !== 'admin') throw new Error('无权删除他人的回复');
+    db.comments = db.comments.filter((c) => c.id !== id);
+    db.reactions = db.reactions.filter((r) => !(r.targetType === 'comment' && r.targetId === id));
+    db.reports = db.reports.filter((r) => !(r.targetType === 'comment' && r.targetId === id));
+    recomputeDemoThread(db, comment.threadId);
+    writeDemoDB(db);
+    return;
+  }
+  await requireUser();
+  const { error } = await sb().from('comments').delete().eq('id', id);
+  if (error) failSupabase(error, '删除回复失败，请稍后重试');
+}
+
+export async function setCommentStatus(id: string, status: ContentStatus): Promise<void> {
+  await requireAdmin();
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    const comment = db.comments.find((c) => c.id === id);
+    if (!comment) throw new Error('回复不存在或已被删除');
+    comment.status = status;
+    recomputeDemoThread(db, comment.threadId);
+    writeDemoDB(db);
+    return;
+  }
+  const { error } = await sb().from('comments').update({ status }).eq('id', id);
+  if (error) failSupabase(error, '更新回复状态失败');
+}
+
+/* ------------------------------------------------------------------ */
+/* 点赞                                                                 */
+/* ------------------------------------------------------------------ */
+
+export async function toggleLike(
+  targetType: TargetType,
+  targetId: string,
+): Promise<{ liked: boolean; count: number }> {
+  const user = await requireUser();
+
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    if (targetType === 'thread') {
+      const thread = db.threads.find((t) => t.id === targetId);
+      if (!thread) throw new Error('内容不存在或已被删除');
+      if (thread.status === 'hidden' && user.role !== 'admin') throw new Error('内容已被隐藏，无法点赞');
+    } else {
+      const comment = db.comments.find((c) => c.id === targetId);
+      if (!comment) throw new Error('内容不存在或已被删除');
+      if (comment.status === 'hidden' && user.role !== 'admin') throw new Error('内容已被隐藏，无法点赞');
+    }
+    const existing = db.reactions.find(
+      (r) => r.userId === user.id && r.targetType === targetType && r.targetId === targetId && r.kind === 'like',
+    );
+    let liked: boolean;
+    if (existing) {
+      db.reactions = db.reactions.filter((r) => r.id !== existing.id);
+      liked = false;
+    } else {
+      db.reactions.push({
+        id: uid('reaction'),
+        userId: user.id,
+        targetType,
+        targetId,
+        kind: 'like',
+        createdAt: new Date().toISOString(),
+      });
+      liked = true;
+    }
+    const count = db.reactions.filter((r) => r.targetType === targetType && r.targetId === targetId && r.kind === 'like').length;
+    if (targetType === 'thread') {
+      const thread = db.threads.find((t) => t.id === targetId);
+      if (thread) thread.likeCount = count;
+    } else {
+      const comment = db.comments.find((c) => c.id === targetId);
+      if (comment) comment.likeCount = count;
+    }
+    writeDemoDB(db);
+    return { liked, count };
+  }
+
+  const table = targetType === 'thread' ? 'threads' : 'comments';
+  const { data: target, error: targetError } = await sb()
+    .from(table)
+    .select('id, like_count')
+    .eq('id', targetId)
+    .maybeSingle();
+  if (targetError || !target) throw new Error('内容不存在或已被隐藏');
+
+  const { data: existing } = await sb()
+    .from('reactions')
+    .select('id')
+    .eq('user_id', user.id)
+    .eq('target_type', targetType)
+    .eq('target_id', targetId)
+    .eq('kind', 'like')
+    .maybeSingle();
+
+  let liked: boolean;
+  if (existing) {
+    const { error } = await sb().from('reactions').delete().eq('id', existing.id);
+    if (error) failSupabase(error, '取消点赞失败，请稍后重试');
+    liked = false;
+  } else {
+    const { error } = await sb()
+      .from('reactions')
+      .insert({ user_id: user.id, target_type: targetType, target_id: targetId, kind: 'like' });
+    if (error && (error as { code?: string }).code !== '23505') failSupabase(error, '点赞失败，请稍后重试');
+    liked = true;
+  }
+
+  const { data: fresh } = await sb().from(table).select('like_count').eq('id', targetId).maybeSingle();
+  const fallback = Number((target as Row).like_count ?? 0) + (liked ? 1 : -1);
+  return { liked, count: Math.max(0, Number(fresh?.like_count ?? fallback)) };
+}
+
+/* ------------------------------------------------------------------ */
+/* 举报与管理                                                            */
+/* ------------------------------------------------------------------ */
+
+export async function createReport(input: {
+  targetType: TargetType;
+  targetId: string;
+  reason: string;
+  detail?: string;
+}): Promise<void> {
+  const user = await requireUser();
+  const reason = input.reason.trim().slice(0, 40);
+  const detail = (input.detail ?? '').trim().slice(0, 500);
+  if (!reason) throw new Error('请选择举报原因');
+
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    const exists =
+      input.targetType === 'thread'
+        ? db.threads.some((t) => t.id === input.targetId)
+        : db.comments.some((c) => c.id === input.targetId);
+    if (!exists) throw new Error('举报的内容不存在或已被删除');
+    const duplicate = db.reports.some(
+      (r) => r.reporterId === user.id && r.targetType === input.targetType && r.targetId === input.targetId,
+    );
+    if (duplicate) throw new Error('你已经举报过这条内容，我们正在处理');
+    db.reports.push({
+      id: uid('report'),
+      targetType: input.targetType,
+      targetId: input.targetId,
+      reporterId: user.id,
+      reason,
+      detail,
+      status: 'open',
+      createdAt: new Date().toISOString(),
+      resolvedAt: null,
+    });
+    writeDemoDB(db);
+    return;
+  }
+
+  const { error } = await sb().from('reports').insert({
+    target_type: input.targetType,
+    target_id: input.targetId,
+    reporter_id: user.id,
+    reason,
+    detail,
+  });
+  if (error) {
+    if ((error as { code?: string }).code === '23505') {
+      throw new Error('你已经举报过这条内容，我们正在处理');
+    }
+    failSupabase(error, '提交举报失败，请稍后重试');
+  }
+}
+
+interface ReportTargetInfo {
+  title: string;
+  excerptText: string;
+  author: string;
+  status: 'visible' | 'hidden' | 'deleted';
+  threadId: string | null;
+}
+
+function buildReportDemo(db: DemoDB, report: DemoDB['reports'][number]): Report {
+  let info: ReportTargetInfo = {
+    title: '',
+    excerptText: '',
+    author: '',
+    status: 'deleted',
+    threadId: null,
+  };
+  if (report.targetType === 'thread') {
+    const thread = db.threads.find((t) => t.id === report.targetId);
+    if (thread) {
+      const author = db.users.find((u) => u.id === thread.userId);
+      info = {
+        title: thread.title,
+        excerptText: excerpt(thread.body, 120),
+        author: author?.displayName ?? '未知用户',
+        status: thread.status,
+        threadId: thread.id,
+      };
+    }
+  } else {
+    const comment = db.comments.find((c) => c.id === report.targetId);
+    if (comment) {
+      const author = db.users.find((u) => u.id === comment.userId);
+      const parent = db.threads.find((t) => t.id === comment.threadId);
+      info = {
+        title: parent?.title ?? '回复',
+        excerptText: excerpt(comment.body, 120),
+        author: author?.displayName ?? '未知用户',
+        status: comment.status,
+        threadId: comment.threadId,
+      };
+    }
+  }
+  const reporter = db.users.find((u) => u.id === report.reporterId);
+  return {
+    ...report,
+    targetTitle: info.title,
+    targetExcerpt: info.excerptText,
+    targetAuthor: info.author,
+    targetStatus: info.status,
+    targetThreadId: info.threadId,
+    reporterName: reporter?.displayName ?? '未知用户',
+  };
+}
+
+export async function listReports(): Promise<Report[]> {
+  if (backendMode === 'demo') {
+    const user = await requireAdmin();
+    void user;
+    const db = await readDemoDB();
+    return db.reports
+      .map((r) => buildReportDemo(db, r))
+      .sort((a, b) => {
+        const rank = (s: ReportStatus) => (s === 'open' ? 0 : 1);
+        return rank(a.status) - rank(b.status) || b.createdAt.localeCompare(a.createdAt);
+      });
+  }
+
+  await requireAdmin();
+  const { data, error } = await sb().from('reports').select('*').order('created_at', { ascending: false }).limit(200);
+  if (error) failSupabase(error, '加载举报列表失败，请稍后重试');
+  const rows = (data ?? []) as Row[];
+  if (!rows.length) return [];
+
+  const threadIds = Array.from(
+    new Set(rows.filter((r) => r.target_type === 'thread').map((r) => String(r.target_id))),
+  );
+  const commentIds = Array.from(
+    new Set(rows.filter((r) => r.target_type === 'comment').map((r) => String(r.target_id))),
+  );
+
+  const threadRows: Row[] = threadIds.length
+    ? (((await sb().from('threads').select('id, title, body, user_id, status').in('id', threadIds)).data ?? []) as Row[])
+    : [];
+  const commentRows: Row[] = commentIds.length
+    ? (((await sb().from('comments').select('id, thread_id, body, user_id, status').in('id', commentIds)).data ??
+        []) as Row[])
+    : [];
+  const parentIds = Array.from(new Set(commentRows.map((c) => String(c.thread_id)).filter(Boolean)));
+  const parentRows: Row[] = parentIds.length
+    ? (((await sb().from('threads').select('id, title').in('id', parentIds)).data ?? []) as Row[])
+    : [];
+
+  const threadMap = new Map(threadRows.map((t) => [String(t.id), t]));
+  const commentMap = new Map(commentRows.map((c) => [String(c.id), c]));
+  const parentMap = new Map(parentRows.map((t) => [String(t.id), t]));
+
+  const profileIds = rows.map((r) => String(r.reporter_id));
+  for (const t of threadRows) profileIds.push(String(t.user_id));
+  for (const c of commentRows) profileIds.push(String(c.user_id));
+  const profiles = await profileMap(profileIds);
+
+  const reports: Report[] = rows.map((row) => {
+    const targetType: TargetType = row.target_type === 'comment' ? 'comment' : 'thread';
+    let info: ReportTargetInfo = { title: '', excerptText: '', author: '', status: 'deleted', threadId: null };
+    if (targetType === 'thread') {
+      const t = threadMap.get(String(row.target_id));
+      if (t) {
+        info = {
+          title: String(t.title ?? ''),
+          excerptText: excerpt(String(t.body ?? ''), 120),
+          author: profiles.get(String(t.user_id))?.displayName ?? '未知用户',
+          status: t.status === 'hidden' ? 'hidden' : 'visible',
+          threadId: String(t.id),
+        };
+      }
+    } else {
+      const c = commentMap.get(String(row.target_id));
+      if (c) {
+        info = {
+          title: String(parentMap.get(String(c.thread_id))?.title ?? '回复'),
+          excerptText: excerpt(String(c.body ?? ''), 120),
+          author: profiles.get(String(c.user_id))?.displayName ?? '未知用户',
+          status: c.status === 'hidden' ? 'hidden' : 'visible',
+          threadId: c.thread_id ? String(c.thread_id) : null,
+        };
+      }
+    }
+    return {
+      id: row.id,
+      targetType,
+      targetId: row.target_id,
+      targetTitle: info.title,
+      targetExcerpt: info.excerptText,
+      targetAuthor: info.author,
+      targetStatus: info.status,
+      targetThreadId: info.threadId,
+      reporterId: row.reporter_id,
+      reporterName: profiles.get(String(row.reporter_id))?.displayName ?? '未知用户',
+      reason: row.reason ?? '',
+      detail: row.detail ?? '',
+      status: row.status === 'resolved' || row.status === 'dismissed' ? row.status : 'open',
+      createdAt: row.created_at,
+      resolvedAt: row.resolved_at ?? null,
+    };
+  });
+  return reports.sort((a, b) => {
+    const rank = (s: ReportStatus) => (s === 'open' ? 0 : 1);
+    return rank(a.status) - rank(b.status) || b.createdAt.localeCompare(a.createdAt);
+  });
+}
+
+export async function resolveReport(id: string, status: Exclude<ReportStatus, 'open'>): Promise<void> {
+  await requireAdmin();
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    const report = db.reports.find((r) => r.id === id);
+    if (!report) throw new Error('举报记录不存在');
+    report.status = status;
+    report.resolvedAt = new Date().toISOString();
+    writeDemoDB(db);
+    return;
+  }
+  const { error } = await sb()
+    .from('reports')
+    .update({ status, resolved_at: new Date().toISOString() })
+    .eq('id', id);
+  if (error) failSupabase(error, '处理举报失败，请稍后重试');
+}
+
+export async function getAdminOverview(): Promise<AdminOverview> {
+  if (backendMode === 'demo') {
+    await requireAdmin();
+    const db = await readDemoDB();
+    const viewerId = db.sessionUserId;
+    return {
+      reports: await listReports(),
+      hiddenThreads: db.threads.filter((t) => t.status === 'hidden').map((t) => demoThread(db, t, viewerId, true)),
+      hiddenComments: db.comments
+        .filter((c) => c.status === 'hidden')
+        .map((c) => ({
+          ...demoComment(db, c, viewerId),
+          threadTitle: db.threads.find((t) => t.id === c.threadId)?.title ?? '已删除的帖子',
+        })),
+    };
+  }
+
+  const admin = await requireAdmin();
+  const reports = await listReports();
+
+  const hiddenThreadRows = (
+    (await sb().from('threads').select('*').eq('status', 'hidden').order('created_at', { ascending: false })).data ?? []
+  ) as Row[];
+  const hiddenThreadProfiles = await profileMap(hiddenThreadRows.map((r) => r.user_id));
+  const hiddenThreadLikes = await likedSet(admin.id, 'thread', hiddenThreadRows.map((r) => r.id));
+  const hiddenThreads = hiddenThreadRows.map((row) =>
+    mapThreadRow(
+      row,
+      hiddenThreadProfiles.get(row.user_id) ?? { displayName: '未知用户', role: 'member' },
+      hiddenThreadLikes.has(row.id),
+    ),
+  );
+
+  const hiddenCommentRows = (
+    (await sb().from('comments').select('*').eq('status', 'hidden').order('created_at', { ascending: false })).data ?? []
+  ) as Row[];
+  const hiddenProfiles = await profileMap(hiddenCommentRows.map((r) => r.user_id));
+  const hiddenCommentLikes = await likedSet(admin.id, 'comment', hiddenCommentRows.map((r) => r.id));
+  const parentIds = Array.from(new Set(hiddenCommentRows.map((r) => String(r.thread_id))));
+  const parentRows: Row[] = parentIds.length
+    ? (((await sb().from('threads').select('id, title').in('id', parentIds)).data ?? []) as Row[])
+    : [];
+  const parentMap = new Map(parentRows.map((t) => [String(t.id), String(t.title ?? '')]));
+  const hiddenComments = hiddenCommentRows.map((row) => ({
+    ...mapCommentRow(
+      row,
+      hiddenProfiles.get(row.user_id) ?? { displayName: '未知用户', role: 'member' },
+      hiddenCommentLikes.has(row.id),
+    ),
+    threadTitle: parentMap.get(String(row.thread_id)) ?? '已删除的帖子',
+  }));
+
+  return { reports, hiddenThreads, hiddenComments };
+}
+
+/* ------------------------------------------------------------------ */
+/* 个人主页                                                              */
+/* ------------------------------------------------------------------ */
+
+export async function getProfile(id: string): Promise<ProfileData | null> {
+  if (backendMode === 'demo') {
+    const db = await readDemoDB();
+    const user = db.users.find((u) => u.id === id);
+    if (!user) return null;
+    const viewerId = db.sessionUserId;
+    const visibleThreads = db.threads.filter((t) => t.userId === id && t.status === 'visible');
+    const visibleThreadIds = new Set(visibleThreads.map((t) => t.id));
+    const visibleComments = db.comments.filter(
+      (c) => c.userId === id && c.status === 'visible' && visibleThreadIds.has(c.threadId),
+    );
+    const threadIdSet = new Set(visibleThreads.map((t) => t.id));
+    const commentIdSet = new Set(visibleComments.map((c) => c.id));
+    const likesReceived = db.reactions.filter(
+      (r) =>
+        r.kind === 'like' &&
+        ((r.targetType === 'thread' && threadIdSet.has(r.targetId)) ||
+          (r.targetType === 'comment' && commentIdSet.has(r.targetId))),
+    ).length;
+    const notes = db.notes
+      .filter((n) => n.userId === id && (n.visibility === 'public' || viewerId === id))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((n) => demoNote(db, n));
+    const threads = visibleThreads
+      .slice()
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((t) => demoThread(db, t, viewerId, false));
+    return {
+      profile: {
+        id: user.id,
+        displayName: user.displayName,
+        role: user.role,
+        bio: user.bio,
+        avatarSeed: user.avatarSeed,
+        createdAt: user.createdAt,
+      },
+      stats: {
+        publicNotes: notes.filter((n) => n.visibility === 'public').length,
+        threads: visibleThreads.length,
+        comments: visibleComments.length,
+        likesReceived,
+      },
+      notes,
+      threads,
+    };
+  }
+
+  const viewer = await currentUser();
+  const profile = await fetchProfileById(id);
+  if (!profile) return null;
+
+  const { data: noteRows } = await sb()
+    .from('notes')
+    .select('*')
+    .eq('user_id', id)
+    .order('updated_at', { ascending: false });
+  const notes = ((noteRows ?? []) as Row[]).map((row) => mapNoteRow(row, profile.displayName));
+
+  const { data: threadRows, error: threadError } = await sb()
+    .from('threads')
+    .select('*')
+    .eq('user_id', id)
+    .eq('status', 'visible')
+    .order('created_at', { ascending: false });
+  if (threadError) failSupabase(threadError, '加载用户资料失败，请稍后重试');
+  const threadList = (threadRows ?? []) as Row[];
+  const liked = await likedSet(viewer?.id, 'thread', threadList.map((r) => r.id));
+  const threads = threadList.map((row) =>
+    mapThreadRow(row, { displayName: profile.displayName, role: profile.role }, liked.has(row.id)),
+  );
+
+  const { count: commentCount } = await sb()
+    .from('comments')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', id)
+    .eq('status', 'visible');
+
+  const { data: commentLikeRows } = await sb()
+    .from('comments')
+    .select('like_count')
+    .eq('user_id', id)
+    .eq('status', 'visible');
+  const likesReceived =
+    threadList.reduce((sum, row) => sum + Number(row.like_count ?? 0), 0) +
+    ((commentLikeRows ?? []) as Row[]).reduce((sum, row) => sum + Number(row.like_count ?? 0), 0);
+
+  return {
+    profile,
+    stats: {
+      publicNotes: notes.filter((n) => n.visibility === 'public').length,
+      threads: threads.length,
+      comments: commentCount ?? 0,
+      likesReceived,
+    },
+    notes,
+    threads,
+  };
+}

@@ -1,0 +1,251 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import LawMap from '@/components/LawMap';
+import { getAllChapters, getChaptersForClient } from '@/lib/laws';
+import { MODE_META, isLawMode } from '@/lib/chapters';
+import { ArrowLeftRight, ArrowRight, BookOpen, ChevronRight, Clock, ExternalLink, Sparkles } from 'lucide-react';
+
+export function getStaticPaths() {
+  return [{ params: { mode: '11' } }, { params: { mode: 'futsal' } }];
+}
+
+const rawMode = Astro.params.mode;
+if (!isLawMode(rawMode)) throw new Error(`未知赛制：${rawMode}`);
+const mode = rawMode;
+const meta = MODE_META[mode];
+const isFutsal = mode === 'futsal';
+const chapters = getAllChapters(mode);
+const modes = getChaptersForClient();
+const newRuleChapters = chapters.filter((c) => c.newRules.length > 0);
+const newRuleCount = newRuleChapters.reduce((sum, c) => sum + c.newRules.length, 0);
+const totalMinutes = chapters.reduce((sum, c) => sum + c.readMinutes, 0);
+const otherMode = isFutsal ? '11' : 'futsal';
+const officialUrl = isFutsal ? 'https://legal.fifa.com/en/legal/documents' : 'https://www.theifab.com/laws/latest/';
+
+const pageTitle = isFutsal ? '五人制足球竞赛规则' : '十一人制足球竞赛规则';
+const pageDesc = isFutsal
+  ? '2026/27 五人制足球竞赛规则 17 章在线速查：20 分钟净时、无限换人、无越位、4 秒发球、累计犯规与 10 米无墙任意球。'
+  : '2026/27 十一人制足球竞赛规则 17 章在线速查：场地尺寸、越位三要素、手球与 DOGSO、换人 10 秒、掷界外球与球门球 5 秒倒计时。';
+
+const keywords = isFutsal
+  ? ['20 分钟净时', '5 人制', '无越位', '4 秒发球', '累计犯规 10 米无墙', '无限换人']
+  : ['45 分钟毛时', '11 人制', '越位三要素', '手球判断', '换人 10 秒', '5 秒倒计时'];
+
+const comparisonRows = [
+  ['场上人数', '每队最多 11 人（含 1 名守门员）；少于 7 人不得开始或继续', '每队 5 人（含 1 名守门员）；少于 3 人不得开始或继续'],
+  ['比赛时间', '上下半场各 45 分钟（毛时），由裁判员补时', '上下半场各 20 分钟净比赛时间，计时员停表；每队每半场 1 次 1 分钟暂停'],
+  ['越位', '有越位；位置 + 触球 + 参与比赛三步判断', '没有越位'],
+  ['换人', '名额与换人机会由竞赛规程规定；被罚令出场者不能替换', '换人次数不限、可回换；被罚令出场者球队少一人作战 2 分钟'],
+  ['界外球 / 球门球', '掷界外球、球门球采用 5 秒可视倒计时（2026/27）', '踢界外球、球门球、角球、任意球与门将控球须在 4 秒内发出'],
+  ['任意球人墙距离', '9.15 米', '5 米；每半场第 6 次累计犯规起为 10 米无墙直接任意球（4 秒内直接射门）'],
+  ['罚球点球', '距球门线 11 米', '距球门线 6 米；不计入累计犯规'],
+  ['纪律处罚', '红牌后球队永久少一人', '红牌后少一人 2 分钟；视频支持由主教练挑战，每队每半场 1 次'],
+];
+---
+
+<BaseLayout title={pageTitle} description={pageDesc}>
+  <section
+    class={`hero-bg mood-${mode} relative text-cream`}
+    style="background-color: var(--mood-bg)"
+  >
+    <div class="shell relative py-9 sm:py-12">
+      <nav class="flex items-center gap-2 text-[12.5px] text-cream/55" aria-label="面包屑">
+        <a href="/" class="transition-colors hover:text-cream">首页</a>
+        <span aria-hidden="true">/</span>
+        <span class="text-cream/85">{meta.label}规则</span>
+      </nav>
+
+      <div class="mt-6 grid items-end gap-8 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+        <div>
+          <p class="eyebrow text-cream/55">
+            LAW 01–17 · {meta.english}
+          </p>
+          <h1 class="cn-title mt-2.5 text-[34px] leading-tight text-cream sm:text-[44px]">{pageTitle}</h1>
+          <p class="mt-4 max-w-2xl text-[15px] leading-relaxed text-cream/75">
+            {
+              isFutsal
+                ? '五人制不是“缩小版十一人制”：净比赛时间、无限换人、没有越位，以及从第 6 次累计犯规开始的 10 米无墙直接任意球，构成了完全不同的比赛逻辑。'
+                : '从场地标线到越位三要素，从手球判断到 2026/27 的 10 秒换人与 5 秒倒计时，按 17 章框架把规则读成一套完整的判罚语言。'
+            }
+          </p>
+
+          <div class="mt-5 flex flex-wrap gap-1.5">
+            {keywords.map((word) => <span class="chip chip-on-dark">{word}</span>)}
+          </div>
+
+          <div class="mt-7 flex flex-wrap gap-2.5">
+            <a href="#law-map" class="btn btn-accent">
+              <BookOpen size={16} />
+              打开球场规则图
+            </a>
+            <a href="#chapters" class="btn btn-outline-light">
+              浏览 17 章目录
+            </a>
+            <a href={`/laws/${otherMode}/`} class="btn btn-outline-light">
+              <ArrowLeftRight size={15} />
+              切换到{MODE_META[otherMode].label}
+            </a>
+          </div>
+        </div>
+
+        <div class="rounded-2xl border border-cream/12 bg-black/20 p-5">
+          <p class="eyebrow text-cream/50">Format Overview</p>
+          <div class="mt-4 grid grid-cols-3 gap-3">
+            <div>
+              <p class="font-display text-[36px] font-bold leading-none text-cream">{chapters.length}</p>
+              <p class="mt-1.5 text-[12px] leading-snug text-cream/60">规则章节</p>
+            </div>
+            <div class="border-l border-cream/12 pl-3">
+              <p class="font-display text-[36px] font-bold leading-none text-cream">{newRuleChapters.length}</p>
+              <p class="mt-1.5 text-[12px] leading-snug text-cream/60">含 2026/27 新规</p>
+            </div>
+            <div class="border-l border-cream/12 pl-3">
+              <p class="font-display text-[36px] font-bold leading-none text-cream">{totalMinutes}</p>
+              <p class="mt-1.5 text-[12px] leading-snug text-cream/60">分钟可读完</p>
+            </div>
+          </div>
+          <div class="mt-4 border-t border-cream/12 pt-4 text-[12.5px] leading-relaxed text-cream/60">
+            <p>
+              当前内容状态：
+              <strong class="font-semibold text-cream/85">要点摘要（summary）</strong>
+              ，共整理 {newRuleCount} 条 2026/27 新规要点。正式执裁请以官方规则原文与竞赛规程为准。
+            </p>
+            <a
+              href={officialUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="mt-3 inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-card-yellow hover:underline"
+              style={isFutsal ? { color: 'var(--color-court-teal)' } : undefined}
+            >
+              {isFutsal ? '查看 FIFA 官方文件' : '查看 IFAB 官方规则原文'}
+              <ExternalLink size={13} />
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="law-map" class="shell scroll-mt-header py-10 sm:py-12">
+    <LawMap client:load modes={modes} mode={mode} />
+  </section>
+
+  <section id="chapters" class="scroll-mt-header bg-[#f5f6f0] py-12 sm:py-14">
+    <div class="shell">
+      <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p class="eyebrow text-grass">All Chapters</p>
+          <h2 class="cn-title mt-2 text-2xl text-ink sm:text-[28px]">{meta.label} · 17 章目录</h2>
+          <p class="mt-2 text-sm text-muted">
+            每章包含要点提炼、与另一赛制的对比，以及涉及 2026/27 新规的专门标注。
+          </p>
+        </div>
+        <a href={`/laws/${mode}/${chapters[0]?.slug ?? ''}/`} class="btn btn-outline btn-sm">
+          从第 1 章开始读
+          <ArrowRight size={14} />
+        </a>
+      </div>
+
+      <div class="grid gap-3 sm:grid-cols-2">
+        {
+          chapters.map((chapter) => (
+            <a
+              href={`/laws/${mode}/${chapter.slug}/`}
+              class="card group flex gap-4 p-4 transition-all hover:border-grass/50 hover:shadow-[0_14px_34px_-22px_rgba(11,61,46,0.5)] sm:p-5"
+            >
+              <span
+                class={`flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl font-display leading-none ${
+                  isFutsal ? 'bg-[#e3f4f1] text-[#0d5f55]' : 'bg-[#fdf3d2] text-[#735509]'
+                }`}
+              >
+                <span class="text-[9.5px] font-semibold tracking-[0.12em] opacity-70">LAW</span>
+                <span class="mt-0.5 text-[21px] font-bold">{String(chapter.number).padStart(2, '0')}</span>
+              </span>
+              <span class="min-w-0 flex-1">
+                <span class="flex flex-wrap items-center gap-2">
+                  <span class="text-[16px] font-bold leading-snug text-ink transition-colors group-hover:text-grass">
+                    {chapter.title}
+                  </span>
+                  {chapter.newRules.length > 0 && (
+                    <span class="chip chip-yellow !h-5 !text-[11px]">新规 {chapter.newRules.length}</span>
+                  )}
+                </span>
+                <span class="mt-1.5 line-clamp-2 block text-[13px] leading-relaxed text-muted">{chapter.summary}</span>
+                <span class="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-muted">
+                  <span class="inline-flex items-center gap-1">
+                    <Clock size={12} />
+                    {chapter.readMinutes} 分钟
+                  </span>
+                  {chapter.toc.map((item) => (
+                    <span class="hidden text-[#819087] lg:inline">· {item.title}</span>
+                  ))}
+                </span>
+              </span>
+              <ChevronRight
+                size={17}
+                className="mt-1 shrink-0 text-[#b3bfb5] transition-transform group-hover:translate-x-0.5 group-hover:text-grass"
+                aria-hidden="true"
+              />
+            </a>
+          ))
+        }
+      </div>
+    </div>
+  </section>
+
+  <section class="shell py-12 sm:py-14">
+    <div class="mb-6 max-w-2xl">
+      <p class="eyebrow text-grass">Quick Compare</p>
+      <h2 class="cn-title mt-2 text-2xl text-ink sm:text-[28px]">十一人制 vs 五人制：最容易混淆的差异</h2>
+      <p class="mt-2 text-sm leading-relaxed text-muted">
+        用一张表把两套规则的核心差异对齐。每一章详情页的右侧也会给出该章的两赛制对比。
+      </p>
+    </div>
+
+    <div class="card overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="w-full min-w-[720px] border-collapse text-left text-[13.5px]">
+          <thead>
+            <tr class="border-b border-line bg-[#f8f9f5] text-[12.5px]">
+              <th scope="col" class="w-[150px] px-5 py-3.5 font-semibold text-muted">对比项</th>
+              <th scope="col" class="px-5 py-3.5">
+                <span class="inline-flex items-center gap-2 font-bold text-ink">
+                  <span class="h-2 w-2 rounded-full bg-card-yellow" aria-hidden="true" />
+                  十一人制
+                </span>
+              </th>
+              <th scope="col" class="px-5 py-3.5">
+                <span class="inline-flex items-center gap-2 font-bold text-ink">
+                  <span class="h-2 w-2 rounded-full bg-court-teal" aria-hidden="true" />
+                  五人制
+                </span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {
+              comparisonRows.map(([label, eleven, futsal]) => (
+                <tr class="border-b border-line last:border-b-0 align-top">
+                  <th scope="row" class="px-5 py-3.5 font-semibold text-ink">{label}</th>
+                  <td class="px-5 py-3.5 leading-relaxed text-[#41534a]">{eleven}</td>
+                  <td class="px-5 py-3.5 leading-relaxed text-[#41534a]">{futsal}</td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-mist px-5 py-4 text-[13px] text-muted">
+      <p class="flex items-start gap-2">
+        <Sparkles size={15} className="mt-0.5 shrink-0 text-grass" aria-hidden="true" />
+        想对比具体条款？可以打开两章一起看，或把疑问发到讨论区，通常很快就会有裁判或教练回复。
+      </p>
+      <a href={`/discussions?law=${mode}`} class="btn btn-primary btn-sm">
+        进入{meta.label}讨论
+        <ArrowRight size={14} />
+      </a>
+    </div>
+  </section>
+</BaseLayout>

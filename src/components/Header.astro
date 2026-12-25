@@ -1,0 +1,170 @@
+---
+import Logo from './Logo.astro';
+import UserMenu from './UserMenu';
+
+const pathname = Astro.url.pathname;
+const navItems = [
+  { key: 'home', label: '首页', href: '/', active: pathname === '/' || pathname === '/index.html' },
+  {
+    key: '11',
+    label: '十一人制',
+    href: '/laws/11/',
+    active: pathname.startsWith('/laws/11'),
+  },
+  {
+    key: 'futsal',
+    label: '五人制',
+    href: '/laws/futsal/',
+    active: pathname.startsWith('/laws/futsal'),
+    futsal: true,
+  },
+  { key: 'discussions', label: '讨论区', href: '/discussions', active: pathname.startsWith('/discussions') },
+  { key: 'notes', label: '学习笔记', href: '/notes', active: pathname.startsWith('/notes') },
+];
+---
+
+<div class="microbar">
+  <div class="shell flex h-8 items-center justify-between gap-3">
+    <div class="flex min-w-0 items-center gap-2">
+      <span class="inline-flex items-center gap-1.5 font-medium text-cream/85">
+        <span class="h-1.5 w-1.5 rounded-full bg-card-yellow" aria-hidden="true"></span>
+        2026/27 赛季规则
+      </span>
+      <span class="hidden truncate text-cream/45 sm:inline">依据 IFAB / FIFA 规则整理的要点摘要，非官方译文</span>
+    </div>
+    <div class="flex shrink-0 items-center gap-4">
+      <a href="/laws/11/" class="hidden hover:text-card-yellow sm:inline">十一人制</a>
+      <a href="/laws/futsal/" class="hidden hover:text-card-yellow sm:inline">五人制</a>
+      <a
+        href="https://www.theifab.com/laws/latest/"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="hidden hover:text-card-yellow md:inline">IFAB 原文 ↗</a
+      >
+    </div>
+  </div>
+</div>
+
+<header class="site-header on-dark">
+  <div class="shell flex h-16 items-center justify-between gap-2">
+    <a href="/" class="flex shrink-0 items-center rounded-lg py-1" aria-label="球场法则首页">
+      <Logo />
+    </a>
+
+    <nav class="hidden h-16 items-center lg:flex" aria-label="主导航">
+      {
+        navItems.map((item) => (
+          <a
+            href={item.href}
+            class:list={['nav-link', item.futsal && 'nav-link-futsal', item.active && 'is-active']}
+            aria-current={item.active ? 'page' : undefined}
+          >
+            {item.label}
+          </a>
+        ))
+      }
+    </nav>
+
+    <div class="flex items-center gap-1.5 sm:gap-2">
+      <button
+        type="button"
+        data-open-search
+        class="hidden h-10 items-center gap-2 rounded-full border border-cream/20 bg-cream/5 px-3.5 text-[13.5px] text-cream/80 transition-colors hover:border-cream/40 hover:bg-cream/10 hover:text-cream sm:inline-flex"
+        aria-label="搜索规则（快捷键 / 或 Ctrl+K）"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"></circle>
+          <path d="m20 20-3.5-3.5"></path>
+        </svg>
+        <span>搜索规则</span>
+        <kbd class="rounded border border-cream/20 bg-black/20 px-1.5 py-0.5 font-display text-[11.5px] leading-none text-cream/70">/</kbd>
+      </button>
+      <button
+        type="button"
+        data-open-search
+        class="icon-btn sm:hidden"
+        aria-label="搜索规则"
+      >
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"></circle>
+          <path d="m20 20-3.5-3.5"></path>
+        </svg>
+      </button>
+
+      <UserMenu client:load />
+
+      <button
+        type="button"
+        id="mobile-menu-toggle"
+        class="icon-btn lg:hidden"
+        aria-expanded="false"
+        aria-controls="mobile-nav"
+        aria-label="打开导航菜单"
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 7h16M4 12h16M4 17h16"></path>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <div id="mobile-nav" class="hidden border-t border-cream/10 bg-[#05261d] lg:hidden" hidden>
+    <nav class="shell flex flex-col py-2" aria-label="移动端导航">
+      {
+        navItems.map((item, index) => (
+          <a
+            href={item.href}
+            class:list={[
+              'flex items-center justify-between border-b border-cream/10 py-3.5 text-[15px] font-semibold transition-colors last:border-b-0',
+              item.active ? 'text-card-yellow' : 'text-cream/85 hover:text-cream',
+            ]}
+            aria-current={item.active ? 'page' : undefined}
+          >
+            <span class="inline-flex items-center gap-3">
+              <span class="font-display text-[12px] font-semibold tracking-[0.14em] text-cream/35">
+                {String(index + 1).padStart(2, '0')}
+              </span>
+              {item.label}
+            </span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="text-cream/35">
+              <path d="m9 18 6-6-6-6"></path>
+            </svg>
+          </a>
+        ))
+      }
+    </nav>
+  </div>
+</header>
+
+<script>
+  const toggle = document.getElementById('mobile-menu-toggle');
+  const panel = document.getElementById('mobile-nav');
+
+  const setMenu = (open: boolean) => {
+    if (!toggle || !panel) return;
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.setAttribute('aria-label', open ? '关闭导航菜单' : '打开导航菜单');
+    panel.hidden = !open;
+    panel.classList.toggle('hidden', !open);
+  };
+
+  toggle?.addEventListener('click', () => {
+    const open = toggle.getAttribute('aria-expanded') === 'true';
+    setMenu(!open);
+  });
+
+  panel?.querySelectorAll('a').forEach((link) => {
+    link.addEventListener('click', () => setMenu(false));
+  });
+
+  document.querySelectorAll<HTMLElement>('[data-open-search]').forEach((button) => {
+    button.addEventListener('click', () => {
+      setMenu(false);
+      window.dispatchEvent(new CustomEvent('pitchlaws:open-search'));
+    });
+  });
+
+  window.addEventListener('resize', () => {
+    if (window.innerWidth >= 1024) setMenu(false);
+  });
+</script>

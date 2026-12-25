@@ -1,0 +1,15 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import NotesWorkspace from '@/components/NotesWorkspace';
+import { getChaptersForClient } from '@/lib/laws';
+
+const modes = getChaptersForClient();
+---
+
+<BaseLayout
+  title="学习笔记"
+  description="把足球与五人制竞赛规则读成自己的话：按章节关联、Markdown 编辑、自动保存、公开或私有，还可导出为 Markdown 文件。"
+  noindex
+>
+  <NotesWorkspace client:load modes={modes} />
+</BaseLayout>
