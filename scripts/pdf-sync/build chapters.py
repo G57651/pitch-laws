@@ -53,27 +53,54 @@ def image_block(image: dict) -> list:
     ]
 
 
-def build_section(mode: str, chapter: int, section: dict) -> str:
+# Where the book prints each figure, expressed as (section number, paragraph index
+# inside that section) so the figure lands in the same place as on the printed page.
+FIGURE_ANCHORS = {
+    ('11', 1): {24: (3, 0), 26: (10, 4)},
+    ('11', 5): {40: (6, 0), 41: (6, 6)},
+    ('11', 6): {45: (6, 0), 46: (6, 8)},
+    ('11', 12): {59: (1, 4)},
+    ('futsal', 1): {17: (3, 0), 18: (3, 4), 23: (9, 4), 24: (10, 3)},
+    ('futsal', 8): {64: (2, 5)},
+    ('futsal', 12): {86: (2, 2)},
+    ('futsal', 13): {95: (2, 3), 99: (2, 12)},
+}
+
+
+def build_section(mode: str, chapter: int, section: dict, images: list) -> str:
     number = section['number']
     title = f'{number}. {section["title"]}' if number else section['title']
     slug = f'{mode}-c{chapter:02d}-s{number:02d}'
+    anchors = FIGURE_ANCHORS.get((mode, chapter), {})
+    by_position = {}
+    for image in images:
+        if image['page'] not in anchors:
+            continue
+        section_number, position = anchors[image['page']]
+        if section_number == number:
+            by_position[position] = image
     lines = [f'## {title} {{#{slug}}}', '']
-    for paragraph in section['paragraphs']:
-        line = paragraph_to_md(paragraph)
-        if line:
-            lines.append(line)
-            lines.append('')
+    paragraphs = [paragraph_to_md(p) for p in section['paragraphs']]
+    paragraphs = [line for line in paragraphs if line]
+    for index, line in enumerate(paragraphs):
+        lines.append(line)
+        lines.append('')
+        if index in by_position:
+            lines.extend(image_block(by_position[index]))
+    for position in sorted(by_position):
+        if position >= len(paragraphs):
+            lines.extend(image_block(by_position[position]))
     return '\n'.join(lines).rstrip()
 
 
-def build_figures_section(mode: str, chapter: int, images: list) -> str:
-    """Only the figures that belong to this chapter; shared signal/positioning plates live in /figures."""
+def build_figures_note(mode: str, chapter: int, images: list) -> str:
     lines = [f'## 本章原书插图 {{#{mode}-c{chapter:02d}-figures}}', '']
     if images:
-        lines.append('插图均按原书页面重新裁切，保留图注与图例。')
+        lines.append('本章插图已按原书位置插入对应条款，图注与原书页码一并保留：')
         lines.append('')
         for image in images:
-            lines.extend(image_block(image))
+            lines.append(f'- [{image["caption"]}](/figures/{mode}#law-{chapter}) · 原书第 {image["page"]} 页')
+        lines.append('')
     else:
         lines.append('本章原书没有插图。')
         lines.append('')
@@ -115,7 +142,10 @@ def main():
             title = TITLES[mode][chapter - 1]
             sections = DATA[mode][str(chapter)]['sections']
             chapter_images = DATA['images'][mode].get(str(chapter), [])
-            section_md = [build_section(mode, chapter, section) for section in sections]
+            section_md = [
+                build_section(mode, chapter, section, chapter_images)
+                for section in sections
+            ]
             book_md = '\n\n'.join([
                 f'## 原书条款全文 · 第 {chapter} 章《{title}》 {{#{mode}-c{chapter:02d}-full}}',
                 '',
@@ -123,7 +153,7 @@ def main():
                 '',
                 *section_md,
                 '',
-                build_figures_section(mode, chapter, chapter_images),
+                build_figures_note(mode, chapter, chapter_images),
             ])
             body = body.rstrip() + '\n\n' + book_md.rstrip() + '\n'
             path.write_text(f'---\n{header}\n---\n{body}', encoding='utf-8')

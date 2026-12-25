@@ -3853,32 +3853,32 @@
         {
           "src": "/book/11-p040.webp",
           "page": 40,
-          "caption": "裁判员标准手势图示（一）",
-          "width": 1301,
-          "height": 1643
+          "caption": "裁判员标准手势：间接任意球、直接任意球、界外球、点球、有利",
+          "width": 1101,
+          "height": 1677
         },
         {
           "src": "/book/11-p041.webp",
           "page": 41,
-          "caption": "裁判员标准手势图示（二）",
-          "width": 1301,
-          "height": 822
+          "caption": "裁判员标准手势：角球、球门球、红黄牌、查看与回看、五秒倒计时",
+          "width": 2226,
+          "height": 1483
         }
       ],
       "6": [
         {
           "src": "/book/11-p045.webp",
           "page": 45,
-          "caption": "助理裁判员标准旗示图示",
-          "width": 1301,
-          "height": 1660
+          "caption": "助理裁判员标准旗示：替换队员、界外球、任意球、角球、球门球",
+          "width": 2226,
+          "height": 1762
         },
         {
           "src": "/book/11-p046.webp",
           "page": 46,
-          "caption": "附加助理裁判员信号图示",
-          "width": 1300,
-          "height": 1634
+          "caption": "附加助理裁判员信号与助理裁判员越位旗示",
+          "width": 2226,
+          "height": 1779
         }
       ],
       "12": [
@@ -4023,98 +4023,98 @@
             "page": 134,
             "caption": "裁判员与其他比赛官员信号（一）",
             "width": 1301,
-            "height": 2072
+            "height": 2051
           },
           {
             "src": "/book/futsal-p135.webp",
             "page": 135,
             "caption": "踢界外球与角球信号",
             "width": 1301,
-            "height": 2072
+            "height": 2051
           },
           {
             "src": "/book/futsal-p136.webp",
             "page": 136,
             "caption": "四秒计时信号",
             "width": 1301,
-            "height": 2072
+            "height": 2051
           },
           {
             "src": "/book/futsal-p137.webp",
             "page": 137,
             "caption": "累计犯规与暂停信号",
             "width": 1301,
-            "height": 2072
+            "height": 2051
           },
           {
             "src": "/book/futsal-p138.webp",
             "page": 138,
             "caption": "累计犯规后有利信号",
             "width": 1301,
-            "height": 1840
+            "height": 2051
           },
           {
             "src": "/book/futsal-p139.webp",
             "page": 139,
             "caption": "累计犯规信号",
             "width": 1301,
-            "height": 1880
+            "height": 2051
           },
           {
             "src": "/book/futsal-p140.webp",
             "page": 140,
-            "caption": "累计犯规编号信号（1–6）",
-            "width": 1301,
-            "height": 2072
+            "caption": "队员号码信号：1–6",
+            "width": 2226,
+            "height": 1675
           },
           {
             "src": "/book/futsal-p141.webp",
             "page": 141,
-            "caption": "累计犯规编号信号（7–12）",
-            "width": 1301,
-            "height": 2072
+            "caption": "队员号码信号：7–12",
+            "width": 2226,
+            "height": 1731
           },
           {
             "src": "/book/futsal-p142.webp",
             "page": 142,
-            "caption": "累计犯规编号信号（13–17）",
-            "width": 1301,
-            "height": 2072
+            "caption": "队员号码信号：13–17",
+            "width": 2226,
+            "height": 1857
           },
           {
             "src": "/book/futsal-p143.webp",
             "page": 143,
-            "caption": "累计犯规编号信号（18–30）",
-            "width": 1301,
-            "height": 2072
+            "caption": "队员号码信号：18–30",
+            "width": 2226,
+            "height": 1857
           },
           {
             "src": "/book/futsal-p144.webp",
             "page": 144,
-            "caption": "累计犯规编号信号（31–84）",
-            "width": 1301,
-            "height": 2072
+            "caption": "队员号码信号：31–84",
+            "width": 2226,
+            "height": 1856
           },
           {
             "src": "/book/futsal-p145.webp",
             "page": 145,
             "caption": "自摆乌龙信号",
-            "width": 1301,
-            "height": 2072
+            "width": 2226,
+            "height": 1858
           },
           {
             "src": "/book/futsal-p146.webp",
             "page": 146,
             "caption": "助理裁判员信号",
             "width": 1301,
-            "height": 2072
+            "height": 2051
           },
           {
             "src": "/book/futsal-p147.webp",
             "page": 147,
             "caption": "第四裁判员信号",
             "width": 1301,
-            "height": 2053
+            "height": 2051
           }
         ],
         "positioning": [

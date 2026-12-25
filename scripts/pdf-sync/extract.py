@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import json
+import io
 import re
 import unicodedata
 from pathlib import Path
@@ -71,6 +72,26 @@ DIAGRAM_PAGES = {
     },
 }
 
+# Figures that continue across a facing-page spread: each book page is cropped
+# separately and the site pairs the parts side by side.
+SPREAD_PARTS = {
+    # page -> [(side, bottom limit or None), ...]
+    '11': {
+        40: [('right', None)],
+        41: [('left', None), ('right', 305)],
+        45: [('left', None), ('right', None)],
+        46: [('left', None), ('right', None)],
+    },
+    'futsal': {
+        140: [('left', None), ('right', None)],
+        141: [('left', None), ('right', None)],
+        142: [('left', None), ('right', None)],
+        143: [('left', None), ('right', None)],
+        144: [('left', None), ('right', None)],
+        145: [('left', None), ('right', None)],
+    },
+}
+
 FIGURES = {
     '11': [108, 109, 110, 111, 116, 117, 118, 119],
     'futsal': {
@@ -84,10 +105,10 @@ DIAGRAM_LABELS = {
         24: '十一人制比赛场地标线与尺寸示意图',
         26: '球门尺寸与门柱位置示意图',
         28: '比赛用球规格与材质示意图',
-        40: '裁判员标准手势图示（一）',
-        41: '裁判员标准手势图示（二）',
-        45: '助理裁判员标准旗示图示',
-        46: '附加助理裁判员信号图示',
+        40: '裁判员标准手势：间接任意球、直接任意球、界外球、点球、有利',
+        41: '裁判员标准手势：角球、球门球、红黄牌、查看与回看、五秒倒计时',
+        45: '助理裁判员标准旗示：替换队员、界外球、任意球、角球、球门球',
+        46: '附加助理裁判员信号与助理裁判员越位旗示',
         59: '手球判罚示意图',
         106: '选位、移动与团队配合示意图',
         107: '助理裁判员与附加助理裁判员选位示意图',
@@ -115,11 +136,11 @@ DIAGRAM_LABELS = {
         137: '累计犯规与暂停信号',
         138: '累计犯规后有利信号',
         139: '累计犯规信号',
-        140: '累计犯规编号信号（1–6）',
-        141: '累计犯规编号信号（7–12）',
-        142: '累计犯规编号信号（13–17）',
-        143: '累计犯规编号信号（18–30）',
-        144: '累计犯规编号信号（31–84）',
+        140: '队员号码信号：1–6',
+        141: '队员号码信号：7–12',
+        142: '队员号码信号：13–17',
+        143: '队员号码信号：18–30',
+        144: '队员号码信号：31–84',
         145: '自摆乌龙信号',
         146: '助理裁判员信号',
         147: '第四裁判员信号',
@@ -294,14 +315,9 @@ def crop_diagram(page, mode, pno):
             return fitz.Rect(25, 60, 370, 480)
         if pno == 26:
             return fitz.Rect(435, 55, 835, 548)
-        if pno == 40:
-            return fitz.Rect(445, 60, 825, 540)
-        if pno == 41:
-            return fitz.Rect(445, 60, 825, 300)
-        if pno == 45:
-            return fitz.Rect(445, 60, 825, 545)
-        if pno == 46:
-            return fitz.Rect(15, 55, 405, 545)
+        if pno in SPREAD_PARTS['11']:
+            side, limit = SPREAD_PARTS['11'][pno][0]
+            return crop_spread_page(page, side, limit, mode)
         if pno == 59:
             return fitz.Rect(440, 60, 835, 548)
         if 108 <= pno <= 111 or 116 <= pno <= 119:
@@ -326,8 +342,11 @@ def crop_diagram(page, mode, pno):
             return fitz.Rect(504, 121, 764, 227)
         if pno == 99:
             return fitz.Rect(522, 380, 650, 504)
+        if pno in SPREAD_PARTS['futsal']:
+            side, limit = SPREAD_PARTS['futsal'][pno][0]
+            return crop_spread_page(page, side, limit, mode)
         if 134 <= pno <= 147:
-            return fitz.Rect(462, 60, 798, signal_bottom(page))
+            return fitz.Rect(462, 60, 798, 590)
         if 150 <= pno <= 166:
             clip = diagram_block(page, PALE_BLUE, inner=False, x1=805)
             right = clip.x1
@@ -524,6 +543,83 @@ def signal_bottom(page):
     return min(page_h, low + 12) if low else BOOK_BOTTOM
 
 
+SPREAD_SIDES = {
+    '11': {'left': (46.0, 440.0), 'right': (440.0, 800.0)},
+    'futsal': {'left': (52.0, 392.0), 'right': (445.0, 812.0)},
+}
+
+
+def _side_bar(rect, side):
+    """The blue page-edge bar printed on the outer edge of the futsal book."""
+    if side == 'left':
+        return rect.x1 < 60 and rect.width < 55
+    return rect.x0 > 785 and rect.width < 60
+
+
+def _header_art(rect):
+    """IFAB logo printed in the top-right corner of the 11-a-side book pages."""
+    return rect.x0 > 640 and rect.y0 < 200
+
+
+def mask_header_logo(img: Image.Image, clip, zoom: float) -> Image.Image:
+    """Paint the IFAB logo box in the top-right corner white."""
+    from PIL import ImageDraw
+
+    left = (678 - clip.x0) * zoom
+    top = (0 - clip.y0) * zoom
+    right = img.width
+    bottom = (95 - clip.y0) * zoom
+    ImageDraw.Draw(img).rectangle(
+        [left, top, right, bottom], fill=(255, 255, 255)
+    )
+    return img
+
+
+def crop_spread_page(page, side, limit=None, mode='11'):
+    """Crop one book page of a figure that runs across a facing-page spread."""
+    x0, x1 = SPREAD_SIDES[mode][side]
+    top, bottom = page.rect.height, 0.0
+    page_bottom = min(page.rect.height, limit) if limit else page.rect.height
+    footer = FOOTER_TOP if mode == 'futsal' else 556
+    found = False
+    for block in page.get_text('rawdict')['blocks']:
+        if block.get('type') != 0:
+            continue
+        for line in block['lines']:
+            for span in line['spans']:
+                for char in span['chars']:
+                    if not char['c'].strip():
+                        continue
+                    rect = fitz.Rect(char['bbox'])
+                    if rect.y0 > min(footer, page_bottom) or (rect.y1 < 26 and span['size'] < 8):
+                        continue
+                    if mode == 'futsal' and _side_bar(rect, side):
+                        continue
+                    if rect.x1 < x0 or rect.x0 > x1:
+                        continue
+                    if rect.y0 < 30 and rect.height < 12:
+                        continue
+                    top, bottom, found = min(top, rect.y0), max(bottom, rect.y1), True
+    for drawing in page.get_drawings():
+        rect = fitz.Rect(drawing['rect'])
+        if rect.is_empty or rect.width > 400 or rect.height > 400 or (mode == '11' and rect.x1 <= 2):
+            continue
+        if rect.x1 < x0 or rect.x0 > x1 or rect.y0 > min(footer, page_bottom):
+            continue
+        if mode == 'futsal' and _side_bar(rect, side):
+            continue
+        top, bottom, found = min(top, rect.y0), max(bottom, rect.y1), True
+    for image in page.get_image_info():
+        rect = fitz.Rect(image['bbox'])
+        if rect.x1 < x0 or rect.x0 > x1 or rect.y0 > min(footer, page_bottom):
+            continue
+        top, bottom, found = min(top, rect.y0), max(bottom, rect.y1), True
+    if not found:
+        return fitz.Rect(x0, 40, x1, page_bottom)
+    return fitz.Rect(x0 + 2, max(20, top - 6), x1 - 2, min(bottom + 8, page_bottom))
+
+
+
 def grow_around(page, clip, limit=26):
     """Expand a clip edge by edge while the neighbouring strip still belongs to the figure."""
     page_rect = page.rect
@@ -621,10 +717,13 @@ def extract_images():
                     }
         if clip is None:
             clip = crop_diagram(page, mode, pno)
+        return render_region(page, mode, pno, clip, f'{mode}-p{pno:03d}')
+
+    def render_region(page, mode, pno, clip, name):
         zoom = max(2.2, min(4.0, 1300 / max(clip.width, 1)))
         pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=clip, alpha=False)
-        out_path = IMAGES / f'{mode}-p{pno:03d}.webp'
-        tmp_path = IMAGES / f'{mode}-p{pno:03d}.png'
+        out_path = IMAGES / f'{name}.webp'
+        tmp_path = IMAGES / f'{name}.png'
         pix.save(str(tmp_path))
         img = Image.open(tmp_path)
         if is_blank(img):
@@ -640,22 +739,63 @@ def extract_images():
             'height': img.height,
         }
 
+    def render_pair(doc, mode, pno, caption, name):
+        """Render both book pages of a spread figure and stitch them side by side."""
+        parts = SPREAD_PARTS[mode][pno]
+        images = []
+        for side, limit in parts:
+            page = doc[pno - 1]
+            clip = crop_spread_page(page, side, limit, mode)
+            zoom = max(2.2, min(4.0, 1100 / max(clip.width, 1)))
+            pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=clip, alpha=False)
+            part = Image.open(io.BytesIO(pix.tobytes('png'))).convert('RGB')
+            if mode == '11' and side == 'right':
+                part = mask_header_logo(part, clip, zoom)
+            images.append(part)
+        gap = 24
+        width = sum(img.width for img in images) + gap * (len(images) - 1)
+        height = max(img.height for img in images)
+        canvas = Image.new('RGB', (width, height), 'white')
+        x = 0
+        for img in images:
+            canvas.paste(img, (x, 0))
+            x += img.width + gap
+        out_path = IMAGES / f'{name}.webp'
+        canvas.save(out_path, 'WEBP', quality=88, method=6)
+        return {
+            'src': f'/book/{out_path.name}',
+            'page': pno,
+            'caption': caption,
+            'width': canvas.width,
+            'height': canvas.height,
+        }
+
+    def render_pair_item(doc, mode, pno):
+        return render_pair(
+            doc, mode, pno,
+            DIAGRAM_LABELS[mode].get(pno, f'原书第 {pno} 页插图'),
+            f'{mode}-p{pno:03d}',
+        )
+
     for mode, doc in [('11', doc11), ('futsal', docf)]:
         for target, pages in DIAGRAM_PAGES[mode].items():
             items = []
             for pno in pages:
-                item = render_item(doc, mode, pno, None)
+                if pno in SPREAD_PARTS[mode]:
+                    item = render_pair_item(doc, mode, pno)
+                else:
+                    item = render_item(doc, mode, pno, None)
                 if item:
                     items.append(item)
             catalog[mode][str(target)] = items
 
     for pno in FIGURES['11']:
-        item = render_item(doc11, '11', pno, None)
+        item = render_pair_item(doc11, '11', pno) if pno in SPREAD_PARTS['11'] else render_item(doc11, '11', pno, None)
         if item:
             catalog['figures']['11'].append(item)
     for group, pages in FIGURES['futsal'].items():
         for pno in pages:
-            item = render_item(docf, 'futsal', pno, None)
+            item = render_pair_item(docf, 'futsal', pno) if pno in SPREAD_PARTS['futsal'] else render_item(docf, 'futsal', pno, None)
             if item:
                 catalog['figures']['futsal'][group].append(item)
     return catalog
