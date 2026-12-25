@@ -15,7 +15,8 @@ const matrix = import.meta.glob('../content/laws/*/*.md', { query: '?raw', impor
 
 const sectionsFor = (mode: '11' | 'futsal', chapter: number) => {
   const slug = (mode === '11' ? chapters11 : chaptersFutsal).find((item) => item.number === chapter)?.slug;
-  const key = Object.keys(matrix).find((path) => path.includes(`/laws/${mode}/`) && path.endsWith(`-${String(chapter).padStart(2, '0')}-${slug}.md`));
+  const prefix = `${String(chapter).padStart(2, '0')}-${slug}.md`;
+  const key = Object.keys(matrix).find((path) => path.includes(`/laws/${mode}/`) && path.endsWith(prefix));
   if (!key) return [];
   const raw = matrix[key];
   const marker = raw.indexOf(`## 原书条款全文 · 第 ${chapter} 章`);
@@ -24,18 +25,20 @@ const sectionsFor = (mode: '11' | 'futsal', chapter: number) => {
   const parts = body.split(/^##\s+/m).slice(1);
   const out: Array<{ number: number; title: string; text: string }> = [];
   for (const part of parts) {
-    const firstLine = part.split('\n')[0] ?? '';
+    const lines = part.split('\n');
+    const firstLine = lines[0] ?? '';
     const heading = firstLine.replace(/\s*\{#[^}]+\}\s*$/, '').trim();
     const match = heading.match(/^(\d{1,2})\s*[.、]\s*(.+)$/);
     if (!match) continue;
     const number = Number(match[1]);
     if (number < 1 || number > 20) continue;
-    const content = part.split('\n').slice(1).join('\n')
+    const content = lines.slice(1).join('\n')
       .split(/^##\s+/m)[0]
       .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
       .replace(/^>\s*.*$/gm, '')
       .replace(/\|.*$/gm, '')
       .replace(/^##?\s+.*$/gm, '')
+      .replace(/\{#[^}]+\}/g, '')
       .trim();
     if (!content) continue;
     out.push({ number, title: match[2].trim(), text: content });
