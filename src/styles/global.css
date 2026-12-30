@@ -608,6 +608,8 @@
     perspective: 1200px;
     perspective-origin: 50% 35%;
     padding: 8px 6px 26px;
+    --tilt-x: 0deg;
+    --tilt-y: 0deg;
   }
   .pitch-3d-stage::after {
     content: '';
@@ -626,14 +628,15 @@
   .pitch-3d-stage .pitch-board {
     position: relative;
     z-index: 1;
-    transform: rotateX(30deg) rotateZ(-1.5deg);
+    transform: rotateX(calc(30deg + var(--tilt-x))) rotateY(var(--tilt-y)) rotateZ(-1.5deg);
     transform-style: preserve-3d;
     transform-origin: center 60%;
+    will-change: transform;
     box-shadow:
       0 1px 0 rgba(255, 255, 255, 0.16) inset,
       0 10px 0 -2px rgba(3, 20, 15, 0.7),
       0 26px 46px -16px rgba(0, 0, 0, 0.75);
-    transition: transform 0.25s ease;
+    transition: transform 0.18s ease-out;
   }
   .pitch-3d-stage .pitch-board[data-mode='futsal'] {
     box-shadow:
@@ -652,8 +655,45 @@
       padding: 4px 2px 16px;
     }
     .pitch-3d-stage .pitch-board {
-      transform: rotateX(22deg) rotateZ(-1deg);
+      transform: rotateX(calc(22deg + var(--tilt-x))) rotateY(var(--tilt-y)) rotateZ(-1deg);
     }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pitch-3d-stage .pitch-board {
+      transform: none;
+      transition: none;
+    }
+    .pitch-3d-stage::after {
+      display: none;
+    }
+  }
+  .pitch-zone {
+    animation: pitch-zone-in 0.28s ease-out both;
+  }
+  .pitch-zone-glow {
+    fill: var(--spot-bg);
+    opacity: 0.12;
+  }
+  .pitch-zone-ring {
+    fill: none;
+    stroke: var(--spot-bg);
+    stroke-width: 1.5;
+    stroke-dasharray: 5 5;
+    opacity: 0.55;
+  }
+  @keyframes pitch-zone-in {
+    from {
+      opacity: 0;
+      transform: scale(0.86);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+  .pitch-location {
+    background: rgba(255, 255, 255, 0.04);
+    animation: pitch-zone-in 0.22s ease-out both;
   }
   .pitch-spot {
     cursor: pointer;
@@ -1249,7 +1289,7 @@
     text-wrap: pretty;
   }
   .scroll-mt-header {
-    scroll-margin-top: var(--toc-offset);
+    scroll-margin-top: var(--header-h);
   }
 }
 

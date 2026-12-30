@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { ArrowRight, BookOpen } from 'lucide-react';
+import { ArrowRight, BookOpen, Compass } from 'lucide-react';
 import PitchSvg from './PitchSvg';
+import PitchStage from './PitchStage';
 import type { LawMode, ModeChapters } from '@/lib/types';
 import { chapterHref } from '@/lib/chapters';
 
@@ -11,6 +12,7 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
 
   const accent = mode === 'futsal' ? '#ff8a3d' : '#f2c230';
   const accentInk = mode === 'futsal' ? '#231106' : '#0b2a20';
+  const activeSpot = group.chapters.find((item) => item.number === selected);
 
   return (
     <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
@@ -33,9 +35,22 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
           </span>
         </div>
 
-        <div className="pitch-3d-stage">
-          <PitchSvg mode={mode} selected={selected} onSelect={setSelected} onHover={setSelected} />
-        </div>
+        <PitchStage>
+          <PitchSvg mode={mode} selected={selected} onSelect={setSelected} onHover={setSelected} highlight />
+        </PitchStage>
+
+        {activeSpot && (
+          <div
+            className="pitch-location mx-1.5 flex items-center gap-2 rounded-xl border px-3 py-2 text-[12.5px]"
+            style={{ borderColor: `${accent}44` }}
+          >
+            <Compass size={14} style={{ color: accent }} aria-hidden="true" />
+            <span className="text-cream/55">球场定位</span>
+            <strong className="text-cream">
+              LAW {String(activeSpot.number).padStart(2, '0')} · {activeSpot.title}
+            </strong>
+          </div>
+        )}
 
         <div className="flex flex-wrap gap-1.5 px-1 pb-1 pt-3" role="group" aria-label="按章节编号选择">
           {group.chapters.map((item) => {

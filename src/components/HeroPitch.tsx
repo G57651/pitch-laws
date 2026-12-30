@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import PitchSvg from './PitchSvg';
+import PitchStage from './PitchStage';
 import type { LawMode, ModeChapters } from '@/lib/types';
 import { chapterHref } from '@/lib/chapters';
 
@@ -69,9 +70,16 @@ export default function HeroPitch({ modes, compact = false }: { modes: ModeChapt
         </div>
       </div>
 
-      <div className="pitch-3d-stage">
-        <PitchSvg mode={mode} selected={selected} onSelect={setSelected} onHover={setSelected} compact={compact} />
-      </div>
+      <PitchStage>
+        <PitchSvg
+          mode={mode}
+          selected={selected}
+          onSelect={setSelected}
+          onHover={setSelected}
+          highlight
+          compact={compact}
+        />
+      </PitchStage>
 
       {chapter && (
         <div
