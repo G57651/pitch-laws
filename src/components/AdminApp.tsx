@@ -70,6 +70,7 @@ import {
 } from '@/lib/backend';
 import { chapterLabel } from '@/lib/chapters';
 import { errorMessage, excerpt, formatDate, formatDateTime, parseTags, timeAgo } from '@/lib/format';
+import { renderLawPreview } from '@/lib/markdown';
 import { DEMO_PASSWORD } from '@/lib/demo-data';
 
 interface Notice {
@@ -872,8 +873,12 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
   const overrideMap = useMemo(() => new Map((overrides ?? []).map((item) => [`${item.mode}:${item.slug}`, item])), [overrides]);
   const overriddenCount = overrideMap.size;
 
-  const openDefault = async (chapter: { mode: '11' | 'futsal'; slug: string }) => {
-    const body = await fetchChapterMarkdown(chapter.mode, chapter.slug);
+  const openChapter = async (
+    chapter: { mode: '11' | 'futsal'; slug: string },
+    source: 'saved' | 'base' = 'saved',
+  ) => {
+    const saved = source === 'saved' ? overrideMap.get(`${chapter.mode}:${chapter.slug}`) : undefined;
+    const body = saved?.body ?? (await fetchChapterMarkdown(chapter.mode, chapter.slug));
     setEditing({ mode: chapter.mode, slug: chapter.slug });
     setDraftBody(body);
     setPreview(false);
@@ -881,13 +886,36 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
     window.scrollTo({ top: 0 });
   };
 
+  const previewData = useMemo(
+    () =>
+      editing
+        ? renderLawPreview(draftBody, editing.mode, editing.slug)
+        : { html: '', sectionCount: 0, issues: [] as string[] },
+    [draftBody, editing],
+  );
+
   const save = async (restore: boolean) => {
     if (!editing) return;
-    setSaving(true);
     setFormError('');
+    if (!restore) {
+      if (draftBody.trim().length < 10) {
+        setFormError('章节正文不能为空，至少需要 10 个字符');
+        return;
+      }
+      if (previewData.sectionCount === 0) {
+        setFormError('正文至少需要一个「## 标题 {#锚点}」形式的小节标题，否则章节页不会应用这份编辑版');
+        return;
+      }
+      const duplicate = previewData.issues.find((item) => item.startsWith('小节锚点重复'));
+      if (duplicate) {
+        setFormError(duplicate);
+        return;
+      }
+    }
+    setSaving(true);
     const key = `chapter-${editing.mode}-${editing.slug}-${restore ? 'restore' : 'save'}`;
     try {
-      if (restore || draftBody.trim().length < 10) {
+      if (restore) {
         await runAction(key, async () => {
           await deleteChapterOverride(editing.mode, editing.slug);
         }, '已恢复该章节的原始内容');
@@ -897,6 +925,7 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
         }, '章节内容已保存，章节页将显示后台编辑版');
       }
       setEditing(null);
+      setPreview(false);
       void reload();
     } catch (err) {
       setFormError(errorMessage(err, '保存失败，请稍后重试'));
@@ -912,7 +941,7 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
           <div>
             <h2 className="text-[16px] font-bold text-ink">规则章节正文管理</h2>
             <p className="mt-1 max-w-2xl text-[12.5px] leading-relaxed text-muted">
-              直接编辑 11 个章节（十一人制 / 五人制各 17 章）的 Markdown 正文，保存后章节页立即显示后台编辑版；「恢复原内容」可删掉修改、回到构建时的原书同步版本。
+              直接编辑 34 个章节（十一人制 / 五人制各 17 章）的 Markdown 正文，保存后章节页立即显示后台编辑版；「恢复原内容」可删掉修改、回到构建时的原书同步版本。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -955,14 +984,19 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => setPreview((value) => !value)} disabled={preview}>
-                {preview ? <X size={13} /> : <Eye size={13} />}
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => setPreview((value) => !value)}
+                disabled={!draftBody.trim()}
+              >
+                {preview ? <EyeOff size={13} /> : <Eye size={13} />}
                 {preview ? '返回编辑' : '预览'}
               </button>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={() => void openDefault({ mode: editing.mode, slug: editing.slug })}
+                onClick={() => void openChapter({ mode: editing.mode, slug: editing.slug }, 'base')}
               >
                 <RotateCcw size={13} />
                 载入原书内容
@@ -971,8 +1005,35 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
           </div>
 
           {preview ? (
-            <div className="law-article prose-user mt-4 rounded-xl border border-line p-5">
-              <MarkdownView markdown={draftBody} />
+            <div className="mt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-mist/60 px-4 py-2.5 text-[12px] text-muted">
+                <span>预览 · 按章节页样式渲染 · 共 {previewData.sectionCount} 个小节</span>
+                <span>预览不会自动保存</span>
+              </div>
+              {previewData.issues.length > 0 && (
+                <div className="notice notice-warn mt-3" role="alert">
+                  <div>
+                    {previewData.issues.map((issue) => (
+                      <p key={issue}>{issue}</p>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {previewData.html ? (
+                <div
+                  className="law-article mt-3 rounded-xl border border-line bg-white p-5 sm:p-7"
+                  onClick={(event) => {
+                    const link = (event.target as HTMLElement | null)?.closest('a');
+                    const href = link?.getAttribute('href') ?? '';
+                    if (link && !href.startsWith('#') && link.target !== '_blank') event.preventDefault();
+                  }}
+                  dangerouslySetInnerHTML={{ __html: previewData.html }}
+                />
+              ) : (
+                <div className="mt-3 rounded-xl border border-line bg-white p-5 sm:p-7">
+                  <p className="text-[13px] text-muted">正文为空，暂无可预览内容。</p>
+                </div>
+              )}
             </div>
           ) : (
             <textarea
@@ -987,10 +1048,16 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
           {formError && <p className="mt-2 text-[12.5px] text-[#a3362d]">{formError}</p>}
 
           <div className="mt-4 flex flex-wrap items-center gap-2">
+            {preview && (
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setPreview(false)}>
+                <EyeOff size={13} />
+                返回编辑
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              disabled={saving || busy || preview}
+              disabled={saving || busy}
               onClick={() => void save(false)}
             >
               <Save size={13} />
@@ -999,7 +1066,7 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              disabled={saving || busy || preview}
+              disabled={saving || busy}
               onClick={() => void save(true)}
             >
               <RotateCcw size={13} />
@@ -1047,7 +1114,7 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
                     <p className="mt-0.5 truncate text-[12px] text-muted">{chapter.summary}</p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
-                    <button type="button" className="btn btn-outline btn-sm" onClick={() => void openDefault(chapter)}>
+                    <button type="button" className="btn btn-outline btn-sm" onClick={() => void openChapter(chapter)}>
                       <Pencil size={13} />
                       编辑
                     </button>

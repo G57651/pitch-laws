@@ -1570,6 +1570,10 @@ async function listChapterOverrides(db: D1Database): Promise<ChapterOverrideRow[
   return rows;
 }
 
+function serializeChapterOverride(row: ChapterOverrideRow) {
+  return { mode: row.mode, slug: row.slug, body: row.body, updatedAt: row.updated_at ?? '' };
+}
+
 async function getChapterOverride(
   db: D1Database,
   mode: string,
@@ -1601,6 +1605,15 @@ async function saveChapterOverride(
   }
   if (chapterBody.trim().length < 10) {
     fail(400, '章节正文不能为空');
+  }
+  const sectionMatches = [...chapterBody.matchAll(/^##\s+(.+?)\s*\{#([\w-]+)\}\s*$/gm)];
+  if (sectionMatches.length === 0) {
+    fail(400, '章节正文至少需要一个「## 标题 {#锚点}」形式的小节标题');
+  }
+  const sectionIds = new Set<string>();
+  for (const match of sectionMatches) {
+    if (sectionIds.has(match[2])) fail(400, `小节锚点重复：${match[2]}`);
+    sectionIds.add(match[2]);
   }
   await ensureChaptersSchema(env.DB);
   await run(
@@ -2099,18 +2112,18 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
 
   if (path === '/chapters' && method === 'GET') {
-    return json({ chapters: await listChapterOverrides(env.DB) });
+    return json({ chapters: (await listChapterOverrides(env.DB)).map(serializeChapterOverride) });
   }
   const publicChapterMatch = path.match(/^\/chapters\/(11|futsal)\/([^/]+)$/);
   if (publicChapterMatch && method === 'GET') {
     const row = await getChapterOverride(env.DB, publicChapterMatch[1], publicChapterMatch[2]);
-    return json({ chapter: row });
+    return json({ chapter: row ? serializeChapterOverride(row) : null });
   }
   const chapterAdminMatch = path.match(/^\/admin\/chapters$/);
   if (chapterAdminMatch) {
     if (method === 'GET') {
       await requireAdmin(env.DB, request);
-      return json({ chapters: await listChapterOverrides(env.DB) });
+      return json({ chapters: (await listChapterOverrides(env.DB)).map(serializeChapterOverride) });
     }
     if (method !== 'POST') methodNotAllowed();
     return saveChapterOverride(env, request);
