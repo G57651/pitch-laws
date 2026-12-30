@@ -3,7 +3,7 @@ import DOMPurify from 'dompurify';
 import { renderLawSections, splitSections } from './laws-render';
 import type { LawMode } from './types';
 
-function sanitizeHtml(raw: string): string {
+export function sanitizeHtml(raw: string): string {
   if (typeof window === 'undefined' || !DOMPurify.isSupported) return '';
   const clean = DOMPurify.sanitize(raw, {
     ADD_ATTR: ['target', 'rel'],

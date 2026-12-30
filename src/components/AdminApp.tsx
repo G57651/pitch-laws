@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -70,6 +70,7 @@ import {
 } from '@/lib/backend';
 import { chapterLabel } from '@/lib/chapters';
 import { errorMessage, excerpt, formatDate, formatDateTime, parseTags, timeAgo } from '@/lib/format';
+import { renderLawEditorHtml, serializeLawEditor } from '@/lib/law-editor';
 import { renderLawPreview } from '@/lib/markdown';
 import { DEMO_PASSWORD } from '@/lib/demo-data';
 
@@ -851,9 +852,11 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
   const [preview, setPreview] = useState(false);
   const busy = actionKey !== null;
   const editorRef = useRef<HTMLElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const editorBoxRef = useRef<HTMLDivElement | null>(null);
   const previewRef = useRef<HTMLDivElement | null>(null);
   const pendingScroll = useRef<{ sectionId: string | null } | null>(null);
+  const pendingEditorTarget = useRef<string | null>(null);
+  const [editorNonce, setEditorNonce] = useState(0);
 
   const chapters = useMemo(() => {
     const all = modes.flatMap((group) =>
@@ -887,6 +890,7 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
     setDraftBody(body);
     setPreview(false);
     setFormError('');
+    setEditorNonce((value) => value + 1);
   };
 
   const previewData = useMemo(
@@ -907,82 +911,95 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
     return () => window.cancelAnimationFrame(frame);
   }, [editing]);
 
-  const togglePreview = () => {
-    if (!preview) {
-      const textarea = textareaRef.current;
-      const headings = collectLawHeadings(draftBody);
-      let sectionId: string | null = headings[0]?.id ?? null;
-      if (textarea && headings.length) {
-        if (textarea.scrollTop < 4) {
-          sectionId = null;
-        } else {
-          const ratio =
-            textarea.scrollHeight > textarea.clientHeight
-              ? textarea.scrollTop / (textarea.scrollHeight - textarea.clientHeight)
-              : 0;
-          const charOffset = ratio * draftBody.length;
-          let current = headings[0].id;
-          for (const heading of headings) {
-            if (heading.offset <= charOffset + 160) current = heading.id;
-            else break;
-          }
-          sectionId = current;
-        }
-      }
-      pendingScroll.current = { sectionId };
-      setPreview(true);
-      return;
+  useEffect(() => {
+    if (preview) return;
+    const box = editorBoxRef.current;
+    if (!box) return;
+    box.innerHTML = renderLawEditorHtml(draftBody, editing?.mode ?? '11', editing?.slug ?? '');
+    for (const host of Array.from(box.querySelectorAll<HTMLElement>('.law-intro, .law-h2, .law-section-body'))) {
+      host.setAttribute('contenteditable', 'true');
+      if (!host.textContent?.trim() && !host.querySelector('img')) host.innerHTML = '<p><br></p>';
     }
+    const targetId = pendingEditorTarget.current;
+    if (targetId) {
+      pendingEditorTarget.current = null;
+      const target = Array.from(box.querySelectorAll<HTMLElement>('.law-section')).find((section) => section.id === targetId);
+      if (target) instantWindowScroll(Math.max(0, target.getBoundingClientRect().top + window.scrollY - 96));
+    }
+  }, [preview, editorNonce, editing]);
+
+  const findVisibleSectionId = (container: HTMLElement | null): string | null => {
+    if (!container) return null;
+    const sections = Array.from(container.querySelectorAll<HTMLElement>('.law-section'));
     let sectionId: string | null = null;
-    const container = previewRef.current;
-    if (container) {
-      const sections = Array.from(container.querySelectorAll<HTMLElement>('.law-section'));
-      for (const section of sections) {
-        if (section.getBoundingClientRect().top <= 160) sectionId = section.id;
-        else break;
-      }
-      if (!sectionId) {
-        const firstVisible = sections.find((section) => section.getBoundingClientRect().bottom > 160);
-        if (firstVisible) sectionId = firstVisible.id;
-      }
+    for (const section of sections) {
+      if (section.getBoundingClientRect().top <= 160) sectionId = section.id;
+      else break;
     }
-    pendingScroll.current = { sectionId };
-    setPreview(false);
+    if (!sectionId) {
+      const firstVisible = sections.find((section) => section.getBoundingClientRect().bottom > 160);
+      if (firstVisible) sectionId = firstVisible.id;
+    }
+    return sectionId;
+  };
+
+  const togglePreview = () => {
+    const container = preview ? previewRef.current : editorBoxRef.current;
+    pendingScroll.current = { sectionId: findVisibleSectionId(container) };
+    setPreview((value) => !value);
   };
 
   useEffect(() => {
     const pending = pendingScroll.current;
     if (!pending) return;
     pendingScroll.current = null;
-    if (preview) {
-      const container = previewRef.current;
-      if (!container) return;
-      const sections = Array.from(container.querySelectorAll<HTMLElement>('.law-section'));
-      const target = pending.sectionId ? sections.find((section) => section.id === pending.sectionId) ?? null : null;
-      if (target) {
-        const top = target.getBoundingClientRect().top + window.scrollY - 96;
-        instantWindowScroll(Math.max(0, top));
-      }
-      return;
+    const container = preview ? previewRef.current : editorBoxRef.current;
+    if (!container) return;
+    const sections = Array.from(container.querySelectorAll<HTMLElement>('.law-section'));
+    const target = pending.sectionId ? sections.find((section) => section.id === pending.sectionId) ?? null : null;
+    if (target) instantWindowScroll(Math.max(0, target.getBoundingClientRect().top + window.scrollY - 96));
+  }, [preview]);
+
+  const handleEditorInput = () => {
+    const box = editorBoxRef.current;
+    if (!box) return;
+    setDraftBody(serializeLawEditor(box));
+  };
+
+  const handleEditorPaste = (event: ClipboardEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const text = event.clipboardData.getData('text/plain');
+    const selection = window.getSelection();
+    if (!selection || !selection.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    range.deleteContents();
+    const node = document.createTextNode(text);
+    range.insertNode(node);
+    range.setStartAfter(node);
+    range.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    handleEditorInput();
+  };
+
+  const handleEditorKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement | null;
+    if (event.key === 'Enter' && target?.closest('h2.law-h2')) event.preventDefault();
+  };
+
+  const addSection = () => {
+    const headings = collectLawHeadings(draftBody);
+    const used = new Set(headings.map((heading) => heading.id));
+    let index = headings.length + 1;
+    let id = `section-${index}`;
+    while (used.has(id)) {
+      index += 1;
+      id = `section-${index}`;
     }
-    const textarea = textareaRef.current;
-    if (textarea) {
-      const headings = collectLawHeadings(draftBody);
-      const heading = pending.sectionId ? headings.find((item) => item.id === pending.sectionId) : null;
-      if (heading && draftBody.length > 0) {
-        textarea.scrollTop = Math.max(0, (heading.offset / draftBody.length) * textarea.scrollHeight - 40);
-      } else {
-        textarea.scrollTop = 0;
-      }
-    }
-    const editor = editorRef.current;
-    if (editor) {
-      const rect = editor.getBoundingClientRect();
-      if (rect.top < 0 || rect.top > window.innerHeight - 200) {
-        instantScrollIntoView(editor);
-      }
-    }
-  }, [preview, draftBody]);
+    pendingEditorTarget.current = id;
+    setDraftBody(`${draftBody.trimEnd()}\n\n## 新小节 {#${id}}\n\n在这里输入正文。`);
+    setEditorNonce((value) => value + 1);
+  };
 
   const save = async (restore: boolean) => {
     if (!editing) return;
@@ -1180,15 +1197,28 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
               )}
             </div>
           ) : (
-            <textarea
-              ref={textareaRef}
-              value={draftBody}
-              onChange={(event) => setDraftBody(event.target.value)}
-              rows={16}
-              spellCheck={false}
-              placeholder="该章节尚未保存过编辑，点击上方「载入原书内容」获取默认正文"
-              className="textarea mt-4 min-h-[60vh] w-full resize-y font-mono text-[12.5px] leading-relaxed"
-            />
+            <div className="mt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-mist/60 px-4 py-2.5 text-[12px] text-muted">
+                <span>编辑 · 所见即所得，显示效果与预览一致（可直接修改文字、标题、列表、图片与表格）</span>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={addSection}>
+                  <Plus size={13} />
+                  新增小节
+                </button>
+              </div>
+              <div
+                ref={editorBoxRef}
+                contentEditable={false}
+                spellCheck={false}
+                role="textbox"
+                aria-multiline="true"
+                aria-label="章节正文编辑器"
+                onInput={handleEditorInput}
+                onPaste={handleEditorPaste}
+                onKeyDown={handleEditorKeyDown}
+                data-placeholder="该章节尚未载入内容，点击上方「载入原书内容」获取默认正文"
+                className="law-editor law-article mt-3 min-h-[60vh] rounded-xl border border-line bg-white p-5 outline-none focus:border-grass sm:p-7"
+              />
+            </div>
           )}
           {formError && <p className="mt-2 text-[12.5px] text-[#a3362d]">{formError}</p>}
 
@@ -1264,14 +1294,6 @@ function instantWindowScroll(top: number) {
   const previous = root.style.scrollBehavior;
   root.style.scrollBehavior = 'auto';
   window.scrollTo(0, top);
-  root.style.scrollBehavior = previous;
-}
-
-function instantScrollIntoView(element: HTMLElement) {
-  const root = document.documentElement;
-  const previous = root.style.scrollBehavior;
-  root.style.scrollBehavior = 'auto';
-  element.scrollIntoView({ block: 'start' });
   root.style.scrollBehavior = previous;
 }
 

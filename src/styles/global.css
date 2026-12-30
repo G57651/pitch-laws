@@ -788,6 +788,19 @@
     margin: 1.2em 0 0.5em;
     color: var(--color-forest-deep);
   }
+  .law-editor:empty::before {
+    content: attr(data-placeholder);
+    color: var(--color-muted);
+    font-size: 13px;
+    pointer-events: none;
+  }
+  .law-editor [contenteditable='true'] {
+    outline: none;
+  }
+  .law-editor [contenteditable='true']:focus {
+    background: rgba(28, 107, 77, 0.035);
+    border-radius: 6px;
+  }
 
   /* 用户 Markdown 正文（笔记 / 帖子） */
   .prose-user {
