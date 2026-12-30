@@ -15,7 +15,7 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
   const activeSpot = group.chapters.find((item) => item.number === selected);
 
   return (
-    <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+    <div className="mx-auto max-w-[920px]">
       <div
         className={`rounded-[24px] border border-cream/10 p-3 text-cream sm:p-4 mood-${mode}`}
         style={{ backgroundColor: 'var(--mood-bg)' }}
@@ -41,14 +41,40 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
 
         {activeSpot && (
           <div
-            className="pitch-location mx-1.5 flex items-center gap-2 rounded-xl border px-3 py-2 text-[12.5px]"
+            key={`${mode}-${chapter.slug}`}
+            className="pitch-location anim-pop mx-1.5 mt-2 rounded-xl border px-4 py-3.5 sm:px-5 sm:py-4"
             style={{ borderColor: `${accent}44` }}
           >
-            <Compass size={14} style={{ color: accent }} aria-hidden="true" />
-            <span className="text-cream/55">球场定位</span>
-            <strong className="text-cream">
-              LAW {String(activeSpot.number).padStart(2, '0')} · {activeSpot.title}
-            </strong>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Compass size={15} style={{ color: accent }} aria-hidden="true" />
+                <span className="eyebrow" style={{ color: accent }}>
+                  LAW {String(chapter.number).padStart(2, '0')} · {group.label}
+                </span>
+                {chapter.newRulesCount > 0 && (
+                  <span className="chip chip-on-dark !h-5 !text-[11px]">2026/27 新规 {chapter.newRulesCount} 条</span>
+                )}
+              </div>
+              <span className="text-[12px] text-cream/50">约 {chapter.readMinutes} 分钟读完</span>
+            </div>
+            <h3 className="cn-title mt-2 text-[22px] text-cream sm:text-[25px]">{chapter.title}</h3>
+            <p className="mt-1.5 text-[14px] leading-relaxed text-cream/75">{chapter.summary}</p>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap gap-1.5">
+                {chapter.tags.map((tag) => (
+                  <span key={tag} className="chip chip-on-dark !h-6">
+                    {tag}
+                  </span>
+                ))}
+              </div>
+              <a
+                href={chapterHref(mode, chapter.slug)}
+                className={`btn btn-sm shrink-0 ${mode === 'futsal' ? 'btn-teal' : 'btn-accent'}`}
+              >
+                阅读第 {chapter.number} 章
+                <ArrowRight size={15} />
+              </a>
+            </div>
           </div>
         )}
 
@@ -73,38 +99,6 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
           })}
         </div>
         <p className="px-1 pb-1 pt-2 text-[11px] text-cream/45">示意图仅用于章节定位，非精确比例</p>
-      </div>
-
-      <div className="card sticky top-[84px] p-5 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="eyebrow text-grass">LAW {String(chapter.number).padStart(2, '0')}</span>
-          {chapter.newRulesCount > 0 && <span className="chip chip-yellow">2026/27 新规 {chapter.newRulesCount} 条</span>}
-        </div>
-        <h3 className="cn-title mt-2 text-[26px] text-ink">{chapter.title}</h3>
-        <p className="mt-3 text-[14.5px] leading-relaxed text-[#46564d]">{chapter.summary}</p>
-
-        <div className="mt-4 flex flex-wrap gap-1.5">
-          {chapter.tags.map((tag) => (
-            <span key={tag} className="chip">
-              {tag}
-            </span>
-          ))}
-        </div>
-
-        <a
-          href={chapterHref(mode, chapter.slug)}
-          className={`btn btn-block mt-5 ${mode === 'futsal' ? 'btn-teal' : 'btn-primary'}`}
-        >
-          阅读第 {chapter.number} 章
-          <ArrowRight size={16} />
-        </a>
-
-        <div className="mt-4 flex items-center justify-between border-t border-line pt-3 text-xs text-muted">
-          <span>约 {chapter.readMinutes} 分钟读完</span>
-          <span>
-            {group.label} · {chapter.number} / {group.chapters.length}
-          </span>
-        </div>
       </div>
     </div>
   );
