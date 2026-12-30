@@ -19,7 +19,7 @@ edition: 2026/27
 updatedAt: '2026-12-25'
 status: official
 officialUrl: 'https://www.theifab.com/laws/latest/the-ball-in-and-out-of-play/'
-source: 刘乐译制、韩晓光审校（2026/27 规则书）
+source: 2026/27 规则书（中文版）
 bookPages: [51, 51]
 ---
 ## 球出界 {#ball-out}
@@ -59,7 +59,7 @@ bookPages: [51, 51]
 
 
 
-以下条款摘自《足球规则 2026/27》（原书 第 51–51 页），文字与图片均取自刘乐译制、韩晓光审校的中文版本，仅用于学习交流。
+以下条款摘自《足球规则 2026/27》（原书 第 51–51 页），文字与图片取自 2026/27 中文版本，仅用于学习交流。
 
 
 

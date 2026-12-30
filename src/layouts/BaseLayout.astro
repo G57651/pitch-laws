@@ -14,14 +14,14 @@ interface Props {
 
 const {
   title,
-  description = '球场法则 Pitch Laws：2026/27 足球与五人制竞赛规则在线查看、学习笔记与规则讨论。17 章十一人制 + 17 章五人制规则要点，支持按球场位置快速定位章节。',
+  description = '执哨 WHISTLE：2026/27 足球与五人制竞赛规则在线查看、学习笔记与规则讨论。17 章十一人制 + 17 章五人制规则要点，支持按球场位置快速定位章节。',
   noindex = false,
   mode,
 } = Astro.props;
 
 const site = Astro.site ?? new URL('https://lwas.pages.dev');
 const canonical = new URL(Astro.url.pathname, site);
-const fullTitle = title.includes('球场法则') ? title : `${title} · 球场法则 Pitch Laws`;
+const fullTitle = title.includes('执哨') ? title : `${title} · 执哨 WHISTLE`;
 const isFutsal = mode === 'futsal' || Astro.url.pathname.startsWith('/laws/futsal');
 ---
 
@@ -39,7 +39,7 @@ const isFutsal = mode === 'futsal' || Astro.url.pathname.startsWith('/laws/futsa
     {noindex && <meta name="robots" content="noindex, nofollow" />}
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="zh_CN" />
-    <meta property="og:site_name" content="球场法则 Pitch Laws" />
+    <meta property="og:site_name" content="执哨 WHISTLE" />
     <meta property="og:title" content={fullTitle} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonical} />

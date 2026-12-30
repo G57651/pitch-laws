@@ -154,7 +154,7 @@ function LoginInner() {
               <div>
                 <p className="eyebrow text-grass">Account</p>
                 <h2 className="cn-title mt-1.5 text-[24px] text-ink">
-                  {user ? '你已登录' : mode === 'login' ? '登录球场法则' : '创建新账号'}
+                  {user ? '你已登录' : mode === 'login' ? '登录执哨' : '创建新账号'}
                 </h2>
               </div>
               <BackendBadge />

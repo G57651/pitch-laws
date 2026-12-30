@@ -4,7 +4,7 @@ import LawMap from '@/components/LawMap';
 import { getAllChapters, getChaptersForClient } from '@/lib/laws';
 import { MODE_META, isLawMode } from '@/lib/chapters';
 import { getFigureCount } from '@/lib/figures';
-import { ArrowLeftRight, ArrowRight, BookOpen, ChevronRight, Clock, ExternalLink, Images } from 'lucide-react';
+import { ArrowLeftRight, ArrowRight, BookOpen, ChevronRight, Clock, Images } from 'lucide-react';
 
 export function getStaticPaths() {
   return [{ params: { mode: '11' } }, { params: { mode: 'futsal' } }];
@@ -21,7 +21,6 @@ const newRuleChapters = chapters.filter((c) => c.newRules.length > 0);
 const newRuleCount = newRuleChapters.reduce((sum, c) => sum + c.newRules.length, 0);
 const totalMinutes = chapters.reduce((sum, c) => sum + c.readMinutes, 0);
 const otherMode = isFutsal ? '11' : 'futsal';
-const officialUrl = isFutsal ? 'https://legal.fifa.com/en/legal/documents' : 'https://www.theifab.com/laws/latest/';
 
 const pageTitle = isFutsal ? '五人制足球竞赛规则' : '十一人制足球竞赛规则';
 const pageDesc = isFutsal
@@ -102,16 +101,7 @@ const figureCount = getFigureCount(mode);
               <strong class="font-semibold text-cream/85">原书条款同步</strong>
               ，共整理 {newRuleCount} 条 2026/27 新规要点。正式执裁请以官方规则原文与竞赛规程为准。
             </p>
-            <a
-              href={officialUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              class="mt-3 inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-card-yellow hover:underline"
-              style={isFutsal ? { color: 'var(--color-court-teal)' } : undefined}
-            >
-              {isFutsal ? '查看 FIFA 官方文件' : '查看 IFAB 官方规则原文'}
-              <ExternalLink size={13} />
-            </a>
+
           </div>
         </div>
       </div>

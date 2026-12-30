@@ -20,7 +20,7 @@ edition: 2026/27
 updatedAt: '2026-12-25'
 status: official
 officialUrl: 'https://www.theifab.com/laws/latest/the-other-match-officials/'
-source: 刘乐译制、韩晓光审校（2026/27 规则书）
+source: 2026/27 规则书（中文版）
 bookPages: [43, 46]
 ---
 ## 比赛官员的角色 {#officials-roles}
@@ -60,7 +60,7 @@ VAR 只在规则规定的范围内协助裁判员：进球/未进球、罚球点
 
 
 
-以下条款摘自《足球规则 2026/27》（原书 第 43–46 页），文字与图片均取自刘乐译制、韩晓光审校的中文版本，仅用于学习交流。
+以下条款摘自《足球规则 2026/27》（原书 第 43–46 页），文字与图片取自 2026/27 中文版本，仅用于学习交流。
 
 
 

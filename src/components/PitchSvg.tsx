@@ -31,25 +31,8 @@ export default function PitchSvg({
   const isFutsal = mode === 'futsal';
   const activeSpot = selected != null ? activeSpots.find((spot) => spot.number === selected) : undefined;
 
-  const zone = (() => {
-    if (!highlight || !activeSpot) return null;
-    const { number, x, y } = activeSpot;
-    if (isFutsal) {
-      if (number === 14) return { cx: 130, cy: 220, r: 92 };
-      if (number === 16) return { cx: 550, cy: 220, r: 92 };
-      if (number === 13) return { cx: 490, cy: 220, r: 44 };
-      if (number === 15) return { cx: 200, cy: 400, r: 46 };
-    } else {
-      if (number === 14) return { cx: 577, cy: 220, r: 64 };
-      if (number === 16) return { cx: 103, cy: 220, r: 64 };
-      if (number === 11) return { cx: 505, cy: 275, r: 66 };
-      if (number === 17) return { cx: 52, cy: 52, r: 52 };
-    }
-    if (number === 8 || number === 1) return { cx: 340, cy: 220, r: 66 };
-    if (number === 15 || number === 17) return { cx: 40, cy: 40, r: 50 };
-    if (number === 6 || number === 9 || number === 10) return { cx: 640, cy: 400, r: 50 };
-    return { cx: x, cy: y, r: 46 };
-  })();
+  const zone =
+    highlight && activeSpot ? { cx: activeSpot.x, cy: activeSpot.y, r: activeSpot.number === 8 ? 52 : 42 } : null;
 
   return (
     <div className={`pitch-board ${className}`} data-mode={mode}>

@@ -18,7 +18,7 @@ readMinutes: 2
 edition: 2026/27
 updatedAt: '2026-12-25'
 status: official
-officialUrl: 'https://legal.fifa.com/en/legal/documents'
+officialUrl: 'https://legal.fifa.com/en/legal/documents/'
 source: FIFA 2026/27 中英对照（中文翻译）
 bookPages: [119, 120]
 ---
@@ -59,7 +59,7 @@ bookPages: [119, 120]
 
 
 
-以下条款摘自《Futsal Laws of the Game 2026-27 中英对照》（原书 第 119–120 页），文字与图片均取自刘乐译制、韩晓光审校的中文版本，仅用于学习交流。
+以下条款摘自《Futsal Laws of the Game 2026-27 中英对照》（原书 第 119–120 页），文字与图片取自 2026/27 中文版本，仅用于学习交流。
 
 
 

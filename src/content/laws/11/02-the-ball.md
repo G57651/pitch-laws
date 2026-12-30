@@ -18,7 +18,7 @@ edition: 2026/27
 updatedAt: '2026-12-25'
 status: official
 officialUrl: 'https://www.theifab.com/laws/latest/the-ball/'
-source: 刘乐译制、韩晓光审校（2026/27 规则书）
+source: 2026/27 规则书（中文版）
 bookPages: [28, 29]
 ---
 ## 球的规格 {#ball-specs}
@@ -58,7 +58,7 @@ bookPages: [28, 29]
 
 
 
-以下条款摘自《足球规则 2026/27》（原书 第 28–29 页），文字与图片均取自刘乐译制、韩晓光审校的中文版本，仅用于学习交流。
+以下条款摘自《足球规则 2026/27》（原书 第 28–29 页），文字与图片取自 2026/27 中文版本，仅用于学习交流。
 
 
 
