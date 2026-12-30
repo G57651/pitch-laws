@@ -850,6 +850,7 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
   const [formError, setFormError] = useState('');
   const [preview, setPreview] = useState(false);
   const busy = actionKey !== null;
+  const editorRef = useRef<HTMLElement | null>(null);
 
   const chapters = useMemo(() => {
     const all = modes.flatMap((group) =>
@@ -883,7 +884,6 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
     setDraftBody(body);
     setPreview(false);
     setFormError('');
-    window.scrollTo({ top: 0 });
   };
 
   const previewData = useMemo(
@@ -893,6 +893,16 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
         : { html: '', sectionCount: 0, issues: [] as string[] },
     [draftBody, editing],
   );
+
+  useEffect(() => {
+    if (!editing) return;
+    const node = editorRef.current;
+    if (!node) return;
+    const frame = window.requestAnimationFrame(() => {
+      node.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [editing]);
 
   const save = async (restore: boolean) => {
     if (!editing) return;
@@ -972,8 +982,61 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
         )}
       </section>
 
+      <section className="card p-5">
+        <h2 className="text-[16px] font-bold text-ink">
+          全部章节 <span className="ml-1 text-[12px] font-normal text-muted">{chapters.length} / 34</span>
+        </h2>
+        {loading && !overrides ? (
+          <p className="mt-4 text-[13px] text-muted">正在加载…</p>
+        ) : (
+          <ul className="mt-4 divide-y divide-line">
+            {chapters.map((chapter) => {
+              const override = overrideMap.get(`${chapter.mode}:${chapter.slug}`);
+              return (
+                <li key={`${chapter.mode}-${chapter.slug}`} className="flex flex-wrap items-center gap-3 py-3">
+                  <span className="font-display w-9 shrink-0 text-[15px] font-bold text-muted">
+                    {String(chapter.number).padStart(2, '0')}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="truncate text-[14px] font-bold text-ink">{chapter.title}</p>
+                      <span className="chip !h-5 !text-[11px]">{chapter.mode === '11' ? '十一人制' : '五人制'}</span>
+                      <span className="text-[11.5px] text-muted">{chapter.sections} 个小节</span>
+                      {override ? (
+                        <span className="chip chip-teal !h-5 !text-[11px]">后台编辑版 · {formatDateTime(override.updatedAt)}</span>
+                      ) : (
+                        <span className="text-[11.5px] text-muted">原书内容</span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 truncate text-[12px] text-muted">{chapter.summary}</p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button type="button" className="btn btn-outline btn-sm" onClick={() => void openChapter(chapter)}>
+                      <Pencil size={13} />
+                      编辑
+                    </button>
+                    <a
+                      href={`/laws/${chapter.mode}/${chapter.slug}/`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-ghost btn-sm"
+                    >
+                      <ExternalLink size={13} />
+                      查看
+                    </a>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {error && !overrides && (
+          <ErrorCard message={error} onRetry={() => void reload()} />
+        )}
+      </section>
+
       {editing && (
-        <section className="card p-5">
+        <section className="card p-5" ref={editorRef}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-[15px] font-bold text-ink">
@@ -1084,59 +1147,6 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
           </div>
         </section>
       )}
-
-      <section className="card p-5">
-        <h2 className="text-[16px] font-bold text-ink">
-          全部章节 <span className="ml-1 text-[12px] font-normal text-muted">{chapters.length} / 34</span>
-        </h2>
-        {loading && !overrides ? (
-          <p className="mt-4 text-[13px] text-muted">正在加载…</p>
-        ) : (
-          <ul className="mt-4 divide-y divide-line">
-            {chapters.map((chapter) => {
-              const override = overrideMap.get(`${chapter.mode}:${chapter.slug}`);
-              return (
-                <li key={`${chapter.mode}-${chapter.slug}`} className="flex flex-wrap items-center gap-3 py-3">
-                  <span className="font-display w-9 shrink-0 text-[15px] font-bold text-muted">
-                    {String(chapter.number).padStart(2, '0')}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="truncate text-[14px] font-bold text-ink">{chapter.title}</p>
-                      <span className="chip !h-5 !text-[11px]">{chapter.mode === '11' ? '十一人制' : '五人制'}</span>
-                      <span className="text-[11.5px] text-muted">{chapter.sections} 个小节</span>
-                      {override ? (
-                        <span className="chip chip-teal !h-5 !text-[11px]">后台编辑版 · {formatDateTime(override.updatedAt)}</span>
-                      ) : (
-                        <span className="text-[11.5px] text-muted">原书内容</span>
-                      )}
-                    </div>
-                    <p className="mt-0.5 truncate text-[12px] text-muted">{chapter.summary}</p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button type="button" className="btn btn-outline btn-sm" onClick={() => void openChapter(chapter)}>
-                      <Pencil size={13} />
-                      编辑
-                    </button>
-                    <a
-                      href={`/laws/${chapter.mode}/${chapter.slug}/`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn btn-ghost btn-sm"
-                    >
-                      <ExternalLink size={13} />
-                      查看
-                    </a>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        {error && !overrides && (
-          <ErrorCard message={error} onRetry={() => void reload()} />
-        )}
-      </section>
     </div>
   );
 }
