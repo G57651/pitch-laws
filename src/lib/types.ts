@@ -226,6 +226,7 @@ export interface ChapterMeta {
   newRulesCount: number;
   firstSectionId: string | null;
   sections: { id: string; title: string }[];
+  bookPages?: number[];
 }
 
 export interface ModeChapters {
@@ -260,6 +261,7 @@ export interface LawChapterFull {
   slug: string;
   title: string;
   summary: string;
+  bookPages?: number[];
   keyPoints: string[];
   newRules: string[];
   compare: string;

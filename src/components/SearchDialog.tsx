@@ -52,6 +52,15 @@ export default function SearchDialog() {
 
   useEffect(() => {
     const openHandler = () => setOpen(true);
+    const inputHandler = (event: Event) => {
+      const input = event.target as HTMLInputElement | null;
+      const value = input?.value?.trim();
+      if (!value) return;
+      setQuery(value);
+      setActiveIndex(0);
+      setOpen(true);
+      if (input) input.value = '';
+    };
     const keyHandler = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const typing =
@@ -72,9 +81,31 @@ export default function SearchDialog() {
       }
     };
     window.addEventListener('pitchlaws:open-search', openHandler);
+    window.addEventListener('pitchlaws:open-search-with-query', inputHandler);
+    const heroForm = document.querySelector<HTMLFormElement>('[data-hero-search]');
+    const heroInput = heroForm?.querySelector<HTMLInputElement>('input[type="search"]');
+    const heroSubmit = (event: Event) => {
+      const value = heroInput?.value?.trim();
+      if (!value) {
+        event.preventDefault();
+        setOpen(true);
+        return;
+      }
+      event.preventDefault();
+      setQuery(value);
+      setActiveIndex(0);
+      setOpen(true);
+      if (heroInput) heroInput.value = '';
+    };
+    heroForm?.addEventListener('submit', heroSubmit);
+    heroInput?.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') event.preventDefault();
+    });
     window.addEventListener('keydown', keyHandler);
     return () => {
       window.removeEventListener('pitchlaws:open-search', openHandler);
+      window.removeEventListener('pitchlaws:open-search-with-query', inputHandler);
+      heroForm?.removeEventListener('submit', heroSubmit);
       window.removeEventListener('keydown', keyHandler);
     };
   }, []);

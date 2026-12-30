@@ -84,6 +84,11 @@ const hubHref = `/laws/${mode}/`;
           <span class="hidden items-center gap-1 chip chip-on-dark !h-6" id="chapter-admin-edited" style="display: none">
             后台编辑版已生效
           </span>
+          {chapter.bookPages && chapter.bookPages.length > 0 && (
+            <span class="chip chip-on-dark !h-6" id="chapter-book-pages">
+              原书 P{chapter.bookPages[0]}–P{chapter.bookPages[chapter.bookPages.length - 1]}
+            </span>
+          )}
           {chapter.newRules.length > 0 && (
             <span class="chip chip-yellow !h-6">
               <Sparkles size={12} />
@@ -147,7 +152,7 @@ const hubHref = `/laws/${mode}/`;
         </details>
 
         <article class="card overflow-hidden">
-          <div id="law-article" class="law-article p-5 sm:p-8 lg:p-10" set:html={chapter.html} data-law-mode={mode} data-law-slug={chapter.slug} />
+          <div id="law-article" class="law-article p-5 sm:p-8 lg:p-10" set:html={chapter.html} data-law-mode={mode} data-law-slug={chapter.slug} data-law-book-pages={chapter.bookPages?.join(',') ?? ''} />
         </article>
 
         <div class="mt-4 flex flex-wrap items-center gap-2 px-1">

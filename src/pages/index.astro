@@ -151,28 +151,42 @@ const steps = [
       <div>
         <div class="anim-fade-up inline-flex items-center gap-2 rounded-full border border-cream/20 bg-cream/[0.07] px-3 py-1.5">
           <span class="h-1.5 w-1.5 rounded-full bg-card-yellow" aria-hidden="true"></span>
-          <span class="eyebrow text-cream/80">2026/27 赛季版 · IFAB &amp; FIFA 规则</span>
+          <span class="eyebrow text-cream/80">2026/27 赛季版 · 非官方学习稿</span>
         </div>
 
         <h1 class="anim-fade-up anim-fade-up-1 cn-title mt-5 text-[40px] leading-[1.12] text-cream sm:text-[52px] lg:text-[58px]">
-          把规则<br />
-          读成<span class="relative inline-block text-card-yellow">
-            战术
-            <svg
-              class="absolute -bottom-2 left-0 h-3 w-full text-card-yellow/80"
-              viewBox="0 0 120 12"
-              preserveAspectRatio="none"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path d="M2 9C26 3 58 3 118 8" stroke="currentColor" stroke-width="4" stroke-linecap="round"></path>
-            </svg>
-          </span>。
+          2026/27<br />
+          足球竞赛<span class="text-card-yellow">规则速查</span>
         </h1>
 
         <p class="anim-fade-up anim-fade-up-2 mt-6 max-w-xl text-[15.5px] leading-relaxed text-cream/75 sm:text-base">
-          十一人制 × 五人制，两份 17 章规则目录在线速查。把枯燥的条文读成能理解、能记忆、能讨论的足球语言——还可以写下自己的学习笔记，和同好围绕具体条款聊透。
+          十一人制与五人制各 17 章，按原书条款、原书插图与页码整理。支持章节筛选、关键词检索与双赛制条款对照。
         </p>
+
+        <div class="anim-fade-up anim-fade-up-2 mt-6 flex max-w-xl flex-col gap-2.5 sm:flex-row">
+          <form
+            action="/discussions"
+            method="get"
+            role="search"
+            data-hero-search
+            class="relative flex h-12 flex-1 items-center rounded-xl border border-cream/25 bg-cream/10 px-3.5 text-cream/80 focus-within:border-card-yellow"
+          >
+            <Search size={17} className="shrink-0 opacity-75" aria-hidden="true" />
+            <input
+              type="search"
+              name="q"
+              aria-label="搜索规则条款"
+              placeholder="搜索条款：越位、手球、4 秒、累计犯规…"
+              autocomplete="off"
+              class="h-full w-full bg-transparent pl-2.5 text-[14px] text-cream placeholder:text-cream/45 focus:outline-none"
+            />
+            <kbd class="hidden rounded border border-cream/25 bg-black/20 px-1.5 py-0.5 font-display text-[11px] leading-none text-cream/70 sm:inline">/</kbd>
+          </form>
+          <a href="/compare" class="btn btn-outline-light h-12 shrink-0 justify-center">
+            条款对比
+            <ArrowRight size={16} />
+          </a>
+        </div>
 
         <div class="anim-fade-up anim-fade-up-3 mt-8 flex flex-wrap gap-3">
           <a href="/laws/11/" class="btn btn-accent btn-lg">
@@ -187,15 +201,15 @@ const steps = [
         <div class="anim-fade-up anim-fade-up-3 mt-9 grid max-w-lg grid-cols-3 gap-4 border-t border-cream/15 pt-6">
           <div>
             <p class="font-display text-[34px] font-bold leading-none text-cream">{counts['11'] + counts.futsal}</p>
-            <p class="mt-1.5 text-[12.5px] leading-snug text-cream/60">规则章节<br />十一人制 + 五人制</p>
+            <p class="mt-1.5 text-[12.5px] leading-snug text-cream/60">原书规则章节<br />十一人制 + 五人制</p>
           </div>
           <div class="border-l border-cream/15 pl-4">
-            <p class="font-display text-[34px] font-bold leading-none text-cream">2</p>
-            <p class="mt-1.5 text-[12.5px] leading-snug text-cream/60">赛制一键切换<br />共享 17 章框架</p>
+            <p class="font-display text-[34px] font-bold leading-none text-cream">89</p>
+            <p class="mt-1.5 text-[12.5px] leading-snug text-cream/60">条款并排对照<br />绿 / 蓝双栏</p>
           </div>
           <div class="border-l border-cream/15 pl-4">
-            <p class="font-display text-[34px] font-bold leading-none text-card-yellow">0</p>
-            <p class="mt-1.5 text-[12.5px] leading-snug text-cream/60">元使用<br />笔记与讨论免费</p>
+            <p class="font-display text-[34px] font-bold leading-none text-card-yellow">2026/27</p>
+            <p class="mt-1.5 text-[12.5px] leading-snug text-cream/60">赛季版本<br />条款与插图同步</p>
           </div>
         </div>
 

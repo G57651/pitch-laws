@@ -33,6 +33,7 @@ export interface RawSection {
   id: string;
   title: string;
   markdown: string;
+  clauseNumber?: string;
 }
 
 export function splitSections(body: string): { intro: string; sections: RawSection[] } {
@@ -44,7 +45,14 @@ export function splitSections(body: string): { intro: string; sections: RawSecti
   for (const line of lines) {
     const match = LAW_HEADING_RE.exec(line);
     if (match) {
-      current = { id: match[2], title: match[1].trim(), markdown: '' };
+      const title = match[1].trim();
+      const clauseMatch = /^(\d+)\.\s*/.exec(title);
+      current = {
+        id: match[2],
+        title,
+        markdown: '',
+        clauseNumber: clauseMatch ? clauseMatch[1] : undefined,
+      };
       sections.push(current);
       continue;
     }
@@ -60,6 +68,7 @@ export function renderLawSections(
   sections: RawSection[],
   mode: LawMode,
   slug: string,
+  bookPages: number[] = [],
 ): { html: string; toc: LawTocItem[]; plain: string } {
   const parts: string[] = [];
   const plainParts: string[] = [];
@@ -75,10 +84,15 @@ export function renderLawSections(
     const safeId = section.id.replace(/[^\w-]/g, '');
     const title = escapeHtml(section.title);
     const noteHref = `/notes?law=${mode}&chapter=${encodeURIComponent(slug)}&section=${encodeURIComponent(safeId)}`;
+    const bookPage = section.clauseNumber && bookPages.length ? bookPages[0] : null;
+    const metaParts: string[] = [];
+    if (section.clauseNumber) metaParts.push(`<span class="law-meta-chip law-clause">LAW ${section.clauseNumber}</span>`);
+    if (bookPage) metaParts.push(`<span class="law-meta-chip">原书 P${bookPage}</span>`);
     parts.push(
       `<section class="law-section" id="${safeId}" aria-labelledby="h-${safeId}">` +
         `<h2 class="law-h2" id="h-${safeId}">` +
         `<span class="law-h2-text">${title}</span>` +
+        (metaParts.length ? `<span class="law-meta">${metaParts.join('')}</span>` : '') +
         `<a class="law-anchor" href="#${safeId}" aria-label="复制“${title}”小节的链接">#</a>` +
         `<a class="law-note-link" href="${noteHref}" aria-label="为“${title}”小节记笔记">记这一节</a>` +
         `</h2>` +

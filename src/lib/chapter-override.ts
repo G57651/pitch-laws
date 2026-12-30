@@ -28,7 +28,8 @@ export async function applyChapterOverride(article: HTMLElement): Promise<void> 
 
     const { intro, sections } = splitSections(override.body);
     if (!sections.length) return;
-    const { html, toc } = renderLawSections(intro, sections, mode, slug);
+  const bookPages = Number(article.getAttribute('data-law-book-pages')?.split(',')[0]) || 0;
+  const { html, toc } = renderLawSections(intro, sections, mode, slug, bookPages ? [bookPages] : []);
     article.innerHTML = html;
 
     for (const nav of document.querySelectorAll<HTMLElement>('[data-law-toc]')) {

@@ -37,7 +37,10 @@ function loadAll(): ParsedChapter[] {
       const slug = String(data.slug ?? file.replace(/\.md$/, ''));
       const { intro, sections } = splitSections(content);
       const toc: LawTocItem[] = sections.map((s) => ({ id: s.id, title: s.title }));
-      const { html, plain } = renderLawSections(intro, sections, mode, slug);
+      const bookPages = Array.isArray(data.bookPages)
+        ? data.bookPages.map(Number).filter((page): page is number => Number.isFinite(page))
+        : [];
+      const { html, plain } = renderLawSections(intro, sections, mode, slug, bookPages);
 
       const full: LawChapterFull = {
         mode,
@@ -45,6 +48,7 @@ function loadAll(): ParsedChapter[] {
         slug,
         title: String(data.title ?? slug),
         summary: String(data.summary ?? ''),
+        bookPages,
         keyPoints: Array.isArray(data.keyPoints) ? data.keyPoints.map(String) : [],
         newRules: Array.isArray(data.newRules) ? data.newRules.map(String) : [],
         compare: String(data.compare ?? ''),
@@ -64,6 +68,7 @@ function loadAll(): ParsedChapter[] {
         number: full.number,
         title: full.title,
         summary: full.summary,
+        bookPages,
         tags: full.tags,
         readMinutes: full.readMinutes,
         newRulesCount: full.newRules.length,
