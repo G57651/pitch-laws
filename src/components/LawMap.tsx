@@ -20,7 +20,7 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
       >
         <div className="flex flex-wrap items-center justify-between gap-2 px-1.5 pb-3 pt-1">
           <div>
-            <p className="eyebrow text-cream/55">Tactical Law Map</p>
+            <p className="eyebrow text-cream/55">Competition Rules Index · 竞赛规则索引</p>
             <p className="mt-1 text-[13px] font-medium text-cream/80">
               {mode === 'futsal'
                 ? '点击球场上的编号查看对应章节：从场地图标 14 开始理解 6 米罚球点'
@@ -33,7 +33,9 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
           </span>
         </div>
 
-        <PitchSvg mode={mode} selected={selected} onSelect={setSelected} onHover={setSelected} />
+        <div className="pitch-3d-stage">
+          <PitchSvg mode={mode} selected={selected} onSelect={setSelected} onHover={setSelected} />
+        </div>
 
         <div className="flex flex-wrap gap-1.5 px-1 pb-1 pt-3" role="group" aria-label="按章节编号选择">
           {group.chapters.map((item) => {

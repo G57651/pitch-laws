@@ -147,7 +147,7 @@ const steps = [
 
   <!-- HERO -->
   <section class="hero-bg relative">
-    <div class="shell relative grid items-center gap-10 py-12 lg:grid-cols-[minmax(0,1.02fr)_minmax(0,1fr)] lg:gap-12 lg:py-16">
+    <div class="shell relative grid items-center gap-8 py-10 md:grid-cols-[minmax(0,1.02fr)_minmax(0,1fr)] md:gap-10 lg:gap-12 lg:py-16">
       <div>
         <div class="anim-fade-up inline-flex items-center gap-2 rounded-full border border-cream/20 bg-cream/[0.07] px-3 py-1.5">
           <span class="h-1.5 w-1.5 rounded-full bg-card-yellow" aria-hidden="true"></span>
@@ -219,7 +219,11 @@ const steps = [
         </p>
       </div>
 
-      <div class="anim-fade-up anim-fade-up-2">
+      <div class="anim-fade-up anim-fade-up-2 md:hidden">
+        <HeroPitch client:load modes={modes} compact />
+      </div>
+
+      <div class="anim-fade-up anim-fade-up-2 hidden md:block">
         <HeroPitch client:load modes={modes} />
       </div>
     </div>

@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import PitchSvg from './PitchSvg';
 import type { LawMode, ModeChapters } from '@/lib/types';
 import { chapterHref } from '@/lib/chapters';
 
-export default function HeroPitch({ modes }: { modes: ModeChapters[] }) {
+export default function HeroPitch({ modes, compact = false }: { modes: ModeChapters[]; compact?: boolean }) {
+  const instanceId = useId();
   const [mode, setMode] = useState<LawMode>('11');
   const [selected, setSelected] = useState(11);
 
@@ -14,14 +15,32 @@ export default function HeroPitch({ modes }: { modes: ModeChapters[] }) {
   const switchMode = (next: LawMode) => {
     setMode(next);
     setSelected(next === 'futsal' ? 13 : 11);
+    document.documentElement.setAttribute('data-mode', next);
+    window.dispatchEvent(new CustomEvent('pitchlaws:hero-mode', { detail: { mode: next, instanceId } }));
   };
 
+  useEffect(() => {
+    const onModeChange = (event: Event) => {
+      const detail = (event as CustomEvent<{ mode: LawMode; instanceId: string }>).detail;
+      if (detail.instanceId === instanceId) return;
+      setMode(detail.mode);
+      setSelected(detail.mode === 'futsal' ? 13 : 11);
+    };
+    window.addEventListener('pitchlaws:hero-mode', onModeChange);
+    return () => window.removeEventListener('pitchlaws:hero-mode', onModeChange);
+  }, [instanceId]);
+
   return (
-    <div className="rounded-[26px] border border-cream/15 bg-white/[0.06] p-3 shadow-[0_30px_80px_-40px_rgba(0,0,0,0.8)] sm:p-4">
-      <div className="flex flex-wrap items-start justify-between gap-3 px-1.5 pb-3 pt-1">
+    <div
+      className={`hero-index-card rounded-[26px] border bg-white/[0.06] ${compact ? 'p-2.5' : 'p-3 shadow-[0_30px_80px_-40px_rgba(0,0,0,0.8)] sm:p-4'} ${mode === 'futsal' ? 'is-futsal' : ''}`}
+      data-mode={mode}
+    >
+      <div className={`flex flex-wrap items-start justify-between gap-3 px-1.5 ${compact ? 'pb-2 pt-0.5' : 'pb-3 pt-1'}`}>
         <div>
-          <p className="eyebrow text-cream/55">Tactical Law Map · 规则互动图</p>
-          <p className="mt-1.5 text-[13.5px] font-medium text-cream/85">点击球场上的编号，快速定位规则章节</p>
+          <p className="eyebrow text-cream/55">Competition Rules Index · 竞赛规则索引</p>
+          <p className={`mt-1.5 font-medium text-cream/85 ${compact ? 'text-[12px]' : 'text-[13.5px]'}`}>
+            点击球场上的编号，快速定位对应规则章节
+          </p>
         </div>
         <div
           role="tablist"
@@ -50,12 +69,14 @@ export default function HeroPitch({ modes }: { modes: ModeChapters[] }) {
         </div>
       </div>
 
-      <PitchSvg mode={mode} selected={selected} onSelect={setSelected} onHover={setSelected} />
+      <div className="pitch-3d-stage">
+        <PitchSvg mode={mode} selected={selected} onSelect={setSelected} onHover={setSelected} compact={compact} />
+      </div>
 
       {chapter && (
         <div
           key={`${mode}-${chapter.slug}`}
-          className="anim-pop mt-3 flex flex-col justify-between gap-4 rounded-2xl border border-cream/10 bg-[#041a13]/75 p-4 sm:flex-row sm:items-center"
+          className={`anim-pop mt-3 flex flex-col justify-between gap-4 rounded-2xl border border-cream/10 bg-[#041a13]/75 ${compact ? 'p-3' : 'p-4 sm:flex-row sm:items-center'}`}
         >
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -66,12 +87,14 @@ export default function HeroPitch({ modes }: { modes: ModeChapters[] }) {
                 <span className="chip chip-on-dark !h-5 !text-[11px]">新规 {chapter.newRulesCount} 条</span>
               )}
             </div>
-            <h3 className="mt-1.5 text-[19px] font-bold text-cream">{chapter.title}</h3>
-            <p className="mt-1 line-clamp-2 max-w-xl text-[13px] leading-relaxed text-cream/70">{chapter.summary}</p>
+            <h3 className={`mt-1.5 font-bold text-cream ${compact ? 'text-[16px]' : 'text-[19px]'}`}>{chapter.title}</h3>
+            <p className={`mt-1 line-clamp-2 max-w-xl leading-relaxed text-cream/70 ${compact ? 'text-[12px]' : 'text-[13px]'}`}>
+              {chapter.summary}
+            </p>
           </div>
           <a
             href={chapterHref(mode, chapter.slug)}
-            className={`btn btn-sm shrink-0 self-start sm:self-center ${
+            className={`btn btn-sm shrink-0 self-start ${compact ? '' : 'sm:self-center'} ${
               mode === 'futsal' ? 'btn-teal' : 'btn-accent'
             }`}
           >

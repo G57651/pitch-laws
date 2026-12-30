@@ -9,6 +9,7 @@ interface PitchSvgProps {
   onHover?: (number: number) => void;
   spots?: LawSpot[];
   showSpots?: boolean;
+  compact?: boolean;
   className?: string;
 }
 
@@ -19,6 +20,7 @@ export default function PitchSvg({
   onHover,
   spots,
   showSpots = true,
+  compact = false,
   className = '',
 }: PitchSvgProps) {
   const rawId = useId();
@@ -138,7 +140,7 @@ export default function PitchSvg({
                   onFocus={() => onHover?.(spot.number)}
                 >
                   <title>{`第 ${spot.number} 章 ${spot.label}`}</title>
-                  <circle r="12.5" className="pitch-spot-bg" />
+                  <circle r={compact ? '10.5' : '12.5'} className="pitch-spot-bg" />
                   <text className="pitch-spot-text" textAnchor="middle" dominantBaseline="central">
                     {spot.number}
                   </text>
