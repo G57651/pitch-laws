@@ -7,12 +7,10 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
-  FileText,
   Flag,
   LayoutDashboard,
   MessageSquare,
   Pencil,
-  Pin,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -28,33 +26,27 @@ import {
   X,
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './AuthProvider';
-import { Avatar, BackendBadge, DemoStrip, EmptyState, MarkdownView, Spinner } from './ui';
+import { Avatar, BackendBadge, DemoStrip, EmptyState, Spinner } from './ui';
 import type {
   Comment,
   AdminSummary,
   ContentStatus,
   LawMode,
   ModeChapters,
-  Post,
-  PostInput,
-  PostStatus,
   Report,
   Role,
   TargetType,
   Thread,
 } from '@/lib/types';
 import {
-  createPost,
   deleteChapterOverride,
   deleteComment,
   deleteThread,
   deleteNoteByAdmin,
-  deletePost,
   deleteUserByAdmin,
   getAdminOverview,
   isDemoMode,
   listAdminChapterOverrides,
-  listAdminPosts,
   listAdminNotes,
   listAdminUsers,
   listComments,
@@ -67,10 +59,9 @@ import {
   setCommentStatus,
   setThreadStatus,
   signOut,
-  updatePost,
 } from '@/lib/backend';
 import { chapterLabel } from '@/lib/chapters';
-import { errorMessage, excerpt, formatDate, formatDateTime, parseTags, timeAgo } from '@/lib/format';
+import { errorMessage, excerpt, formatDate, formatDateTime, timeAgo } from '@/lib/format';
 import { renderLawEditorHtml, serializeLawEditor } from '@/lib/law-editor';
 import { renderLawPreview } from '@/lib/markdown';
 import { DEMO_PASSWORD } from '@/lib/demo-data';
@@ -80,22 +71,11 @@ interface Notice {
   text: string;
 }
 
-type AdminTab = 'dashboard' | 'posts' | 'chapters' | 'notes' | 'users' | 'threads' | 'reports';
+type AdminTab = 'dashboard' | 'chapters' | 'notes' | 'users' | 'threads' | 'reports';
 type ReportView = 'all' | 'open' | 'done';
-
-const EMPTY_POST: PostInput = {
-  title: '',
-  summary: '',
-  body: '',
-  coverImage: '',
-  tags: [],
-  status: 'draft',
-  pinned: false,
-};
 
 const TABS: Array<{ key: AdminTab; label: string; Icon: typeof LayoutDashboard }> = [
   { key: 'dashboard', label: '总览', Icon: LayoutDashboard },
-  { key: 'posts', label: '文章', Icon: FileText },
   { key: 'chapters', label: '规则章节', Icon: ScrollText },
   { key: 'notes', label: '笔记', Icon: BookOpen },
   { key: 'users', label: '注册用户', Icon: Users },
@@ -209,7 +189,7 @@ function AdminInner({ modes }: { modes: ModeChapters[] }) {
           <p className="eyebrow text-grass">Editorial Console</p>
           <h1 className="cn-title mt-2 text-[28px] text-ink sm:text-[34px]">管理后台</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted">
-            以博客后台的方式管理站点：撰写与发布文章、查看注册用户、维护讨论区内容，并处理举报。
+            以博客后台的方式管理站点：维护规则章节、查看注册用户、管理学习笔记与讨论区内容，并处理举报。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -254,9 +234,6 @@ function AdminInner({ modes }: { modes: ModeChapters[] }) {
 
       <div className="mt-5" key={userId}>
         {tab === 'dashboard' && <DashboardTab onJump={setTab} />}
-        {tab === 'posts' && (
-          <PostsTab runAction={runAction} actionKey={actionKey} notice={setNotice} />
-        )}
         {tab === 'chapters' && (
           <ChaptersTab runAction={runAction} actionKey={actionKey} modes={modes} />
         )}
@@ -409,421 +386,31 @@ function DashboardTab({ onJump }: { onJump: (tab: AdminTab) => void }) {
     <div className="space-y-5">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="注册用户" value={summary?.users ?? 0} hint={`管理员 ${summary?.admins ?? 0} 人`} Icon={Users} tone="text-[#14532d] bg-[#eaf5ec]" onClick={() => onJump('users')} />
-        <StatCard label="已发布文章" value={summary?.publishedPosts ?? 0} hint={`草稿 ${(summary?.posts ?? 0) - (summary?.publishedPosts ?? 0)} 篇`} Icon={FileText} tone="text-[#735509] bg-[#fdf3d2]" onClick={() => onJump('posts')} />
         <StatCard label="讨论帖" value={summary?.threads ?? 0} hint={`隐藏 ${summary?.hiddenThreads ?? 0} · 回复 ${summary?.comments ?? 0}`} Icon={MessageSquare} tone="text-[#0d5f55] bg-[#e3f4f1]" onClick={() => onJump('threads')} />
         <StatCard label="章节编辑" value={overview.data?.editedChapters ?? 0} hint="后台已覆盖的章节数" Icon={ScrollText} tone="text-[#3d3358] bg-[#f1edf8]" onClick={() => onJump('chapters')} />
         <StatCard label="待处理举报" value={summary?.openReports ?? openReports.length} hint="点击处理" Icon={Flag} tone="text-[#8a5a0a] bg-[#fdf5e3]" onClick={() => onJump('reports')} />
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr]">
-        <section className="card p-5">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="flex items-center gap-2 text-[16px] font-bold text-ink">
-              <FileText size={17} className="text-grass" aria-hidden="true" />
-              最近文章
-            </h2>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => onJump('posts')}>
-              全部文章
-              <ArrowRight size={13} />
-            </button>
-          </div>
-          <RecentPosts onJump={onJump} />
-        </section>
-
-        <section className="card p-5">
-          <h2 className="flex items-center gap-2 text-[16px] font-bold text-ink">
-            <Clock size={16} className="text-grass" aria-hidden="true" />
-            账号健康
-          </h2>
-          <dl className="mt-4 space-y-3 text-[13px]">
-            <div className="flex items-center justify-between gap-3 rounded-xl bg-[#f8faf5] px-3.5 py-2.5">
-              <dt className="text-muted">超过 90 天未登录</dt>
-              <dd className="font-display text-[17px] font-bold text-ink">{summary?.inactiveUsers ?? 0}</dd>
-            </div>
-            <div className="flex items-center justify-between gap-3 rounded-xl bg-[#f8faf5] px-3.5 py-2.5">
-              <dt className="text-muted">已隐藏帖子 / 回复</dt>
-              <dd className="font-display text-[17px] font-bold text-ink">
-                {summary?.hiddenThreads ?? 0} / {summary?.hiddenComments ?? 0}
-              </dd>
-            </div>
-            <div className="flex items-center justify-between gap-3 rounded-xl bg-[#f8faf5] px-3.5 py-2.5">
-              <dt className="text-muted">全部文章</dt>
-              <dd className="font-display text-[17px] font-bold text-ink">{summary?.posts ?? 0}</dd>
-            </div>
-          </dl>
-          <p className="mt-4 text-[12px] leading-relaxed text-muted">
-            普通账号连续 90 天未登录会被自动清理，管理员账号不参与清理。
-          </p>
-        </section>
-      </div>
-    </div>
-  );
-}
-
-function RecentPosts({ onJump }: { onJump: (tab: AdminTab) => void }) {
-  const { data, loading, error } = useAdminData(() => listAdminPosts(), []);
-  if (loading && !data) return <p className="mt-4 text-[13px] text-muted">正在加载…</p>;
-  if (error) return <p className="mt-4 text-[13px] text-[#a3362d]">{error}</p>;
-  const posts = (data ?? []).slice(0, 5);
-  if (!posts.length) {
-    return (
-      <div className="mt-4 rounded-xl border border-dashed border-line px-4 py-6 text-center">
-        <p className="text-[13px] text-muted">还没有文章。</p>
-        <button type="button" className="btn btn-primary btn-sm mt-3" onClick={() => onJump('posts')}>
-          <Plus size={14} />
-          写第一篇文章
-        </button>
-      </div>
-    );
-  }
-  return (
-    <ul className="mt-4 divide-y divide-line">
-      {posts.map((post) => (
-        <li key={post.id} className="flex items-start gap-3 py-3">
-          <span className="mt-1 h-2 w-2 shrink-0 rounded-full" style={{ background: post.status === 'published' ? 'var(--color-grass)' : '#c9a227' }} aria-hidden="true" />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[14px] font-semibold text-ink">{post.title}</p>
-            <p className="mt-0.5 text-[12px] text-muted">
-              {post.status === 'published' ? '已发布' : '草稿'} · {timeAgo(post.updatedAt)} · {post.authorName}
-            </p>
-          </div>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* 文章管理                                                             */
-/* ------------------------------------------------------------------ */
-
-function PostsTab({
-  runAction,
-  actionKey,
-  notice,
-}: {
-  runAction: (key: string, task: () => Promise<void>, successText: string) => Promise<void>;
-  actionKey: string | null;
-  notice: (value: Notice | null) => void;
-}) {
-  const { data, loading, error, reload } = useAdminData(() => listAdminPosts(), []);
-  const [statusFilter, setStatusFilter] = useState<'all' | PostStatus>('all');
-  const [query, setQuery] = useState('');
-  const [editing, setEditing] = useState<Post | null>(null);
-  const [draft, setDraft] = useState<PostInput>(EMPTY_POST);
-  const [tagText, setTagText] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [formError, setFormError] = useState('');
-  const [preview, setPreview] = useState(false);
-
-  const posts = useMemo(() => {
-    const list = data ?? [];
-    const keyword = query.trim().toLowerCase();
-    return list.filter((post) => {
-      if (statusFilter !== 'all' && post.status !== statusFilter) return false;
-      if (!keyword) return true;
-      return `${post.title} ${post.summary} ${post.tags.join(' ')}`.toLowerCase().includes(keyword);
-    });
-  }, [data, statusFilter, query]);
-
-  const openNew = () => {
-    setEditing(null);
-    setDraft(EMPTY_POST);
-    setTagText('');
-    setFormError('');
-    setPreview(false);
-  };
-
-  const openEdit = (post: Post) => {
-    setEditing(post);
-    setDraft({
-      title: post.title,
-      summary: post.summary,
-      body: post.body,
-      coverImage: post.coverImage,
-      tags: post.tags,
-      status: post.status,
-      pinned: post.pinned,
-    });
-    setTagText(post.tags.join('，'));
-    setFormError('');
-    setPreview(false);
-    window.scrollTo({ top: 0 });
-  };
-
-  const save = async (nextStatus?: PostStatus) => {
-    setFormError('');
-    const payload: PostInput = {
-      ...draft,
-      title: draft.title.trim(),
-      summary: draft.summary.trim(),
-      body: draft.body.trim(),
-      coverImage: draft.coverImage.trim(),
-      tags: parseTags(tagText),
-      status: nextStatus ?? draft.status,
-    };
-    if (payload.title.length < 2) return setFormError('标题至少需要 2 个字');
-    if (!payload.body) return setFormError('正文不能为空');
-    setSaving(true);
-    try {
-      if (editing) await updatePost(editing.id, payload);
-      else await createPost(payload);
-      notice({
-        type: 'success',
-        text: payload.status === 'published' ? '文章已发布' : '草稿已保存',
-      });
-      setEditing(null);
-      setDraft(EMPTY_POST);
-      setTagText('');
-      reload();
-    } catch (err) {
-      setFormError(errorMessage(err, '保存文章失败，请稍后重试'));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const editingOpen = editing !== null || draft.title || draft.body;
-
-  return (
-    <div className="space-y-5">
       <section className="card p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-[16px] font-bold text-ink">{editing ? '编辑文章' : '写新文章'}</h2>
-            <p className="mt-1 text-[12.5px] text-muted">
-              支持 Markdown 正文。发布后文章会出现在首页「最新文章」卡片，并可在后台随时下线或删除。
-            </p>
+        <h2 className="flex items-center gap-2 text-[16px] font-bold text-ink">
+          <Clock size={16} className="text-grass" aria-hidden="true" />
+          账号健康
+        </h2>
+        <dl className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div className="flex items-center justify-between gap-3 rounded-xl bg-[#f8faf5] px-3.5 py-2.5">
+            <dt className="text-muted">超过 90 天未登录</dt>
+            <dd className="font-display text-[17px] font-bold text-ink">{summary?.inactiveUsers ?? 0}</dd>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {editingOpen && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={openNew}>
-                <X size={14} />
-                清空
-              </button>
-            )}
-            <button type="button" className="btn btn-outline btn-sm" onClick={() => setPreview((value) => !value)} disabled={!draft.body.trim()}>
-              {preview ? <EyeOff size={14} /> : <Eye size={14} />}
-              {preview ? '返回编辑' : '预览'}
-            </button>
-            <button type="button" className="btn btn-outline btn-sm" disabled={saving} onClick={() => void save('draft')}>
-              <Save size={14} />
-              {saving ? '保存中…' : '存为草稿'}
-            </button>
-            <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={() => void save('published')}>
-              <Check size={14} />
-              {saving ? '发布中…' : '发布'}
-            </button>
+          <div className="flex items-center justify-between gap-3 rounded-xl bg-[#f8faf5] px-3.5 py-2.5">
+            <dt className="text-muted">已隐藏帖子 / 回复</dt>
+            <dd className="font-display text-[17px] font-bold text-ink">
+              {summary?.hiddenThreads ?? 0} / {summary?.hiddenComments ?? 0}
+            </dd>
           </div>
-        </div>
-
-        {formError && <div className="notice notice-error mt-4" role="alert">{formError}</div>}
-
-        {preview ? (
-          <article className="mt-5 rounded-2xl border border-line bg-white p-5 sm:p-7">
-            <p className="eyebrow text-grass">预览</p>
-            <h3 className="cn-title mt-2 text-[26px] text-ink">{draft.title || '未命名文章'}</h3>
-            {draft.summary && <p className="mt-2 text-[14px] leading-relaxed text-muted">{draft.summary}</p>}
-            <div className="mt-5">
-              <MarkdownView markdown={draft.body} className="text-[15px] leading-relaxed text-[#2a3a31]" />
-            </div>
-          </article>
-        ) : (
-          <div className="mt-4 grid gap-3">
-            <div>
-              <label className="label" htmlFor="post-title">标题</label>
-              <input
-                id="post-title"
-                className="input"
-                value={draft.title}
-                maxLength={140}
-                placeholder="例如：2026/27 手球规则到底改了什么？"
-                onChange={(event) => setDraft({ ...draft, title: event.target.value })}
-              />
-            </div>
-            <div className="grid gap-3 sm:grid-cols-[1.2fr_1fr]">
-              <div>
-                <label className="label" htmlFor="post-tags">标签（逗号分隔，最多 6 个）</label>
-                <input
-                  id="post-tags"
-                  className="input"
-                  value={tagText}
-                  placeholder="手球，越位，五人制"
-                  onChange={(event) => setTagText(event.target.value)}
-                />
-              </div>
-              <div>
-                <label className="label" htmlFor="post-cover">封面图地址（可选）</label>
-                <input
-                  id="post-cover"
-                  className="input"
-                  value={draft.coverImage}
-                  placeholder="/book/11-p059.webp 或 https://…"
-                  onChange={(event) => setDraft({ ...draft, coverImage: event.target.value })}
-                />
-              </div>
-            </div>
-            <div>
-              <label className="label" htmlFor="post-summary">摘要（可选，列表页展示）</label>
-              <textarea
-                id="post-summary"
-                className="input min-h-[72px] resize-y"
-                value={draft.summary}
-                maxLength={300}
-                placeholder="一句话说明这篇讲什么"
-                onChange={(event) => setDraft({ ...draft, summary: event.target.value })}
-              />
-            </div>
-            <div>
-              <label className="label" htmlFor="post-body">正文（Markdown）</label>
-              <textarea
-                id="post-body"
-                className="input min-h-[320px] resize-y font-mono text-[13.5px] leading-relaxed"
-                value={draft.body}
-                maxLength={40000}
-                placeholder={'## 小标题\n\n正文段落，支持 **加粗**、列表和 [链接](/laws/11/offside/)。'}
-                onChange={(event) => setDraft({ ...draft, body: event.target.value })}
-              />
-            </div>
-            <label className="inline-flex w-fit items-center gap-2 text-[13px] text-[#3b4e44]">
-              <input
-                type="checkbox"
-                className="h-4 w-4 accent-[var(--color-grass)]"
-                checked={draft.pinned}
-                onChange={(event) => setDraft({ ...draft, pinned: event.target.checked })}
-              />
-              <Pin size={13} />
-              在博客列表置顶
-            </label>
-          </div>
-        )}
-      </section>
-
-      <section className="card p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="flex items-center gap-2 text-[16px] font-bold text-ink">
-            <FileText size={17} className="text-grass" aria-hidden="true" />
-            全部文章
-            <span className="font-display text-[15px] font-semibold text-grass">{(data ?? []).length}</span>
-          </h2>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                ['all', '全部'],
-                ['published', '已发布'],
-                ['draft', '草稿'],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                className={`tag-btn ${statusFilter === key ? 'is-active' : ''}`}
-                onClick={() => setStatusFilter(key)}
-              >
-                {label}
-              </button>
-            ))}
-            <div className="relative">
-              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-              <input
-                className="input !h-9 w-52 !pl-9 text-[13px]"
-                placeholder="搜索标题或标签"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </div>
-          </div>
-        </div>
-
-        {loading && !data ? (
-          <div className="py-8"><Spinner label="正在加载文章…" /></div>
-        ) : error ? (
-          <div className="notice notice-error mt-4" role="alert">{error}</div>
-        ) : posts.length === 0 ? (
-          <EmptyState
-            icon={<FileText size={28} />}
-            title={query || statusFilter !== 'all' ? '没有符合条件的文章' : '还没有文章'}
-            desc="在上方写第一篇，发布后会出现在博客列表。"
-          />
-        ) : (
-          <ul className="mt-4 divide-y divide-line">
-            {posts.map((post) => {
-              const busy = actionKey !== null;
-              return (
-                <li key={post.id} className="flex flex-wrap items-start gap-3 py-4">
-                  {post.coverImage ? (
-                    <img src={post.coverImage} alt="" className="h-16 w-24 shrink-0 rounded-lg object-cover" loading="lazy" />
-                  ) : (
-                    <span className="flex h-16 w-24 shrink-0 items-center justify-center rounded-lg bg-mist text-[#9aab9f]">
-                      <FileText size={20} aria-hidden="true" />
-                    </span>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="truncate text-[15px] font-bold text-ink">{post.title}</p>
-                      {post.pinned && <span className="chip chip-yellow !h-5 !text-[11px]">置顶</span>}
-                      <span className={`chip !h-5 !text-[11px] ${post.status === 'published' ? 'chip-teal' : ''}`}>
-                        {post.status === 'published' ? '已发布' : '草稿'}
-                      </span>
-                    </div>
-                    <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-muted">
-                      {post.summary || excerpt(post.body, 120)}
-                    </p>
-                    <p className="mt-1 text-[12px] text-muted">
-                      {post.authorName} · 更新于 {formatDateTime(post.updatedAt)}
-                      {post.status === 'published' && post.publishedAt ? ` · 发布于 ${formatDate(post.publishedAt)}` : ''}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button type="button" className="btn btn-outline btn-sm" onClick={() => openEdit(post)}>
-                      <Pencil size={13} />
-                      编辑
-                    </button>
-                    {post.status === 'published' ? (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        disabled={busy}
-                        onClick={() => void runAction(`post-hide:${post.id}`, () => updatePost(post.id, { status: 'draft' }).then(() => undefined), '已转为草稿，站点不再显示').then(reload)}
-                      >
-                        <EyeOff size={13} />
-                        下线
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        disabled={busy}
-                        onClick={() => void runAction(`post-pub:${post.id}`, () => updatePost(post.id, { status: 'published' }).then(() => undefined), '文章已发布').then(reload)}
-                      >
-                        <Check size={13} />
-                        发布
-                      </button>
-                    )}
-                    {post.status === 'published' && (
-                      <a href="/" className="btn btn-ghost btn-sm" target="_blank" rel="noopener noreferrer">
-                        <ExternalLink size={13} />
-                        首页查看
-                      </a>
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm text-[#a3362d]"
-                      disabled={busy}
-                      onClick={() => {
-                        if (!window.confirm(`确定删除《${post.title}》？删除后无法恢复。`)) return;
-                        void runAction(`post-del:${post.id}`, () => deletePost(post.id), '文章已删除').then(reload);
-                      }}
-                    >
-                      <Trash2 size={13} />
-                      删除
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+        </dl>
+        <p className="mt-4 text-[12px] leading-relaxed text-muted">
+          普通账号连续 90 天未登录会被自动清理，管理员账号不参与清理。
+        </p>
       </section>
     </div>
   );
