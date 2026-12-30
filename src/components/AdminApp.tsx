@@ -24,6 +24,7 @@ import {
   ThumbsUp,
   Trash2,
   Users,
+  Undo2,
   X,
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './AuthProvider';
@@ -849,14 +850,16 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
   const [draftBody, setDraftBody] = useState('');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
-  const [preview, setPreview] = useState(false);
   const busy = actionKey !== null;
   const editorRef = useRef<HTMLElement | null>(null);
   const editorBoxRef = useRef<HTMLDivElement | null>(null);
-  const previewRef = useRef<HTMLDivElement | null>(null);
-  const pendingScroll = useRef<{ sectionId: string | null } | null>(null);
   const pendingEditorTarget = useRef<string | null>(null);
-  const [editorNonce, setEditorNonce] = useState(0);
+  const [editorRevision, setEditorRevision] = useState(0);
+  const historyRef = useRef<string[]>([]);
+  const historyIndexRef = useRef(-1);
+  const lastCommittedRef = useRef('');
+  const commitTimerRef = useRef<number | null>(null);
+  const [undoCount, setUndoCount] = useState(0);
 
   const chapters = useMemo(() => {
     const all = modes.flatMap((group) =>
@@ -888,9 +891,12 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
     const body = saved?.body ?? (await fetchChapterMarkdown(chapter.mode, chapter.slug));
     setEditing({ mode: chapter.mode, slug: chapter.slug });
     setDraftBody(body);
-    setPreview(false);
     setFormError('');
-    setEditorNonce((value) => value + 1);
+    historyRef.current = [body];
+    historyIndexRef.current = 0;
+    lastCommittedRef.current = body;
+    setUndoCount(0);
+    setEditorRevision((value) => value + 1);
   };
 
   const previewData = useMemo(
@@ -911,11 +917,29 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
     return () => window.cancelAnimationFrame(frame);
   }, [editing]);
 
+  const commitHistory = (next: string) => {
+    if (commitTimerRef.current !== null) window.clearTimeout(commitTimerRef.current);
+    commitTimerRef.current = window.setTimeout(() => {
+      commitTimerRef.current = null;
+      if (next === lastCommittedRef.current) return;
+      const history = historyRef.current.slice(0, historyIndexRef.current + 1);
+      history.push(next);
+      if (history.length > 80) history.shift();
+      historyRef.current = history;
+      historyIndexRef.current = history.length - 1;
+      lastCommittedRef.current = next;
+      setUndoCount(historyIndexRef.current);
+    }, 900);
+  };
+
+  useEffect(() => () => {
+    if (commitTimerRef.current !== null) window.clearTimeout(commitTimerRef.current);
+  }, []);
+
   useEffect(() => {
-    if (preview) return;
     const box = editorBoxRef.current;
-    if (!box) return;
-    box.innerHTML = renderLawEditorHtml(draftBody, editing?.mode ?? '11', editing?.slug ?? '');
+    if (!box || !editing) return;
+    box.innerHTML = renderLawEditorHtml(draftBody, editing.mode, editing.slug);
     for (const host of Array.from(box.querySelectorAll<HTMLElement>('.law-intro, .law-h2, .law-section-body'))) {
       host.setAttribute('contenteditable', 'true');
       if (!host.textContent?.trim() && !host.querySelector('img')) host.innerHTML = '<p><br></p>';
@@ -926,44 +950,34 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
       const target = Array.from(box.querySelectorAll<HTMLElement>('.law-section')).find((section) => section.id === targetId);
       if (target) instantWindowScroll(Math.max(0, target.getBoundingClientRect().top + window.scrollY - 96));
     }
-  }, [preview, editorNonce, editing]);
-
-  const findVisibleSectionId = (container: HTMLElement | null): string | null => {
-    if (!container) return null;
-    const sections = Array.from(container.querySelectorAll<HTMLElement>('.law-section'));
-    let sectionId: string | null = null;
-    for (const section of sections) {
-      if (section.getBoundingClientRect().top <= 160) sectionId = section.id;
-      else break;
-    }
-    if (!sectionId) {
-      const firstVisible = sections.find((section) => section.getBoundingClientRect().bottom > 160);
-      if (firstVisible) sectionId = firstVisible.id;
-    }
-    return sectionId;
-  };
-
-  const togglePreview = () => {
-    const container = preview ? previewRef.current : editorBoxRef.current;
-    pendingScroll.current = { sectionId: findVisibleSectionId(container) };
-    setPreview((value) => !value);
-  };
-
-  useEffect(() => {
-    const pending = pendingScroll.current;
-    if (!pending) return;
-    pendingScroll.current = null;
-    const container = preview ? previewRef.current : editorBoxRef.current;
-    if (!container) return;
-    const sections = Array.from(container.querySelectorAll<HTMLElement>('.law-section'));
-    const target = pending.sectionId ? sections.find((section) => section.id === pending.sectionId) ?? null : null;
-    if (target) instantWindowScroll(Math.max(0, target.getBoundingClientRect().top + window.scrollY - 96));
-  }, [preview]);
+  }, [editorRevision, editing]);
 
   const handleEditorInput = () => {
     const box = editorBoxRef.current;
     if (!box) return;
-    setDraftBody(serializeLawEditor(box));
+    const next = serializeLawEditor(box);
+    setDraftBody(next);
+    commitHistory(next);
+  };
+
+  const undoLastChange = () => {
+    if (commitTimerRef.current !== null) {
+      window.clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+      historyRef.current = historyRef.current.slice(0, historyIndexRef.current + 1);
+      if (draftBody !== lastCommittedRef.current) {
+        historyRef.current.push(draftBody);
+        historyIndexRef.current = historyRef.current.length - 1;
+        lastCommittedRef.current = draftBody;
+      }
+    }
+    if (historyIndexRef.current <= 0) return;
+    historyIndexRef.current -= 1;
+    const previous = historyRef.current[historyIndexRef.current];
+    lastCommittedRef.current = previous;
+    setUndoCount(historyIndexRef.current);
+    setDraftBody(previous);
+    setEditorRevision((value) => value + 1);
   };
 
   const handleEditorPaste = (event: ClipboardEvent<HTMLDivElement>) => {
@@ -997,8 +1011,15 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
       id = `section-${index}`;
     }
     pendingEditorTarget.current = id;
-    setDraftBody(`${draftBody.trimEnd()}\n\n## 新小节 {#${id}}\n\n在这里输入正文。`);
-    setEditorNonce((value) => value + 1);
+    const next = `${draftBody.trimEnd()}\n\n## 新小节 {#${id}}\n\n在这里输入正文。`;
+    commitTimerRef.current = null;
+    historyRef.current = historyRef.current.slice(0, historyIndexRef.current + 1);
+    historyRef.current.push(next);
+    historyIndexRef.current = historyRef.current.length - 1;
+    lastCommittedRef.current = next;
+    setUndoCount(historyIndexRef.current);
+    setDraftBody(next);
+    setEditorRevision((value) => value + 1);
   };
 
   const save = async (restore: boolean) => {
@@ -1032,7 +1053,12 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
         }, '章节内容已保存，章节页将显示后台编辑版');
       }
       setEditing(null);
-      setPreview(false);
+      if (commitTimerRef.current !== null) window.clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+      historyRef.current = [];
+      historyIndexRef.current = -1;
+      lastCommittedRef.current = '';
+      setUndoCount(0);
       void reload();
     } catch (err) {
       setFormError(errorMessage(err, '保存失败，请稍后重试'));
@@ -1048,7 +1074,7 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
           <div>
             <h2 className="text-[16px] font-bold text-ink">规则章节正文管理</h2>
             <p className="mt-1 max-w-2xl text-[12.5px] leading-relaxed text-muted">
-              直接编辑 34 个章节（十一人制 / 五人制各 17 章）的 Markdown 正文，保存后章节页立即显示后台编辑版；「恢复原内容」可删掉修改、回到构建时的原书同步版本。
+              直接编辑 34 个章节（十一人制 / 五人制各 17 章）的正文，所见即所得，保存后章节页立即显示后台编辑版；「撤销」可返回上一次修改，「恢复原内容」可回到构建时的原书同步版本。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1140,18 +1166,19 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
                 {editing.mode === '11' ? '十一人制' : '五人制'} · {findChapterLabel(modes, editing.mode, editing.slug)}
               </h3>
               <p className="mt-0.5 text-[12px] text-muted">
-                编辑区与预览显示效果一致，可直接修改文字、标题、列表、图片与表格；保存时同步为章节 Markdown 正文，小节标题保留 <code className="rounded bg-mist px-1">{'{#锚点}'}</code> 目录锚点。
+                所见即所得，可直接修改文字、标题、列表、图片与表格；保存时同步为章节正文，小节标题保留 <code className="rounded bg-mist px-1">{'{#锚点}'}</code> 目录锚点。
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 className="btn btn-outline btn-sm"
-                onClick={togglePreview}
-                disabled={!draftBody.trim()}
+                onClick={undoLastChange}
+                disabled={undoCount <= 0}
+                title="撤销上一次修改"
               >
-                {preview ? <EyeOff size={13} /> : <Eye size={13} />}
-                {preview ? '返回编辑' : '预览'}
+                <Undo2 size={13} />
+                撤销
               </button>
               <button
                 type="button"
@@ -1164,71 +1191,40 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
             </div>
           </div>
 
-          {preview ? (
-            <div className="mt-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-mist/60 px-4 py-2.5 text-[12px] text-muted">
-                <span>预览 · 按章节页样式渲染 · 共 {previewData.sectionCount} 个小节</span>
-                <span>预览不会自动保存</span>
-              </div>
-              {previewData.issues.length > 0 && (
-                <div className="notice notice-warn mt-3" role="alert">
-                  <div>
-                    {previewData.issues.map((issue) => (
-                      <p key={issue}>{issue}</p>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {previewData.html ? (
-                <div
-                  ref={previewRef}
-                  className="law-article mt-3 rounded-xl border border-line bg-white p-5 sm:p-7"
-                  onClick={(event) => {
-                    const link = (event.target as HTMLElement | null)?.closest('a');
-                    const href = link?.getAttribute('href') ?? '';
-                    if (link && !href.startsWith('#') && link.target !== '_blank') event.preventDefault();
-                  }}
-                  dangerouslySetInnerHTML={{ __html: previewData.html }}
-                />
-              ) : (
-                <div className="mt-3 rounded-xl border border-line bg-white p-5 sm:p-7">
-                  <p className="text-[13px] text-muted">正文为空，暂无可预览内容。</p>
-                </div>
-              )}
+          <div className="mt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-mist/60 px-4 py-2.5 text-[12px] text-muted">
+              <span>所见即所得编辑 · 共 {previewData.sectionCount} 个小节 · 修改后自动记录，可用「撤销」返回上一次修改</span>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={addSection}>
+                <Plus size={13} />
+                新增小节
+              </button>
             </div>
-          ) : (
-            <div className="mt-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-mist/60 px-4 py-2.5 text-[12px] text-muted">
-                <span>编辑 · 所见即所得，显示效果与预览一致（可直接修改文字、标题、列表、图片与表格）</span>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={addSection}>
-                  <Plus size={13} />
-                  新增小节
-                </button>
+            {previewData.issues.length > 0 && (
+              <div className="notice notice-warn mt-3" role="alert">
+                <div>
+                  {previewData.issues.map((issue) => (
+                    <p key={issue}>{issue}</p>
+                  ))}
+                </div>
               </div>
-              <div
-                ref={editorBoxRef}
-                contentEditable={false}
-                spellCheck={false}
-                role="textbox"
-                aria-multiline="true"
-                aria-label="章节正文编辑器"
-                onInput={handleEditorInput}
-                onPaste={handleEditorPaste}
-                onKeyDown={handleEditorKeyDown}
-                data-placeholder="该章节尚未载入内容，点击上方「载入原书内容」获取默认正文"
-                className="law-editor law-article mt-3 min-h-[60vh] rounded-xl border border-line bg-white p-5 outline-none focus:border-grass sm:p-7"
-              />
-            </div>
-          )}
+            )}
+            <div
+              ref={editorBoxRef}
+              contentEditable={false}
+              spellCheck={false}
+              role="textbox"
+              aria-multiline="true"
+              aria-label="章节正文编辑器"
+              onInput={handleEditorInput}
+              onPaste={handleEditorPaste}
+              onKeyDown={handleEditorKeyDown}
+              data-placeholder="该章节尚未载入内容，点击上方「载入原书内容」获取默认正文"
+              className="law-editor law-article mt-3 min-h-[60vh] rounded-xl border border-line bg-white p-5 outline-none focus:border-grass sm:p-7"
+            />
+          </div>
           {formError && <p className="mt-2 text-[12.5px] text-[#a3362d]">{formError}</p>}
 
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            {preview && (
-              <button type="button" className="btn btn-outline btn-sm" onClick={togglePreview}>
-                <EyeOff size={13} />
-                返回编辑
-              </button>
-            )}
             <button
               type="button"
               className="btn btn-primary btn-sm"
@@ -1257,16 +1253,6 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
               查看章节页
             </a>
           </div>
-          {preview && (
-            <button
-              type="button"
-              onClick={togglePreview}
-              className="btn btn-primary btn-sm fixed bottom-6 right-6 z-40 shadow-lg"
-            >
-              <EyeOff size={13} />
-              返回编辑
-            </button>
-          )}
         </section>
       )}
     </div>
