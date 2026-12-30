@@ -1140,7 +1140,7 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
                 {editing.mode === '11' ? '十一人制' : '五人制'} · {findChapterLabel(modes, editing.mode, editing.slug)}
               </h3>
               <p className="mt-0.5 text-[12px] text-muted">
-                Markdown 正文；小节标题需写成 <code className="rounded bg-mist px-1">## 标题 {'{#11-c01-s01}'}</code> 形式以生成目录锚点。
+                编辑区与预览显示效果一致，可直接修改文字、标题、列表、图片与表格；保存时同步为章节 Markdown 正文，小节标题保留 <code className="rounded bg-mist px-1">{'{#锚点}'}</code> 目录锚点。
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
