@@ -961,7 +961,7 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
       const target = pending.sectionId ? sections.find((section) => section.id === pending.sectionId) ?? null : null;
       if (target) {
         const top = target.getBoundingClientRect().top + window.scrollY - 96;
-        window.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
+        instantWindowScroll(Math.max(0, top));
       }
       return;
     }
@@ -979,7 +979,7 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
     if (editor) {
       const rect = editor.getBoundingClientRect();
       if (rect.top < 0 || rect.top > window.innerHeight - 200) {
-        editor.scrollIntoView({ behavior: 'instant', block: 'start' });
+        instantScrollIntoView(editor);
       }
     }
   }, [preview, draftBody]);
@@ -1257,6 +1257,22 @@ function collectLawHeadings(markdown: string): Array<{ id: string; offset: numbe
     offset += line.length + 1;
   }
   return headings;
+}
+
+function instantWindowScroll(top: number) {
+  const root = document.documentElement;
+  const previous = root.style.scrollBehavior;
+  root.style.scrollBehavior = 'auto';
+  window.scrollTo(0, top);
+  root.style.scrollBehavior = previous;
+}
+
+function instantScrollIntoView(element: HTMLElement) {
+  const root = document.documentElement;
+  const previous = root.style.scrollBehavior;
+  root.style.scrollBehavior = 'auto';
+  element.scrollIntoView({ block: 'start' });
+  root.style.scrollBehavior = previous;
 }
 
 let chapterSourceCache: Record<string, Record<string, { title: string; body: string }>> | null = null;
