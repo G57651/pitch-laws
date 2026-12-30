@@ -1106,20 +1106,23 @@
     position: relative;
     background-color: var(--theme-primary-deep);
     background-image:
-      radial-gradient(circle at 340px 220px, transparent 0 38px, var(--hero-pitch-line) 39px 40px, transparent 41px),
-      linear-gradient(to right, transparent calc(50% - 1px), var(--hero-pitch-line) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px)),
-      linear-gradient(to bottom, transparent calc(50% - 1px), var(--hero-pitch-line) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px)),
-      linear-gradient(rgba(244, 240, 228, 0.035) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(244, 240, 228, 0.035) 1px, transparent 1px);
-    background-size: 900px 580px, 900px 580px, 900px 580px, 56px 56px, 56px 56px;
-    background-position: right -90px top 90px, right -90px top 90px, right -90px top 90px, 0 0, 0 0;
-    background-repeat: no-repeat, no-repeat, no-repeat, repeat, repeat;
-    --hero-pitch-line: rgba(244, 240, 228, 0.13);
+      linear-gradient(180deg, rgba(4, 16, 26, 0.25), rgba(4, 16, 26, 0)),
+      url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%201200%20720%27%20fill%3D%27none%27%20stroke%3D%27rgba%28214%2C240%2C120%2C0.20%29%27%20stroke-width%3D%272%27%20preserveAspectRatio%3D%27xMidYMid%20slice%27%3E%20%20%3Crect%20x%3D%2740%27%20y%3D%2740%27%20width%3D%271120%27%20height%3D%27640%27%2F%3E%20%20%3Cline%20x1%3D%27600%27%20y1%3D%2740%27%20x2%3D%27600%27%20y2%3D%27680%27%2F%3E%20%20%3Ccircle%20cx%3D%27600%27%20cy%3D%27360%27%20r%3D%2792%27%2F%3E%20%20%3Ccircle%20cx%3D%27600%27%20cy%3D%27360%27%20r%3D%274%27%20fill%3D%27rgba%28214%2C240%2C120%2C0.20%29%27%20stroke%3D%27none%27%2F%3E%20%20%3Crect%20x%3D%2740%27%20y%3D%27190%27%20width%3D%27150%27%20height%3D%27340%27%2F%3E%20%20%3Crect%20x%3D%2740%27%20y%3D%27285%27%20width%3D%2755%27%20height%3D%27150%27%2F%3E%20%20%3Ccircle%20cx%3D%27190%27%20cy%3D%27360%27%20r%3D%274%27%20fill%3D%27rgba%28214%2C240%2C120%2C0.20%29%27%20stroke%3D%27none%27%2F%3E%20%20%3Cpath%20d%3D%27M190%20295%20A75%2075%200%200%201%20190%20425%27%2F%3E%20%20%3Crect%20x%3D%271010%27%20y%3D%27190%27%20width%3D%27150%27%20height%3D%27340%27%2F%3E%20%20%3Crect%20x%3D%271105%27%20y%3D%27285%27%20width%3D%2755%27%20height%3D%27150%27%2F%3E%20%20%3Ccircle%20cx%3D%271010%27%20cy%3D%27360%27%20r%3D%274%27%20fill%3D%27rgba%28214%2C240%2C120%2C0.20%29%27%20stroke%3D%27none%27%2F%3E%20%20%3Cpath%20d%3D%27M1010%20295%20A75%2075%200%200%200%201010%20425%27%2F%3E%20%20%3Cpath%20d%3D%27M40%2070%20A30%2030%200%200%200%2070%2040%20M1160%2070%20A30%2030%200%200%201%201130%2040%20M40%20650%20A30%2030%200%200%201%2070%20680%20M1160%20650%20A30%2030%200%200%200%201130%20680%27%2F%3E%3C%2Fsvg%3E"),
+      linear-gradient(rgba(244, 240, 228, 0.025) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(244, 240, 228, 0.025) 1px, transparent 1px);
+    background-size: 100% 100%, calc(100% - 100px) calc(100% - 70px), 56px 56px, 56px 56px;
+    background-position: 0 0, center center, center center, 0 0, 0 0;
+    background-repeat: no-repeat, no-repeat, repeat, repeat;
     color: var(--color-cream);
     overflow: hidden;
   }
-  html[data-mode='futsal'] .hero-bg {
-    --hero-pitch-line: rgba(47, 184, 166, 0.18);
+  html[data-mode='futsal'] .hero-bg,
+  .mood-futsal.hero-bg {
+    background-image:
+      linear-gradient(180deg, rgba(4, 16, 26, 0.25), rgba(4, 16, 26, 0)),
+      url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%201200%20720%27%20fill%3D%27none%27%20stroke%3D%27rgba%2890%2C196%2C226%2C0.26%29%27%20stroke-width%3D%272%27%20preserveAspectRatio%3D%27xMidYMid%20slice%27%3E%20%20%3Crect%20x%3D%2740%27%20y%3D%2740%27%20width%3D%271120%27%20height%3D%27640%27%2F%3E%20%20%3Cline%20x1%3D%27600%27%20y1%3D%2740%27%20x2%3D%27600%27%20y2%3D%27680%27%2F%3E%20%20%3Ccircle%20cx%3D%27600%27%20cy%3D%27360%27%20r%3D%2792%27%2F%3E%20%20%3Ccircle%20cx%3D%27600%27%20cy%3D%27360%27%20r%3D%274%27%20fill%3D%27rgba%2890%2C196%2C226%2C0.26%29%27%20stroke%3D%27none%27%2F%3E%20%20%3Crect%20x%3D%2740%27%20y%3D%27190%27%20width%3D%27150%27%20height%3D%27340%27%2F%3E%20%20%3Crect%20x%3D%2740%27%20y%3D%27285%27%20width%3D%2755%27%20height%3D%27150%27%2F%3E%20%20%3Ccircle%20cx%3D%27190%27%20cy%3D%27360%27%20r%3D%274%27%20fill%3D%27rgba%2890%2C196%2C226%2C0.26%29%27%20stroke%3D%27none%27%2F%3E%20%20%3Cpath%20d%3D%27M190%20295%20A75%2075%200%200%201%20190%20425%27%2F%3E%20%20%3Crect%20x%3D%271010%27%20y%3D%27190%27%20width%3D%27150%27%20height%3D%27340%27%2F%3E%20%20%3Crect%20x%3D%271105%27%20y%3D%27285%27%20width%3D%2755%27%20height%3D%27150%27%2F%3E%20%20%3Ccircle%20cx%3D%271010%27%20cy%3D%27360%27%20r%3D%274%27%20fill%3D%27rgba%2890%2C196%2C226%2C0.26%29%27%20stroke%3D%27none%27%2F%3E%20%20%3Cpath%20d%3D%27M1010%20295%20A75%2075%200%200%200%201010%20425%27%2F%3E%20%20%3Cpath%20d%3D%27M40%2070%20A30%2030%200%200%200%2070%2040%20M1160%2070%20A30%2030%200%200%201%201130%2040%20M40%20650%20A30%2030%200%200%201%2070%20680%20M1160%20650%20A30%2030%200%200%200%201130%20680%27%2F%3E%3C%2Fsvg%3E"),
+      linear-gradient(rgba(90, 196, 226, 0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(90, 196, 226, 0.03) 1px, transparent 1px);
   }
   .hero-index-card {
     --hero-index-accent: var(--color-card-yellow);
