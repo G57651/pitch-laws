@@ -159,6 +159,69 @@
   .skip-link:focus {
     top: 12px;
   }
+  .site-intro {
+    position: fixed;
+    inset: 0;
+    z-index: 9000;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: #07130f;
+  }
+  .site-intro.is-active {
+    display: flex;
+  }
+  .site-intro-video {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    object-fit: cover;
+    object-position: center;
+    background: #07130f;
+  }
+  .site-intro-play {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 2;
+    min-width: 190px;
+    height: 52px;
+    padding: 0 24px;
+    border: 1px solid rgba(214, 240, 120, 0.65);
+    border-radius: 999px;
+    background: rgba(7, 19, 15, 0.82);
+    color: var(--color-cream);
+    font-size: 15px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .site-intro-play[hidden] {
+    display: none;
+  }
+  .site-intro-sound {
+    position: absolute;
+    right: 24px;
+    bottom: 24px;
+    z-index: 3;
+    height: 38px;
+    padding: 0 16px;
+    border: 1px solid rgba(244, 247, 242, 0.28);
+    border-radius: 999px;
+    background: rgba(7, 19, 15, 0.66);
+    color: var(--color-cream);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+  }
+  .site-intro-sound:hover {
+    border-color: var(--color-card-yellow);
+    color: var(--color-card-yellow);
+  }
+  .intro-locked {
+    overflow: hidden;
+  }
 
   /* ---------- 顶部 ---------- */
   .microbar {

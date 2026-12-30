@@ -1,0 +1,96 @@
+---
+const pathname = Astro.url.pathname;
+const isAdminPage = pathname.startsWith('/admin');
+---
+
+{!isAdminPage && (
+  <div id="site-intro" class="site-intro" aria-label="执哨开场视频">
+    <video
+      id="site-intro-video"
+      class="site-intro-video"
+      src="/whistle-intro.mp4"
+      preload="auto"
+      playsinline
+      muted
+    ></video>
+    <button id="site-intro-play" class="site-intro-play" type="button" hidden>
+      点击播放开场
+    </button>
+    <button id="site-intro-sound" class="site-intro-sound" type="button" aria-pressed="false">
+      🔊 开启声音
+    </button>
+  </div>
+)}
+
+<script>
+  (() => {
+    const intro = document.getElementById('site-intro');
+    if (!intro) return;
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('no_intro') === '1') return;
+    if (sessionStorage.getItem('whistle_intro_done') === '1') return;
+
+    type IntroVideoElement = {
+      paused: boolean;
+      muted: boolean;
+      volume: number;
+      play: () => Promise<void>;
+    };
+    const video = document.getElementById('site-intro-video') as (HTMLElement & IntroVideoElement) | null;
+    const playBtn = document.getElementById('site-intro-play');
+    const soundBtn = document.getElementById('site-intro-sound');
+    if (!video) return;
+
+    intro.classList.add('is-active');
+    document.documentElement.classList.add('intro-locked');
+
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      sessionStorage.setItem('whistle_intro_done', '1');
+      intro.classList.remove('is-active');
+      document.documentElement.classList.remove('intro-locked');
+      if (window.location.pathname !== '/' && window.location.pathname !== '/index.html') {
+        window.location.href = '/';
+      }
+    };
+
+    video.addEventListener('ended', finish);
+    video.addEventListener('error', finish);
+
+    const play = async () => {
+      try {
+        video.muted = false;
+        await video.play();
+      } catch {
+        try {
+          video.muted = true;
+          await video.play();
+        } catch {
+          if (playBtn) playBtn.hidden = false;
+        }
+      }
+    };
+    void play();
+
+    playBtn?.addEventListener('click', () => {
+      playBtn.hidden = true;
+      void play();
+    });
+
+    soundBtn?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      video.muted = false;
+      video.volume = 1;
+      soundBtn.setAttribute('aria-pressed', 'true');
+      soundBtn.textContent = '🔊 声音已开';
+      if (video.paused) void video.play();
+    });
+
+    intro.addEventListener('click', () => {
+      if (video.paused) void video.play();
+    });
+  })();
+</script>
