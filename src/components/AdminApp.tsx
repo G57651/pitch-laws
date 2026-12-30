@@ -1042,7 +1042,7 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
               rows={16}
               spellCheck={false}
               placeholder="该章节尚未保存过编辑，点击上方「载入原书内容」获取默认正文"
-              className="input mt-4 w-full resize-y font-mono text-[12.5px] leading-relaxed"
+              className="textarea mt-4 min-h-[60vh] w-full resize-y font-mono text-[12.5px] leading-relaxed"
             />
           )}
           {formError && <p className="mt-2 text-[12.5px] text-[#a3362d]">{formError}</p>}
