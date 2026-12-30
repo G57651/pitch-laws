@@ -851,6 +851,9 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
   const [preview, setPreview] = useState(false);
   const busy = actionKey !== null;
   const editorRef = useRef<HTMLElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const previewRef = useRef<HTMLDivElement | null>(null);
+  const pendingScroll = useRef<{ sectionId: string | null } | null>(null);
 
   const chapters = useMemo(() => {
     const all = modes.flatMap((group) =>
@@ -903,6 +906,83 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [editing]);
+
+  const togglePreview = () => {
+    if (!preview) {
+      const textarea = textareaRef.current;
+      const headings = collectLawHeadings(draftBody);
+      let sectionId: string | null = headings[0]?.id ?? null;
+      if (textarea && headings.length) {
+        if (textarea.scrollTop < 4) {
+          sectionId = null;
+        } else {
+          const ratio =
+            textarea.scrollHeight > textarea.clientHeight
+              ? textarea.scrollTop / (textarea.scrollHeight - textarea.clientHeight)
+              : 0;
+          const charOffset = ratio * draftBody.length;
+          let current = headings[0].id;
+          for (const heading of headings) {
+            if (heading.offset <= charOffset + 160) current = heading.id;
+            else break;
+          }
+          sectionId = current;
+        }
+      }
+      pendingScroll.current = { sectionId };
+      setPreview(true);
+      return;
+    }
+    let sectionId: string | null = null;
+    const container = previewRef.current;
+    if (container) {
+      const sections = Array.from(container.querySelectorAll<HTMLElement>('.law-section'));
+      for (const section of sections) {
+        if (section.getBoundingClientRect().top <= 160) sectionId = section.id;
+        else break;
+      }
+      if (!sectionId) {
+        const firstVisible = sections.find((section) => section.getBoundingClientRect().bottom > 160);
+        if (firstVisible) sectionId = firstVisible.id;
+      }
+    }
+    pendingScroll.current = { sectionId };
+    setPreview(false);
+  };
+
+  useEffect(() => {
+    const pending = pendingScroll.current;
+    if (!pending) return;
+    pendingScroll.current = null;
+    if (preview) {
+      const container = previewRef.current;
+      if (!container) return;
+      const sections = Array.from(container.querySelectorAll<HTMLElement>('.law-section'));
+      const target = pending.sectionId ? sections.find((section) => section.id === pending.sectionId) ?? null : null;
+      if (target) {
+        const top = target.getBoundingClientRect().top + window.scrollY - 96;
+        window.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
+      }
+      return;
+    }
+    const textarea = textareaRef.current;
+    if (textarea) {
+      const headings = collectLawHeadings(draftBody);
+      const heading = pending.sectionId ? headings.find((item) => item.id === pending.sectionId) : null;
+      if (heading && draftBody.length > 0) {
+        textarea.scrollTop = Math.max(0, (heading.offset / draftBody.length) * textarea.scrollHeight - 40);
+      } else {
+        textarea.scrollTop = 0;
+      }
+    }
+    const editor = editorRef.current;
+    if (editor) {
+      const rect = editor.getBoundingClientRect();
+      if (rect.top < 0 || rect.top > window.innerHeight - 200) {
+        editor.scrollIntoView({ behavior: 'instant', block: 'start' });
+      }
+    }
+  }, [preview, draftBody]);
 
   const save = async (restore: boolean) => {
     if (!editing) return;
@@ -1050,7 +1130,7 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
               <button
                 type="button"
                 className="btn btn-outline btn-sm"
-                onClick={() => setPreview((value) => !value)}
+                onClick={togglePreview}
                 disabled={!draftBody.trim()}
               >
                 {preview ? <EyeOff size={13} /> : <Eye size={13} />}
@@ -1084,6 +1164,7 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
               )}
               {previewData.html ? (
                 <div
+                  ref={previewRef}
                   className="law-article mt-3 rounded-xl border border-line bg-white p-5 sm:p-7"
                   onClick={(event) => {
                     const link = (event.target as HTMLElement | null)?.closest('a');
@@ -1100,6 +1181,7 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
             </div>
           ) : (
             <textarea
+              ref={textareaRef}
               value={draftBody}
               onChange={(event) => setDraftBody(event.target.value)}
               rows={16}
@@ -1112,7 +1194,7 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
 
           <div className="mt-4 flex flex-wrap items-center gap-2">
             {preview && (
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => setPreview(false)}>
+              <button type="button" className="btn btn-outline btn-sm" onClick={togglePreview}>
                 <EyeOff size={13} />
                 返回编辑
               </button>
@@ -1145,6 +1227,16 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
               查看章节页
             </a>
           </div>
+          {preview && (
+            <button
+              type="button"
+              onClick={togglePreview}
+              className="btn btn-primary btn-sm fixed bottom-6 right-6 z-40 shadow-lg"
+            >
+              <EyeOff size={13} />
+              返回编辑
+            </button>
+          )}
         </section>
       )}
     </div>
@@ -1154,6 +1246,17 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
 function findChapterLabel(modes: ModeChapters[], mode: LawMode, slug: string): string {
   const group = modes.find((item) => item.mode === mode);
   return group?.chapters.find((chapter) => chapter.slug === slug)?.title ?? slug;
+}
+
+function collectLawHeadings(markdown: string): Array<{ id: string; offset: number }> {
+  const headings: Array<{ id: string; offset: number }> = [];
+  let offset = 0;
+  for (const line of markdown.split('\n')) {
+    const match = /^##\s+(.+?)\s*\{#([\w-]+)\}\s*$/.exec(line);
+    if (match) headings.push({ id: match[2], offset });
+    offset += line.length + 1;
+  }
+  return headings;
 }
 
 let chapterSourceCache: Record<string, Record<string, { title: string; body: string }>> | null = null;
