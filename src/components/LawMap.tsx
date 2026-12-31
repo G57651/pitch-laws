@@ -25,8 +25,8 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
             <p className="eyebrow text-cream/55">Competition Rules Index · 竞赛规则索引</p>
             <p className="mt-1 text-[13px] font-medium text-cream/80">
               {mode === 'futsal'
-                ? '点击球场上的编号查看对应章节：从场地图标 14 开始理解 6 米罚球点'
-                : '点击球场上的编号查看对应章节：例如 11 越位、14 罚球点球'}
+                ? '点击球场上的编号查看对应章节与本章目录：从场地图标 14 开始理解 6 米罚球点'
+                : '点击球场上的编号查看对应章节与本章目录：例如 11 越位、14 罚球点球'}
             </p>
           </div>
           <span className="chip chip-on-dark !h-6">
@@ -42,8 +42,7 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
         {activeSpot && (
           <div
             key={`${mode}-${chapter.slug}`}
-            className="pitch-location anim-pop mx-1.5 mt-2 rounded-xl border px-4 py-3.5 sm:px-5 sm:py-4"
-            style={{ borderColor: `${accent}44` }}
+            className="pitch-location anim-pop mx-1.5 mt-4 border-t border-cream/12 px-1 pt-4"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -59,6 +58,32 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
             </div>
             <h3 className="cn-title mt-2 text-[22px] text-cream sm:text-[25px]">{chapter.title}</h3>
             <p className="mt-1.5 text-[14px] leading-relaxed text-cream/75">{chapter.summary}</p>
+
+            {chapter.sections.length > 0 && (
+              <div className="mt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                  <p className="eyebrow text-cream/50">本章目录 · {chapter.sections.length} 节</p>
+                  <span className="text-[11.5px] text-cream/40">点击小节直达原文位置</span>
+                </div>
+                <div className="lawmap-toc mt-2 grid gap-1 sm:grid-cols-2">
+                  {chapter.sections.map((section, index) => (
+                    <a
+                      href={chapterHref(mode, chapter.slug, section.id)}
+                      className="flex items-start gap-2.5 rounded-lg px-2.5 py-2 text-[13px] leading-snug text-cream/80 transition-colors hover:bg-cream/10 hover:text-cream"
+                    >
+                      <span
+                        className="mt-0.5 shrink-0 font-display text-[12px] font-bold tracking-[0.06em]"
+                        style={{ color: accent }}
+                      >
+                        {String(index + 1).padStart(2, '0')}
+                      </span>
+                      <span className="min-w-0">{section.title}</span>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap gap-1.5">
                 {chapter.tags.map((tag) => (

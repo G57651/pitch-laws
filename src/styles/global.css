@@ -694,8 +694,14 @@
     }
   }
   .pitch-location {
-    background: rgba(255, 255, 255, 0.04);
     animation: pitch-zone-in 0.22s ease-out both;
+  }
+  .lawmap-toc a {
+    border: 1px solid transparent;
+    overflow-wrap: anywhere;
+  }
+  .lawmap-toc a:hover {
+    border-color: rgba(255, 255, 255, 0.08);
   }
   .pitch-spot {
     cursor: pointer;
