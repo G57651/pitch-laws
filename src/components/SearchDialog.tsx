@@ -98,9 +98,6 @@ export default function SearchDialog() {
       if (heroInput) heroInput.value = '';
     };
     heroForm?.addEventListener('submit', heroSubmit);
-    heroInput?.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') event.preventDefault();
-    });
     window.addEventListener('keydown', keyHandler);
     return () => {
       window.removeEventListener('pitchlaws:open-search', openHandler);
