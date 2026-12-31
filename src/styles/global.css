@@ -744,11 +744,13 @@
   .lawmap-detail {
     border-top: 1px solid rgba(244, 240, 228, 0.12);
     padding-top: 1rem;
+    margin-inline: 0.25rem;
   }
   @media (min-width: 768px) {
     .lawmap-detail {
       border-top: 0;
       padding-top: 0;
+      margin-inline: 0;
       border-left: 1px solid rgba(244, 240, 228, 0.12);
       padding-left: 1.5rem;
     }

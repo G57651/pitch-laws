@@ -78,7 +78,7 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
                 </div>
                 <span className="text-[12px] text-cream/65">约 {chapter.readMinutes} 分钟读完</span>
               </div>
-              <h3 className="cn-title mt-2 text-[22px] text-cream sm:text-[25px]">{chapter.title}</h3>
+              <h2 className="cn-title mt-2 text-[22px] text-cream sm:text-[25px]">{chapter.title}</h2>
               <p className="mt-1.5 text-[14px] leading-relaxed text-cream/75">{chapter.summary}</p>
 
               {chapter.sections.length > 0 && (

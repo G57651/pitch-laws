@@ -95,7 +95,7 @@ export default function HeroPitch({ modes, compact = false }: { modes: ModeChapt
                 <span className="chip chip-on-dark !h-5 !text-[11px]">新规 {chapter.newRulesCount} 条</span>
               )}
             </div>
-            <h3 className={`mt-1.5 font-bold text-cream ${compact ? 'text-[16px]' : 'text-[19px]'}`}>{chapter.title}</h3>
+            <h2 className={`mt-1.5 font-bold text-cream ${compact ? 'text-[16px]' : 'text-[19px]'}`}>{chapter.title}</h2>
             <p className={`mt-1 line-clamp-2 max-w-xl leading-relaxed text-cream/70 ${compact ? 'text-[12px]' : 'text-[13px]'}`}>
               {chapter.summary}
             </p>
