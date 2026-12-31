@@ -843,7 +843,7 @@ function NotesInner({ modes }: { modes: ModeChapters[] }) {
                           {timeAgo(note.updatedAt)}更新
                         </span>
                         {note.tags.slice(0, 3).map((tag) => (
-                          <span key={tag} className="text-[#6f8077]">
+                          <span key={tag} className="text-muted">
                             #{tag}
                           </span>
                         ))}

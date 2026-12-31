@@ -788,7 +788,7 @@ function DiscussionsInner({ modes }: { modes: ModeChapters[] }) {
                       {chapterLabel(modes, thread.lawMode, thread.chapterSlug)}
                     </span>
                     {thread.tags.slice(0, 2).map((tag) => (
-                      <span key={tag} className="text-[11.5px] text-[#6f8077]">
+                      <span key={tag} className="text-[11.5px] text-muted">
                         #{tag}
                       </span>
                     ))}
