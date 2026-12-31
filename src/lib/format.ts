@@ -82,8 +82,16 @@ export function excerpt(text: string, max = 140): string {
 
 export function safeNext(input: string | null): string {
   if (!input) return '';
-  if (!input.startsWith('/') || input.startsWith('//')) return '';
-  return input;
+  if (/[\u0000-\u001f\u007f]/.test(input)) return '';
+  if (!input.startsWith('/') || input.startsWith('//') || input.includes('\\')) return '';
+  try {
+    const base = 'https://lwas.invalid';
+    const resolved = new URL(input, base);
+    if (resolved.origin !== base) return '';
+    return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+  } catch {
+    return '';
+  }
 }
 
 export function errorMessage(error: unknown, fallback = '操作失败，请稍后重试'): string {
