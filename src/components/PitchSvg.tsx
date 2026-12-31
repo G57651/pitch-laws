@@ -41,6 +41,28 @@ export default function PitchSvg({
         className="pitch-svg"
         role="img"
         aria-label={isFutsal ? '五人制球场规则地图' : '十一人制足球场规则地图'}
+        onClick={
+          showSpots && onSelect
+            ? (event) => {
+                if ((event.target as Element).closest?.('.pitch-spot')) return;
+                const rect = event.currentTarget.getBoundingClientRect();
+                if (!rect.width || !rect.height) return;
+
+                let nearest: LawSpot | null = null;
+                let nearestDistance = 28;
+                for (const spot of activeSpots) {
+                  const spotX = rect.left + (spot.x / 680) * rect.width;
+                  const spotY = rect.top + (spot.y / 440) * rect.height;
+                  const distance = Math.hypot(event.clientX - spotX, event.clientY - spotY);
+                  if (distance < nearestDistance) {
+                    nearest = spot;
+                    nearestDistance = distance;
+                  }
+                }
+                if (nearest) onSelect(nearest.number);
+              }
+            : undefined
+        }
       >
         <defs>
           <clipPath id={`field-clip-${uid}`}>
@@ -152,6 +174,7 @@ export default function PitchSvg({
                   onFocus={() => onHover?.(spot.number)}
                 >
                   <title>{`第 ${spot.number} 章 ${spot.label}`}</title>
+                  {interactive && <circle r={compact ? '15' : '17'} className="pitch-spot-hit" />}
                   <circle r={compact ? '10.5' : '12.5'} className="pitch-spot-bg" />
                   <text className="pitch-spot-text" textAnchor="middle" dominantBaseline="central">
                     {spot.number}

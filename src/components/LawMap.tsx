@@ -51,7 +51,7 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
                     aria-label={`第 ${item.number} 章 ${item.title}`}
                     aria-pressed={active}
                     onClick={() => setSelected(item.number)}
-                    className={`h-7 w-7 rounded-lg font-display text-[15px] font-bold transition-colors ${
+                    className={`lawmap-num h-7 w-7 rounded-lg font-display text-[15px] font-bold transition-colors ${
                       active ? '' : 'bg-cream/10 text-cream/75 hover:bg-cream/20 hover:text-cream'
                     }`}
                     style={active ? { backgroundColor: accent, color: accentInk } : undefined}

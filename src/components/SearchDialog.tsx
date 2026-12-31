@@ -235,7 +235,7 @@ export default function SearchDialog() {
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={handleInputKeyDown}
             placeholder="搜索规则章节、条款关键词，如「越位 干扰」「累计犯规」"
-            className="h-9 min-w-0 flex-1 border-0 bg-transparent text-[15px] text-ink outline-none placeholder:text-[#93a096]"
+            className="h-9 min-w-0 flex-1 border-0 bg-transparent text-base text-ink outline-none placeholder:text-[#93a096] sm:text-[15px]"
             aria-label="搜索规则关键词"
             autoComplete="off"
             spellCheck={false}
