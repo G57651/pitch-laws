@@ -775,6 +775,10 @@
     .lawmap-grid {
       align-items: center;
     }
+    .lawmap-grid > .min-w-0,
+    .lawmap-grid > .lawmap-detail {
+      align-self: center;
+    }
     .lawmap-grid .pitch-3d-stage {
       padding-bottom: 10px;
     }
