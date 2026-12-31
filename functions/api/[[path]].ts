@@ -152,6 +152,7 @@ type JsonRecord = Record<string, unknown>;
 const SESSION_COOKIE = 'lwas_session';
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
 const ACCOUNT_RETENTION_DAYS = 90;
+const retentionByDatabase = new WeakMap<D1Database, number>();
 const CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const LAST_ACTIVE_TOUCH_MS = 15 * 60 * 1000;
 const PASSWORD_ITERATIONS = 50_000;
@@ -377,17 +378,21 @@ async function createSession(db: D1Database, request: Request, userId: string): 
   const token = base64Url(crypto.getRandomValues(new Uint8Array(32)));
   const now = new Date();
   const expires = new Date(now.getTime() + SESSION_SECONDS * 1000).toISOString();
-  await cleanupInactiveUsers(db).catch(() => undefined);
-  await db.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(now.toISOString()).run();
   await db
     .prepare('UPDATE users SET last_login_at = ? WHERE id = ?')
     .bind(now.toISOString(), userId)
     .run();
+  await cleanupInactiveUsers(db, { retentionDays: retentionDaysFor(db) }).catch(() => undefined);
+  await db.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(now.toISOString()).run();
   await db
     .prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
     .bind(await sha256(token), userId, expires, now.toISOString())
     .run();
   return sessionCookie(request, token, SESSION_SECONDS);
+}
+
+function retentionDaysFor(db: D1Database): number {
+  return retentionByDatabase.get(db) ?? ACCOUNT_RETENTION_DAYS;
 }
 
 async function currentViewer(db: D1Database, request: Request): Promise<UserRow | null> {
@@ -401,10 +406,10 @@ async function currentViewer(db: D1Database, request: Request): Promise<UserRow 
        WHERE s.token_hash = ? AND s.expires_at > ?
          AND (
            u.role = 'admin'
-           OR datetime(COALESCE(u.last_login_at, u.created_at)) > datetime('now', '-90 days')
+           OR datetime(COALESCE(u.last_login_at, u.created_at)) > datetime('now', ?)
          )`,
     )
-    .bind(hash, new Date().toISOString())
+    .bind(hash, new Date().toISOString(), `-${retentionDaysFor(db)} days`)
     .first<UserRow>();
   if (!row) {
     await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(hash).run().catch(() => undefined);
@@ -1635,14 +1640,13 @@ async function saveChapterOverride(
 /* 管理员：注册用户管理                                                  */
 /* ------------------------------------------------------------------ */
 
-const INACTIVE_DAYS = 90;
-
 async function adminUsers(env: Env, request: Request, url: URL): Promise<Response> {
   await requireAdmin(env.DB, request);
   const query = (url.searchParams.get('q') ?? '').trim().toLowerCase();
   const role = url.searchParams.get('role') ?? 'all';
   const inactiveOnly = url.searchParams.get('inactive') === '1';
-  const cutoff = new Date(Date.now() - INACTIVE_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const inactiveDays = retentionDaysFromEnv(env);
+  const cutoff = new Date(Date.now() - inactiveDays * 24 * 60 * 60 * 1000).toISOString();
   const rows = await all<AdminUserRow>(
     env.DB,
     `SELECT u.*,
@@ -1698,7 +1702,7 @@ async function adminUsers(env: Env, request: Request, url: URL): Promise<Respons
   return json({
     users,
     cutoff,
-    inactiveDays: INACTIVE_DAYS,
+    inactiveDays,
     summary: {
       users: Number(summaryRow?.users ?? 0),
       admins: Number(summaryRow?.admins ?? 0),
@@ -1773,6 +1777,7 @@ async function adminNoteAction(env: Env, request: Request, method: string, id: s
 
 async function route(request: Request, env: Env): Promise<Response> {
   if (!env.DB) fail(503, '云端数据库尚未绑定，请稍后重试');
+  retentionByDatabase.set(env.DB, retentionDaysFromEnv(env));
   await ensurePostsSchema(env.DB).catch(() => undefined);
   const url = new URL(request.url);
   const method = request.method.toUpperCase();

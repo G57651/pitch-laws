@@ -1,0 +1,155 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import { onRequest } from '../functions/api/[[path]].ts';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+class Statement {
+  constructor(db, sql) {
+    this.db = db;
+    this.sql = sql;
+    this.params = [];
+  }
+
+  bind(...params) {
+    this.params = params;
+    return this;
+  }
+
+  async first(column) {
+    const row = this.db.prepare(this.sql).get(...this.params);
+    if (!row) return null;
+    return column === undefined ? row : (row[column] ?? null);
+  }
+
+  async all() {
+    return { results: this.db.prepare(this.sql).all(...this.params), success: true };
+  }
+
+  async run() {
+    this.db.prepare(this.sql).run(...this.params);
+    return { success: true, results: [] };
+  }
+}
+
+class D1 {
+  constructor() {
+    this.db = new DatabaseSync(':memory:');
+    this.db.exec('PRAGMA foreign_keys = ON');
+    const migrations = path.join(root, 'migrations');
+    for (const file of readdirSync(migrations).filter((name) => name.endsWith('.sql')).sort()) {
+      this.db.exec(readFileSync(path.join(migrations, file), 'utf8'));
+    }
+  }
+
+  prepare(sql) {
+    return new Statement(this.db, sql);
+  }
+
+  async batch(statements) {
+    const results = [];
+    this.db.exec('BEGIN');
+    try {
+      for (const statement of statements) results.push(await statement.run());
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    return results;
+  }
+
+  exec(sql) {
+    this.db.exec(sql);
+  }
+
+  get(sql, ...params) {
+    return this.db.prepare(sql).get(...params);
+  }
+
+  run(sql, ...params) {
+    this.db.prepare(sql).run(...params);
+  }
+}
+
+function makeEnv(overrides = {}) {
+  return {
+    DB: new D1(),
+    ADMIN_USERNAME: 'admin',
+    ADMIN_PASSWORD: 'admin-secret-123',
+    ...overrides,
+  };
+}
+
+async function api(env, pathname, { method = 'GET', body, cookie } = {}) {
+  const headers = {};
+  if (body !== undefined) headers['content-type'] = 'application/json';
+  if (cookie) headers.cookie = cookie;
+  const request = new Request(`https://lwas.test${pathname}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return onRequest({ request, env });
+}
+
+function cookieFrom(response) {
+  return (response.headers.get('set-cookie') ?? '').split(';')[0];
+}
+
+async function register(env, username, password = 'secret123') {
+  const response = await api(env, '/api/auth/register', {
+    method: 'POST',
+    body: { username, password },
+  });
+  assert.equal(response.status, 201);
+  return (await response.json()).user;
+}
+
+test('a member returning after a long absence can still sign in and keeps the account', async () => {
+  const env = makeEnv();
+  const user = await register(env, 'returning');
+  env.DB.run(`UPDATE users SET last_login_at = datetime('now', '-120 days') WHERE id = ?`, user.id);
+  env.DB.run(`UPDATE app_meta SET value = datetime('now', '-2 days') WHERE key = 'inactive_cleanup_at'`);
+
+  const login = await api(env, '/api/auth/login', {
+    method: 'POST',
+    body: { username: 'returning', password: 'secret123' },
+  });
+  assert.equal(login.status, 200);
+
+  const me = await api(env, '/api/auth/me', { cookie: cookieFrom(login) });
+  assert.equal((await me.json()).user?.username, 'returning');
+  assert.ok(env.DB.get('SELECT id FROM users WHERE id = ?', user.id));
+});
+
+test('ACCOUNT_RETENTION_DAYS governs session expiry and admin inactive classification', async () => {
+  const env = makeEnv({ ACCOUNT_RETENTION_DAYS: '30' });
+  const user = await register(env, 'dormant');
+  const registeredCookie = cookieFrom(
+    await api(env, '/api/auth/login', {
+      method: 'POST',
+      body: { username: 'dormant', password: 'secret123' },
+    }),
+  );
+  env.DB.run(`UPDATE users SET last_login_at = datetime('now', '-45 days') WHERE id = ?`, user.id);
+
+  const me = await api(env, '/api/auth/me', { cookie: registeredCookie });
+  assert.equal((await me.json()).user, null);
+
+  const adminLogin = await api(env, '/api/auth/admin/login', {
+    method: 'POST',
+    body: { username: 'admin', password: 'admin-secret-123' },
+  });
+  assert.equal(adminLogin.status, 200);
+  const listing = await api(env, '/api/admin/users?inactive=1', { cookie: cookieFrom(adminLogin) });
+  const data = await listing.json();
+  assert.equal(data.inactiveDays, 30);
+  const age = Date.now() - Date.parse(data.cutoff);
+  assert.ok(Math.abs(age - 30 * 24 * 60 * 60 * 1000) < 5 * 60 * 1000);
+  assert.ok(data.users.some((item) => item.id === user.id));
+});
