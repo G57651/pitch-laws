@@ -41,11 +41,16 @@ function enhanceFigures(html: string, dims: Record<string, { width: number; heig
 }
 
 function enhanceTables(html: string): string {
-  return html.replace(/<table\b([^>]*)>/g, (_full: string, attributes: string) => {
+  const accessibleTables = html.replace(/<table\b([^>]*)>/g, (_full: string, attributes: string) => {
     let next = attributes;
     if (!/\btabindex=/.test(next)) next += ' tabindex="0"';
     if (!/\baria-label=/.test(next)) next += ' aria-label="规则表格"';
     return `<table${next}>`;
+  });
+  return accessibleTables.replace(/<th\b([^>]*)>\s*<\/th>/g, (_full: string, attributes: string) => {
+    let next = attributes;
+    if (!/\bscope=/.test(next)) next += ' scope="col"';
+    return `<th${next}><span class="sr-only">列标题</span></th>`;
   });
 }
 

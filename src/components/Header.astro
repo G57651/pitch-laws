@@ -7,7 +7,7 @@ const pathname = Astro.url.pathname;
 const navItems = getHeaderNav(pathname);
 ---
 
-<div class="microbar">
+<aside class="microbar" aria-label="站点版本信息">
   <div class="shell flex h-8 items-center justify-between gap-3">
     <div class="flex min-w-0 items-center gap-2">
       <span class="inline-flex items-center gap-1.5 font-medium text-cream/85">
@@ -21,7 +21,7 @@ const navItems = getHeaderNav(pathname);
       <a href="/laws/futsal/" class="hidden hover:opacity-80 sm:inline" style="color: var(--theme-accent)">五人制</a>
     </div>
   </div>
-</div>
+</aside>
 
 <header class="site-header on-dark">
   <div class="shell flex h-16 items-center justify-between gap-2">
