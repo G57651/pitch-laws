@@ -306,13 +306,14 @@ export default function SearchDialog() {
           )}
 
           {results.length > 0 && (
-            <ul role="listbox" aria-label="搜索结果" className="space-y-0.5">
+            <ul aria-label="搜索结果" className="space-y-0.5">
               {results.map((entry, position) => {
                 const active = position === activeIndex;
                 return (
-                  <li key={`${entry.mode}-${entry.chapterSlug}-${entry.sectionId ?? 'chapter'}`} role="option" aria-selected={active}>
+                  <li key={`${entry.mode}-${entry.chapterSlug}-${entry.sectionId ?? 'chapter'}`}>
                     <a
                       href={entry.href}
+                      aria-current={active ? 'true' : undefined}
                       className={`flex items-start gap-3 rounded-xl px-3 py-2.5 transition-colors ${
                         active ? 'bg-mist' : 'hover:bg-[#f5f7f2]'
                       }`}
@@ -324,7 +325,7 @@ export default function SearchDialog() {
                           entry.mode === 'futsal' ? 'bg-[#e3f4f1] text-[#0d5f55]' : 'bg-[#fdf3d2] text-[#735509]'
                         }`}
                       >
-                        <span className="text-[9.5px] font-semibold tracking-wider opacity-75">
+                        <span className="text-[9.5px] font-semibold tracking-wider">
                           {entry.mode === 'futsal' ? 'FUT' : 'LAW'}
                         </span>
                         <span className="text-[16px] font-bold">{String(entry.chapterNumber).padStart(2, '0')}</span>
