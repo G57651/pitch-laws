@@ -1498,8 +1498,23 @@
     touch-action: manipulation;
   }
 
+  .btn {
+    min-height: 44px;
+  }
+
   .btn-sm {
     height: 44px;
+  }
+
+  [role='tab'] {
+    min-height: 44px;
+  }
+
+  button.link-quiet {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding-inline: 0.35rem;
   }
 
   .lawmap-num {
@@ -1523,7 +1538,7 @@
   }
 
   .tag-btn {
-    height: 36px;
+    height: 44px;
     padding-inline: 0.85rem;
   }
 

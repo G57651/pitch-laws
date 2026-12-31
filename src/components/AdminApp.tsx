@@ -380,6 +380,7 @@ function DashboardTab({ onJump }: { onJump: (tab: AdminTab) => void }) {
   if (loading && !data) return <LoadingCard label="正在加载站点概览…" />;
   if (error && !data) return <ErrorCard message={error} onRetry={reload} />;
   const summary: AdminSummary | undefined = data?.summary;
+  const inactiveDays = data?.inactiveDays ?? 90;
   const openReports = (overview.data?.reports ?? []).filter((report) => report.status === 'open');
 
   return (
@@ -398,7 +399,7 @@ function DashboardTab({ onJump }: { onJump: (tab: AdminTab) => void }) {
         </h2>
         <dl className="mt-4 grid gap-3 sm:grid-cols-2">
           <div className="flex items-center justify-between gap-3 rounded-xl bg-[#f8faf5] px-3.5 py-2.5">
-            <dt className="text-muted">超过 90 天未登录</dt>
+            <dt className="text-muted">超过 {inactiveDays} 天未登录</dt>
             <dd className="font-display text-[17px] font-bold text-ink">{summary?.inactiveUsers ?? 0}</dd>
           </div>
           <div className="flex items-center justify-between gap-3 rounded-xl bg-[#f8faf5] px-3.5 py-2.5">
@@ -409,7 +410,7 @@ function DashboardTab({ onJump }: { onJump: (tab: AdminTab) => void }) {
           </div>
         </dl>
         <p className="mt-4 text-[12px] leading-relaxed text-muted">
-          普通账号连续 90 天未登录会被自动清理，管理员账号不参与清理。
+          普通账号连续 {inactiveDays} 天未登录会被自动清理，管理员账号不参与清理。
         </p>
       </section>
     </div>
@@ -1066,6 +1067,7 @@ function UsersTab({
   );
 
   const cutoff = data?.cutoff ? formatDate(data.cutoff) : '';
+  const inactiveDays = data?.inactiveDays ?? 90;
   const users = data?.users ?? [];
 
   const apply = () => setApplied({ query: query.trim(), role, inactive: inactiveOnly });
@@ -1081,7 +1083,7 @@ function UsersTab({
               <span className="font-display text-[15px] font-semibold text-grass">{users.length}</span>
             </h2>
             <p className="mt-1 text-[12.5px] leading-relaxed text-muted">
-              可查看每个账号的注册时间、最近登录与内容数量。超过 90 天未登录（{cutoff} 之前）的普通账号会自动清理。
+              可查看每个账号的注册时间、最近登录与内容数量。超过 {inactiveDays} 天未登录（{cutoff} 之前）的普通账号会自动清理。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -1094,7 +1096,7 @@ function UsersTab({
                 setApplied((prev) => ({ ...prev, inactive: next }));
               }}
             >
-              只看 90 天未登录
+              只看 {inactiveDays} 天未登录
             </button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={reload} disabled={loading}>
               <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
