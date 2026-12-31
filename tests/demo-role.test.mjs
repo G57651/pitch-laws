@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { loadNoteDraft, saveNoteDraft } from '../src/lib/note-draft.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -82,6 +83,10 @@ test('demo account deletion honors the blank password the dialog allows', async 
     assert.ok(user);
     const key = findDemoDbKey(storage);
     assert.ok(key);
+    saveNoteDraft(storage, user.id, {
+      draft: { title: '注销前未保存的笔记', body: '不应继续留在浏览器里' },
+      savedAt: '2027-01-01T00:00:00.000Z',
+    });
 
     await assert.rejects(() =>
       backend.deleteAccount({ confirmation: user.username, password: 'wrong-password' }),
@@ -93,6 +98,7 @@ test('demo account deletion honors the blank password the dialog allows', async 
     assert.equal(await backend.getSession(), null);
     const db = JSON.parse(storage.getItem(key));
     assert.equal(db.users.some((item) => item.id === user.id), false);
+    assert.equal(loadNoteDraft(storage, user.id), null, 'account deletion must clear its local draft');
   } finally {
     delete globalThis.window;
   }

@@ -36,6 +36,7 @@ import {
   type StoredThread,
 } from './demo-data';
 import { excerpt } from './format';
+import { clearNoteDraft } from './note-draft';
 import * as cloudflare from './backend-cloudflare';
 
 const SUPABASE_URL = (import.meta.env.PUBLIC_SUPABASE_URL ?? '').trim();
@@ -567,6 +568,7 @@ export async function deleteAccount(input: {
   }
   if (backendMode === 'cloudflare') {
     await cloudflare.deleteAccount({ confirmation: user.username, password: input.password ?? '' });
+    clearLocalNoteDraft(user.id);
     notifyCloudAuth(null);
     return;
   }
@@ -598,10 +600,20 @@ export async function deleteAccount(input: {
     );
     db.sessionUserId = null;
     writeDemoDB(db);
+    clearLocalNoteDraft(user.id);
     notifyDemoAuth(db);
     return;
   }
   throw new Error('当前后端暂不支持账号自助注销');
+}
+
+function clearLocalNoteDraft(userId: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    clearNoteDraft(window.localStorage, userId);
+  } catch {
+    /* 浏览器存储不可用时忽略，注销本身仍应完成 */
+  }
 }
 
 export async function updateProfile(patch: { displayName?: string; bio?: string }): Promise<AuthUser> {
