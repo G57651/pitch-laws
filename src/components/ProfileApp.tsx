@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -23,6 +23,7 @@ import type { ModeChapters, ProfileData } from '@/lib/types';
 import { deleteAccount, getAccountRetentionDays, getProfile, isDemoMode, signOut, updateProfile } from '@/lib/backend';
 import { chapterLabel } from '@/lib/chapters';
 import { errorMessage, excerpt, formatDate, timeAgo } from '@/lib/format';
+import { useDialogFocus } from '@/lib/use-dialog-focus';
 
 interface Notice {
   type: 'success' | 'error' | 'info';
@@ -50,6 +51,9 @@ function ProfileInner({ modes }: { modes: ModeChapters[] }) {
   const [deleteError, setDeleteError] = useState('');
   const [loginHref, setLoginHref] = useState('/login');
   const [retentionDays, setRetentionDays] = useState<number | null>(null);
+  const deleteDialogRef = useRef<HTMLElement>(null);
+  const deleteNameRef = useRef<HTMLInputElement>(null);
+  const deleteTriggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
@@ -158,15 +162,14 @@ function ProfileInner({ modes }: { modes: ModeChapters[] }) {
     if (!deleteOpen) return;
     const previous = document.documentElement.style.overflow;
     document.documentElement.style.overflow = 'hidden';
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !deleting) setDeleteOpen(false);
-    };
-    document.addEventListener('keydown', onKey);
     return () => {
       document.documentElement.style.overflow = previous;
-      document.removeEventListener('keydown', onKey);
     };
-  }, [deleteOpen, deleting]);
+  }, [deleteOpen]);
+
+  useDialogFocus(deleteOpen, deleteDialogRef, deleteNameRef, () => {
+    if (!deleting) setDeleteOpen(false);
+  }, deleteTriggerRef);
 
   const handleDeleteAccount = async (event: React.SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -542,6 +545,7 @@ function ProfileInner({ modes }: { modes: ModeChapters[] }) {
                   </p>
                 </div>
                 <button
+                  ref={deleteTriggerRef}
                   type="button"
                   className="btn btn-danger btn-sm"
                   onClick={() => {
@@ -568,9 +572,11 @@ function ProfileInner({ modes }: { modes: ModeChapters[] }) {
           }}
         >
           <section
+            ref={deleteDialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="delete-account-title"
+            tabIndex={-1}
             className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl sm:p-6"
           >
             <div className="flex items-start justify-between gap-3">
@@ -602,6 +608,7 @@ function ProfileInner({ modes }: { modes: ModeChapters[] }) {
                   <span className="label-note">@{user.username || user.displayName}</span>
                 </label>
                 <input
+                  ref={deleteNameRef}
                   id="delete-confirm-name"
                   type="text"
                   value={deleteConfirm}

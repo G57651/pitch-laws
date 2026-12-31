@@ -40,6 +40,7 @@ import {
 } from '@/lib/backend';
 import { chapterHref, chapterLabel, findChapter, guessLawMode } from '@/lib/chapters';
 import { errorMessage, excerpt, parseTags, timeAgo } from '@/lib/format';
+import { useDialogFocus } from '@/lib/use-dialog-focus';
 
 type Scope = 'all' | '11' | 'futsal' | 'general';
 
@@ -150,6 +151,17 @@ function DiscussionsInner({ modes }: { modes: ModeChapters[] }) {
   const detailRef = useRef<HTMLDivElement>(null);
   const initialHandled = useRef(false);
   const aliveRef = useRef(true);
+  const composerDialogRef = useRef<HTMLDivElement>(null);
+  const composerTitleRef = useRef<HTMLInputElement>(null);
+  const reportDialogRef = useRef<HTMLDivElement>(null);
+  const reportReasonRef = useRef<HTMLSelectElement>(null);
+
+  useDialogFocus(composerOpen, composerDialogRef, composerTitleRef, () => {
+    if (!submitting) setComposerOpen(false);
+  });
+  useDialogFocus(Boolean(reportTarget), reportDialogRef, reportReasonRef, () => {
+    if (!reportBusy) setReportTarget(null);
+  });
 
   useEffect(() => {
     aliveRef.current = true;
@@ -259,16 +271,8 @@ function DiscussionsInner({ modes }: { modes: ModeChapters[] }) {
     if (!composerOpen && !reportTarget) return;
     const previous = document.documentElement.style.overflow;
     document.documentElement.style.overflow = 'hidden';
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setComposerOpen(false);
-        setReportTarget(null);
-      }
-    };
-    document.addEventListener('keydown', onKey);
     return () => {
       document.documentElement.style.overflow = previous;
-      document.removeEventListener('keydown', onKey);
     };
   }, [composerOpen, reportTarget]);
 
@@ -1214,7 +1218,14 @@ function DiscussionsInner({ modes }: { modes: ModeChapters[] }) {
             if (event.target === event.currentTarget && !submitting) setComposerOpen(false);
           }}
         >
-          <div className="modal-panel anim-pop" role="dialog" aria-modal="true" aria-labelledby="composer-title">
+          <div
+            ref={composerDialogRef}
+            className="modal-panel anim-pop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="composer-title"
+            tabIndex={-1}
+          >
             <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4 sm:px-6">
               <div>
                 <p className="eyebrow text-grass">New Discussion</p>
@@ -1239,6 +1250,7 @@ function DiscussionsInner({ modes }: { modes: ModeChapters[] }) {
                   标题
                 </label>
                 <input
+                  ref={composerTitleRef}
                   id="thread-title"
                   type="text"
                   value={form.title}
@@ -1362,10 +1374,12 @@ function DiscussionsInner({ modes }: { modes: ModeChapters[] }) {
           }}
         >
           <div
+            ref={reportDialogRef}
             className="modal-panel anim-pop max-w-lg"
             role="dialog"
             aria-modal="true"
             aria-labelledby="report-title"
+            tabIndex={-1}
           >
             <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
               <div>
@@ -1397,6 +1411,7 @@ function DiscussionsInner({ modes }: { modes: ModeChapters[] }) {
                   举报原因
                 </label>
                 <select
+                  ref={reportReasonRef}
                   id="report-reason"
                   className="select"
                   value={reportReason}

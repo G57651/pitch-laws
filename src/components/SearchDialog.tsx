@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CornerDownRight, FileText, Search, X } from 'lucide-react';
 import type { SearchEntry } from '@/lib/types';
+import { useDialogFocus } from '@/lib/use-dialog-focus';
 
 let indexCache: SearchEntry[] | null = null;
 
@@ -43,12 +44,15 @@ export default function SearchDialog() {
   const [error, setError] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   const close = useCallback(() => {
     setOpen(false);
     setQuery('');
     setActiveIndex(0);
   }, []);
+
+  useDialogFocus(open, dialogRef, inputRef, close);
 
   useEffect(() => {
     const openHandler = () => setOpen(true);
@@ -112,16 +116,11 @@ export default function SearchDialog() {
     const previous = document.documentElement.style.overflow;
     document.documentElement.style.overflow = 'hidden';
     const timer = window.setTimeout(() => inputRef.current?.focus(), 30);
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close();
-    };
-    document.addEventListener('keydown', onKey);
     return () => {
       document.documentElement.style.overflow = previous;
       window.clearTimeout(timer);
-      document.removeEventListener('keydown', onKey);
     };
-  }, [open, close]);
+  }, [open]);
 
   useEffect(() => {
     if (!open || index) return;
@@ -215,10 +214,12 @@ export default function SearchDialog() {
       }}
     >
       <div
+        ref={dialogRef}
         className="modal-panel anim-pop overflow-hidden"
         role="dialog"
         aria-modal="true"
         aria-labelledby="search-dialog-title"
+        tabIndex={-1}
       >
         <h2 id="search-dialog-title" className="sr-only">
           搜索规则
