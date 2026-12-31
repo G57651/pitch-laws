@@ -126,6 +126,8 @@ const chapterOptions = Array.from({ length: 17 }, (_, index) => ({
 </BaseLayout>
 
 <script>
+  import { normalizeCompareChapter } from '@/lib/compare';
+
   const app = document.getElementById('compare-app');
   type CompareRow = { number: number; title: string; eleven: string; futsal: string };
   const rows: CompareRow[] = app ? JSON.parse(app.dataset.rows || '[]') : [];
@@ -183,6 +185,6 @@ const chapterOptions = Array.from({ length: 17 }, (_, index) => ({
   chapterSelect?.addEventListener('change', render);
   queryInput?.addEventListener('input', render);
   const params = new URLSearchParams(window.location.search);
-  if (params.get('chapter') && chapterSelect) chapterSelect.value = params.get('chapter')!;
+  if (chapterSelect) chapterSelect.value = normalizeCompareChapter(params.get('chapter'));
   render();
 </script>
