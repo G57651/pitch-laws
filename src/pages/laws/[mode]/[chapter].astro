@@ -305,11 +305,13 @@ const hubHref = `/laws/${mode}/`;
   const progressLabel = document.getElementById('toc-progress');
 
   let ticking = false;
+  let links: HTMLAnchorElement[] = [];
+  let sections: HTMLElement[] = [];
 
-  const bindProgress = () => {
-    const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('[data-toc-link]'));
+  const collectTargets = () => {
+    links = Array.from(document.querySelectorAll<HTMLAnchorElement>('[data-toc-link]'));
     const seen = new Set<string>();
-    const sections: HTMLElement[] = [];
+    sections = [];
     for (const link of links) {
       const href = link.getAttribute('href') ?? '';
       if (!href.startsWith('#') || seen.has(href)) continue;
@@ -319,43 +321,47 @@ const hubHref = `/laws/${mode}/`;
         sections.push(target);
       }
     }
-
-    const update = () => {
-      ticking = false;
-
-      if (article && bar) {
-        const rect = article.getBoundingClientRect();
-        const viewport = window.innerHeight;
-        const startOffset = viewport * 0.25;
-        const total = Math.max(rect.height - viewport * 0.6, 1);
-        const scrolled = Math.min(Math.max(startOffset - rect.top, 0), total);
-        const pct = Math.round((scrolled / total) * 100);
-        bar.style.width = `${pct}%`;
-        if (progressLabel) progressLabel.textContent = `${pct}%`;
-      }
-
-      let activeHref: string | null = sections.length ? `#${sections[0].id}` : null;
-      for (const section of sections) {
-        if (section.getBoundingClientRect().top <= 150) activeHref = `#${section.id}`;
-        else break;
-      }
-      for (const link of links) {
-        link.classList.toggle('is-active', link.getAttribute('href') === activeHref);
-      }
-    };
-
-    const onScroll = () => {
-      if (!ticking) {
-        ticking = true;
-        window.requestAnimationFrame(update);
-      }
-    };
-
-    update();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', onScroll, { passive: true });
   };
 
-  bindProgress();
-  if (article) void applyChapterOverride(article).then(() => bindProgress());
+  const update = () => {
+    ticking = false;
+
+    if (article && bar) {
+      const rect = article.getBoundingClientRect();
+      const viewport = window.innerHeight;
+      const startOffset = viewport * 0.25;
+      const total = Math.max(rect.height - viewport * 0.6, 1);
+      const scrolled = Math.min(Math.max(startOffset - rect.top, 0), total);
+      const pct = Math.round((scrolled / total) * 100);
+      bar.style.width = `${pct}%`;
+      if (progressLabel) progressLabel.textContent = `${pct}%`;
+    }
+
+    let activeHref: string | null = sections.length ? `#${sections[0].id}` : null;
+    for (const section of sections) {
+      if (section.getBoundingClientRect().top <= 150) activeHref = `#${section.id}`;
+      else break;
+    }
+    for (const link of links) {
+      link.classList.toggle('is-active', link.getAttribute('href') === activeHref);
+    }
+  };
+
+  const onScroll = () => {
+    if (!ticking) {
+      ticking = true;
+      window.requestAnimationFrame(update);
+    }
+  };
+
+  collectTargets();
+  update();
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', onScroll, { passive: true });
+  if (article) {
+    void applyChapterOverride(article).then(() => {
+      collectTargets();
+      update();
+    });
+  }
 </script>
