@@ -83,3 +83,30 @@ test('saving an edited chapter keeps the section heading free of the displayed L
 
   assert.equal(serializeLawEditor(rootNode), '## 1. 程序 {#11-c16-s01}\n\n开球程序说明。');
 });
+
+test('saving a scroll-wrapped table keeps it as a Markdown table', async () => {
+  const { serializeLawEditor } = await loadLawEditor();
+  const table = new ElementNode('table', {}, [
+    new ElementNode('tr', {}, [
+      new ElementNode('th', {}, [new TextNode('项目')]),
+      new ElementNode('th', {}, [new TextNode('说明')]),
+    ]),
+    new ElementNode('tr', {}, [
+      new ElementNode('td', {}, [new TextNode('犯规')]),
+      new ElementNode('td', {}, [new TextNode('示例')]),
+    ]),
+  ]);
+  const rootNode = new ElementNode('div', {}, [
+    new ElementNode('section', { class: 'law-section', id: '11-c12-s01' }, [
+      new ElementNode('h2', { class: 'law-h2', id: 'h-11-c12-s01' }, [new TextNode('1. 表格')]),
+      new ElementNode('div', { class: 'law-section-body' }, [
+        new ElementNode('div', { class: 'law-table-scroll' }, [table]),
+      ]),
+    ]),
+  ]);
+
+  assert.equal(
+    serializeLawEditor(rootNode),
+    '## 1. 表格 {#11-c12-s01}\n\n| 项目 | 说明 |\n| --- | --- |\n| 犯规 | 示例 |',
+  );
+});

@@ -1032,10 +1032,16 @@
     font-size: 13px;
     text-align: center;
   }
-  .law-article table {
-    width: 100%;
-    display: block;
+  .law-article .law-table-scroll {
+    position: relative;
+    max-width: 100%;
     overflow-x: auto;
+  }
+  .law-article table {
+    width: max-content;
+    min-width: 100%;
+    display: table;
+    overflow-x: visible;
     border-collapse: collapse;
     font-size: 14.5px;
     line-height: 1.7;

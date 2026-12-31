@@ -110,7 +110,12 @@ function serializeBlocks(container: Element): string {
     if (child.nodeType !== 1) continue;
     const element = child as HTMLElement;
     const tag = element.tagName;
-    if (tag === 'P' || tag === 'DIV') {
+    if (tag === 'DIV' && element.classList.contains('law-table-scroll')) {
+      flush();
+      const table = directChild(element, (child) => child.tagName === 'TABLE');
+      const markdown = table ? serializeTable(table) : '';
+      if (markdown) parts.push(markdown);
+    } else if (tag === 'P' || tag === 'DIV') {
       flush();
       const text = serializeInline(element).trim();
       if (text) parts.push(text);

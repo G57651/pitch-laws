@@ -41,17 +41,19 @@ function enhanceFigures(html: string, dims: Record<string, { width: number; heig
 }
 
 function enhanceTables(html: string): string {
-  const accessibleTables = html.replace(/<table\b([^>]*)>/g, (_full: string, attributes: string) => {
-    let next = attributes;
-    if (!/\btabindex=/.test(next)) next += ' tabindex="0"';
-    if (!/\baria-label=/.test(next)) next += ' aria-label="规则表格"';
-    return `<table${next}>`;
-  });
-  return accessibleTables.replace(/<th\b([^>]*)>\s*<\/th>/g, (_full: string, attributes: string) => {
+  const accessibleHeaders = html.replace(/<th\b([^>]*)>\s*<\/th>/g, (_full: string, attributes: string) => {
     let next = attributes;
     if (!/\bscope=/.test(next)) next += ' scope="col"';
     return `<th${next}><span class="sr-only">列标题</span></th>`;
   });
+  let tableIndex = 0;
+  return accessibleHeaders.replace(
+    /<table\b([^>]*)>([\s\S]*?)<\/table>/g,
+    (_full: string, attributes: string, body: string) => {
+      tableIndex += 1;
+      return `<div class="law-table-scroll" tabindex="0" role="region" aria-label="规则表格 ${tableIndex}"><table${attributes}>${body}</table></div>`;
+    },
+  );
 }
 
 export function renderLawMarkdown(

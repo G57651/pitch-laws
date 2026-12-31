@@ -90,6 +90,7 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
                   <div className={`lawmap-toc mt-2 grid gap-0.5${chapter.sections.length >= 10 ? ' lawmap-toc--dense' : ''}`}>
                     {chapter.sections.map((section, index) => (
                       <a
+                        key={section.id}
                         href={chapterHref(mode, chapter.slug, section.id)}
                         className="flex items-start gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] leading-snug text-cream/80 transition-colors hover:bg-cream/10 hover:text-cream"
                       >

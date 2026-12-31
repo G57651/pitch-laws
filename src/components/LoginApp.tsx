@@ -110,7 +110,7 @@ function LoginInner() {
     <div className="shell py-9 sm:py-12">
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_460px] lg:gap-8">
         {/* 左侧品牌区 */}
-        <section className="hero-bg mood-11 order-2 hidden overflow-hidden rounded-[28px] p-7 text-cream lg:order-1 lg:block lg:p-9">
+        <section className="hero-bg mood-11 order-2 hidden min-w-0 overflow-hidden rounded-[28px] p-7 text-cream lg:order-1 lg:block lg:p-9">
           <div className="relative">
             <p className="eyebrow text-card-yellow">Matchday Account</p>
             <h1 className="cn-title mt-3 max-w-lg text-[32px] leading-tight text-cream">
@@ -148,7 +148,7 @@ function LoginInner() {
         </section>
 
         {/* 右侧表单 */}
-        <section className="order-1 lg:order-2">
+        <section className="order-1 min-w-0 lg:order-2">
           <div className="card p-5 sm:p-7">
             <div className="flex items-start justify-between gap-3">
               <div>
