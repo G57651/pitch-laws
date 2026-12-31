@@ -1,0 +1,134 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import { getAllChapters } from '@/lib/laws';
+import { MODE_META, isLawMode } from '@/lib/chapters';
+import { ArrowLeftRight, ArrowRight, ChevronRight, Clock } from 'lucide-react';
+
+export function getStaticPaths() {
+  return [{ params: { mode: '11' } }, { params: { mode: 'futsal' } }];
+}
+
+const rawMode = Astro.params.mode;
+if (!isLawMode(rawMode)) throw new Error(`未知赛制：${rawMode}`);
+const mode = rawMode;
+const meta = MODE_META[mode];
+const isFutsal = mode === 'futsal';
+const chapters = getAllChapters(mode);
+const otherMode = isFutsal ? '11' : 'futsal';
+const newRuleCount = chapters.reduce((sum, chapter) => sum + chapter.newRules.length, 0);
+const totalMinutes = chapters.reduce((sum, chapter) => sum + chapter.readMinutes, 0);
+
+const pageTitle = `${meta.label}章节目录`;
+const pageDesc = `${meta.label} 2026/27 竞赛规则全部 ${chapters.length} 章目录：按原书章节顺序列出每章摘要、条款内容、插图与 2026/27 新规要点。`;
+---
+
+<BaseLayout title={pageTitle} description={pageDesc} mode={mode}>
+  <section class={`hero-bg mood-${mode} relative text-cream`} style="background-color: var(--mood-bg)">
+    <div class="shell relative py-9 sm:py-11">
+      <nav class="flex flex-wrap items-center gap-2 text-[12.5px] text-cream/55" aria-label="面包屑">
+        <a href="/" class="transition-colors hover:text-cream">首页</a>
+        <span aria-hidden="true">/</span>
+        <a href={`/laws/${mode}/`} class="transition-colors hover:text-cream">{meta.label}规则</a>
+        <span aria-hidden="true">/</span>
+        <span class="text-cream/85">章节目录</span>
+      </nav>
+
+      <div class="mt-6 grid items-end gap-7 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)]">
+        <div>
+          <p class="eyebrow text-cream/55">ALL CHAPTERS · {meta.english}</p>
+          <h1 class="cn-title mt-2.5 text-[32px] leading-tight text-cream sm:text-[42px]">
+            {meta.label} · {chapters.length} 章目录
+          </h1>
+          <p class="mt-4 max-w-2xl text-[15px] leading-relaxed text-cream/75">
+            每章包含原书条款全文、本章插图，以及涉及 2026/27 新规的专门标注。按章节目录顺序进入对应章节，或从第 1 章开始通读。
+          </p>
+          <div class="mt-5 flex flex-wrap gap-1.5">
+            <span class="chip chip-on-dark">共 {chapters.length} 章</span>
+            <span class="chip chip-on-dark">2026/27 新规 {newRuleCount} 条</span>
+            <span class="chip chip-on-dark">约 {totalMinutes} 分钟</span>
+          </div>
+          <div class="mt-6 flex flex-wrap gap-2.5">
+            <a href={`/laws/${mode}/${chapters[0]?.slug ?? ''}/`} class="btn btn-accent">
+              从第 1 章开始读
+              <ArrowRight size={16} />
+            </a>
+            <a href={`/laws/${mode}/`} class="btn btn-outline-light">
+              返回 {meta.label}规则
+            </a>
+            <a href={`/chapters/${otherMode}/`} class="btn btn-outline-light">
+              <ArrowLeftRight size={15} />
+              {MODE_META[otherMode].label}章节目录
+            </a>
+          </div>
+        </div>
+
+        <div class="rounded-2xl border border-cream/12 bg-black/20 p-5">
+          <p class="eyebrow text-cream/50">Chapter Overview</p>
+          <div class="mt-4 grid grid-cols-3 gap-3">
+            <div>
+              <p class="font-display text-[36px] font-bold leading-none text-cream">{chapters.length}</p>
+              <p class="mt-1.5 text-[12px] leading-snug text-cream/60">规则章节</p>
+            </div>
+            <div class="border-l border-cream/12 pl-3">
+              <p class="font-display text-[36px] font-bold leading-none text-cream">
+                {chapters.filter((chapter) => chapter.newRules.length > 0).length}
+              </p>
+              <p class="mt-1.5 text-[12px] leading-snug text-cream/60">含 2026/27 新规</p>
+            </div>
+            <div class="border-l border-cream/12 pl-3">
+              <p class="font-display text-[36px] font-bold leading-none text-cream">{totalMinutes}</p>
+              <p class="mt-1.5 text-[12px] leading-snug text-cream/60">分钟可读完</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="shell py-10 sm:py-12">
+    <div class="grid gap-3 sm:grid-cols-2">
+      {
+        chapters.map((chapter) => (
+          <a
+            href={`/laws/${mode}/${chapter.slug}/`}
+            class="card group flex gap-4 p-4 transition-all hover:border-grass/50 hover:shadow-[0_14px_34px_-22px_rgba(11,61,46,0.5)] sm:p-5"
+          >
+            <span
+              class={`flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl font-display leading-none ${
+                isFutsal ? 'bg-[#e3f4f1] text-[#0d5f55]' : 'bg-[#fdf3d2] text-[#735509]'
+              }`}
+            >
+              <span class="text-[9.5px] font-semibold tracking-[0.12em] opacity-70">LAW</span>
+              <span class="mt-0.5 text-[21px] font-bold">{String(chapter.number).padStart(2, '0')}</span>
+            </span>
+            <span class="min-w-0 flex-1">
+              <span class="flex flex-wrap items-center gap-2">
+                <span class="text-[16px] font-bold leading-snug text-ink transition-colors group-hover:text-grass">
+                  {chapter.title}
+                </span>
+                {chapter.newRules.length > 0 && (
+                  <span class="chip chip-yellow !h-5 !text-[11px]">新规 {chapter.newRules.length}</span>
+                )}
+              </span>
+              <span class="mt-1.5 line-clamp-2 block text-[13px] leading-relaxed text-muted">{chapter.summary}</span>
+              <span class="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-muted">
+                <span class="inline-flex items-center gap-1">
+                  <Clock size={12} />
+                  {chapter.readMinutes} 分钟
+                </span>
+                {chapter.toc.map((item) => (
+                  <span class="hidden text-[#819087] lg:inline">· {item.title}</span>
+                ))}
+              </span>
+            </span>
+            <ChevronRight
+              size={17}
+              className="mt-1 shrink-0 text-[#b3bfb5] transition-transform group-hover:translate-x-0.5 group-hover:text-grass"
+              aria-hidden="true"
+            />
+          </a>
+        ))
+      }
+    </div>
+  </section>
+</BaseLayout>

@@ -4,7 +4,7 @@ import LawMap from '@/components/LawMap';
 import { getAllChapters, getChaptersForClient } from '@/lib/laws';
 import { MODE_META, isLawMode } from '@/lib/chapters';
 import { getFigureCount } from '@/lib/figures';
-import { ArrowLeftRight, ArrowRight, BookOpen, ChevronRight, Clock, Images } from 'lucide-react';
+import { ArrowLeftRight, ArrowRight, BookOpen, Images } from 'lucide-react';
 
 export function getStaticPaths() {
   return [{ params: { mode: '11' } }, { params: { mode: 'futsal' } }];
@@ -69,7 +69,7 @@ const figureCount = getFigureCount(mode);
               <BookOpen size={16} />
               打开球场规则图
             </a>
-            <a href="#chapters" class="btn btn-outline-light">
+            <a href={`/chapters/${mode}/`} class="btn btn-outline-light">
               竞赛规则目录
             </a>
             <a href={`/laws/${otherMode}/`} class="btn btn-outline-light">
@@ -110,69 +110,6 @@ const figureCount = getFigureCount(mode);
 
   <section id="law-map" class="shell scroll-mt-header py-10 sm:py-12">
     <LawMap client:load modes={modes} mode={mode} />
-  </section>
-
-  <section id="chapters" class="scroll-mt-header bg-[#f5f6f0] py-12 sm:py-14">
-    <div class="shell">
-      <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p class="eyebrow text-grass">All Chapters</p>
-          <h2 class="cn-title mt-2 text-2xl text-ink sm:text-[28px]">{meta.label} · 17 章目录</h2>
-          <p class="mt-2 text-sm text-muted">
-            每章包含原书条款全文、本章插图，以及涉及 2026/27 新规的专门标注。
-          </p>
-        </div>
-        <a href={`/laws/${mode}/${chapters[0]?.slug ?? ''}/`} class="btn btn-outline btn-sm">
-          从第 1 章开始读
-          <ArrowRight size={14} />
-        </a>
-      </div>
-
-      <div class="grid gap-3 sm:grid-cols-2">
-        {
-          chapters.map((chapter) => (
-            <a
-              href={`/laws/${mode}/${chapter.slug}/`}
-              class="card group flex gap-4 p-4 transition-all hover:border-grass/50 hover:shadow-[0_14px_34px_-22px_rgba(11,61,46,0.5)] sm:p-5"
-            >
-              <span
-                class={`flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl font-display leading-none ${
-                  isFutsal ? 'bg-[#e3f4f1] text-[#0d5f55]' : 'bg-[#fdf3d2] text-[#735509]'
-                }`}
-              >
-                <span class="text-[9.5px] font-semibold tracking-[0.12em] opacity-70">LAW</span>
-                <span class="mt-0.5 text-[21px] font-bold">{String(chapter.number).padStart(2, '0')}</span>
-              </span>
-              <span class="min-w-0 flex-1">
-                <span class="flex flex-wrap items-center gap-2">
-                  <span class="text-[16px] font-bold leading-snug text-ink transition-colors group-hover:text-grass">
-                    {chapter.title}
-                  </span>
-                  {chapter.newRules.length > 0 && (
-                    <span class="chip chip-yellow !h-5 !text-[11px]">新规 {chapter.newRules.length}</span>
-                  )}
-                </span>
-                <span class="mt-1.5 line-clamp-2 block text-[13px] leading-relaxed text-muted">{chapter.summary}</span>
-                <span class="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-muted">
-                  <span class="inline-flex items-center gap-1">
-                    <Clock size={12} />
-                    {chapter.readMinutes} 分钟
-                  </span>
-                  {chapter.toc.map((item) => (
-                    <span class="hidden text-[#819087] lg:inline">· {item.title}</span>
-                  ))}
-                </span>
-              </span>
-              <ChevronRight
-                size={17}
-                className="mt-1 shrink-0 text-[#b3bfb5] transition-transform group-hover:translate-x-0.5 group-hover:text-grass"
-                aria-hidden="true"
-              />
-            </a>
-          ))
-        }
-      </div>
-    </div>
   </section>
 
   <section class="shell py-12 sm:py-14">
