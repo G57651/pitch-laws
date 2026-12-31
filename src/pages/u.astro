@@ -3,7 +3,7 @@ import BaseLayout from '@/layouts/BaseLayout.astro';
 import ProfileApp from '@/components/ProfileApp';
 import { getChaptersForClient } from '@/lib/laws';
 
-const modes = getChaptersForClient();
+const modes = getChaptersForClient(false);
 ---
 
 <BaseLayout

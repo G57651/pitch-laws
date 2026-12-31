@@ -25,8 +25,27 @@ export function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-export function renderLawMarkdown(md: string): string {
-  return marked.parse(md, { gfm: true, breaks: false, async: false }) as string;
+function enhanceFigures(html: string, dims: Record<string, { width: number; height: number }>): string {
+  return html.replace(/<img\s+([^>]+)>/g, (_full: string, attrs: string) => {
+    const srcMatch = /src="([^"]+)"/.exec(attrs);
+    const dim = srcMatch ? dims[srcMatch[1]] : null;
+    let next = attrs;
+    if (!next.includes('loading=')) next += ' loading="lazy"';
+    if (!next.includes('decoding=')) next += ' decoding="async"';
+    if (dim) {
+      if (!next.includes('width=')) next += ` width="${dim.width}"`;
+      if (!next.includes('height=')) next += ` height="${dim.height}"`;
+    }
+    return `<img ${next}>`;
+  });
+}
+
+export function renderLawMarkdown(
+  md: string,
+  dims: Record<string, { width: number; height: number }> = {},
+): string {
+  const html = marked.parse(md, { gfm: true, breaks: false, async: false }) as string;
+  return enhanceFigures(html, dims);
 }
 
 export interface RawSection {
@@ -69,18 +88,19 @@ export function renderLawSections(
   mode: LawMode,
   slug: string,
   bookPages: number[] = [],
+  dims: Record<string, { width: number; height: number }> = {},
 ): { html: string; toc: LawTocItem[]; plain: string } {
   const parts: string[] = [];
   const plainParts: string[] = [];
 
   if (intro) {
-    const introHtml = renderLawMarkdown(intro);
+    const introHtml = renderLawMarkdown(intro, dims);
     parts.push(`<div class="law-intro">${introHtml}</div>`);
     plainParts.push(htmlToText(introHtml));
   }
 
   for (const section of sections) {
-    const inner = renderLawMarkdown(section.markdown);
+    const inner = renderLawMarkdown(section.markdown, dims);
     const safeId = section.id.replace(/[^\w-]/g, '');
     const title = escapeHtml(section.title);
     const noteHref = `/notes?law=${mode}&chapter=${encodeURIComponent(slug)}&section=${encodeURIComponent(safeId)}`;

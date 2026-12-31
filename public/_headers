@@ -9,3 +9,9 @@
 
 /fonts/*
   Cache-Control: public, max-age=31536000, immutable
+
+/book/*
+  Cache-Control: public, max-age=2592000
+
+/whistle-intro.mp4
+  Cache-Control: public, max-age=2592000

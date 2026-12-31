@@ -10,6 +10,7 @@ import type {
   SearchEntry,
 } from './types';
 import { MODE_META } from './chapters';
+import { getFigureDims } from './figures';
 import { htmlToText, renderLawMarkdown, splitSections, renderLawSections } from './laws-render';
 
 const CONTENT_ROOT = path.join(process.cwd(), 'src', 'content', 'laws');
@@ -40,7 +41,7 @@ function loadAll(): ParsedChapter[] {
       const bookPages = Array.isArray(data.bookPages)
         ? data.bookPages.map(Number).filter((page): page is number => Number.isFinite(page))
         : [];
-      const { html, plain } = renderLawSections(intro, sections, mode, slug, bookPages);
+      const { html, plain } = renderLawSections(intro, sections, mode, slug, bookPages, getFigureDims());
 
       const full: LawChapterFull = {
         mode,
@@ -118,13 +119,15 @@ export function getChapterMetas(mode: LawMode): ChapterMeta[] {
     .map((c) => c.profiles.meta);
 }
 
-export function getChaptersForClient(): ModeChapters[] {
+export function getChaptersForClient(includeSections = true): ModeChapters[] {
   return (['11', 'futsal'] as LawMode[]).map((mode) => ({
     mode,
     label: MODE_META[mode].label,
     english: MODE_META[mode].english,
     tagline: MODE_META[mode].tagline,
-    chapters: getChapterMetas(mode),
+    chapters: getChapterMetas(mode).map((chapter) =>
+      includeSections ? chapter : { ...chapter, sections: [] },
+    ),
   }));
 }
 

@@ -20,6 +20,23 @@ interface Catalog {
 
 const catalog = (JSON.parse(raw) as { images: Catalog }).images;
 
+let dimsCache: Record<string, { width: number; height: number }> | null = null;
+
+export function getFigureDims(): Record<string, { width: number; height: number }> {
+  if (dimsCache) return dimsCache;
+  const dims: Record<string, { width: number; height: number }> = {};
+  for (const mode of ['11', 'futsal'] as LawMode[]) {
+    for (const list of Object.values(catalog[mode])) {
+      for (const figure of list) dims[figure.src] = { width: figure.width, height: figure.height };
+    }
+  }
+  const shared = catalog.figures;
+  const allShared = [...shared['11'], ...shared.futsal.signals, ...shared.futsal.positioning];
+  for (const figure of allShared) dims[figure.src] = { width: figure.width, height: figure.height };
+  dimsCache = dims;
+  return dims;
+}
+
 export function getChapterFigures(mode: LawMode, chapter: number): Figure[] {
   return catalog[mode][String(chapter)] ?? [];
 }

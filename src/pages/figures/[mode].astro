@@ -143,7 +143,7 @@ const otherMode = isFutsal ? '11' : 'futsal';
               {group.figures.map((figure) => (
                 <figure class="figure-card">
                   <a href={figure.src} target="_blank" rel="noopener noreferrer" class="figure-frame">
-                    <img src={figure.src} alt={figure.caption} width={figure.width} height={figure.height} loading="lazy" />
+                    <img src={figure.src} alt={figure.caption} width={figure.width} height={figure.height} loading="lazy" decoding="async" />
                   </a>
                   <figcaption class="figure-caption">
                     <span class="figure-title">{figure.caption}</span>
@@ -167,7 +167,7 @@ const otherMode = isFutsal ? '11' : 'futsal';
         {signalGroup.map((figure) => (
           <figure class="figure-card">
             <a href={figure.src} target="_blank" rel="noopener noreferrer" class="figure-frame">
-              <img src={figure.src} alt={figure.caption} width={figure.width} height={figure.height} loading="lazy" />
+              <img src={figure.src} alt={figure.caption} width={figure.width} height={figure.height} loading="lazy" decoding="async" />
             </a>
             <figcaption class="figure-caption">
               <span class="figure-title">{figure.caption}</span>
@@ -189,7 +189,7 @@ const otherMode = isFutsal ? '11' : 'futsal';
           {positioningGroup.map((figure) => (
             <figure class="figure-card">
               <a href={figure.src} target="_blank" rel="noopener noreferrer" class="figure-frame">
-                <img src={figure.src} alt={figure.caption} width={figure.width} height={figure.height} loading="lazy" />
+                <img src={figure.src} alt={figure.caption} width={figure.width} height={figure.height} loading="lazy" decoding="async" />
               </a>
               <figcaption class="figure-caption">
                 <span class="figure-title">{figure.caption}</span>

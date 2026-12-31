@@ -18,7 +18,7 @@ import {
   Users,
 } from 'lucide-react';
 
-const modes = getChaptersForClient();
+const modes = getChaptersForClient(false);
 const counts = getChapterCount();
 const chapter11 = modes.find((m) => m.mode === '11')!.chapters;
 const chaptersFutsal = modes.find((m) => m.mode === 'futsal')!.chapters;
