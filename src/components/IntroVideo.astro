@@ -16,8 +16,21 @@ const isAdminPage = pathname.startsWith('/admin');
     <button id="site-intro-play" class="site-intro-play" type="button" hidden>
       点击播放开场
     </button>
-    <button id="site-intro-sound" class="site-intro-sound" type="button" aria-pressed="false">
-      🔊 开启声音
+    <button id="site-intro-sound" class="site-intro-sound" type="button" aria-label="开启声音" aria-pressed="false">
+      <svg
+        viewBox="0 0 24 24"
+        class="site-intro-sound-icon"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M4 9.5v5h3.5L12.5 19V5L7.5 9.5H4Z"></path>
+        <path class="site-intro-sound-wave" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"></path>
+        <path class="site-intro-sound-mute" d="M16 9.5l4.5 5M20.5 9.5l-4.5 5"></path>
+      </svg>
     </button>
   </div>
 )}
@@ -61,14 +74,21 @@ const isAdminPage = pathname.startsWith('/admin');
     video.addEventListener('error', finish);
 
     const play = async () => {
+      const setSoundState = (on: boolean) => {
+        soundBtn?.setAttribute('aria-pressed', String(on));
+        soundBtn?.setAttribute('aria-label', on ? '关闭声音' : '开启声音');
+      };
       try {
         video.muted = false;
         await video.play();
+        setSoundState(true);
       } catch {
         try {
           video.muted = true;
           await video.play();
+          setSoundState(false);
         } catch {
+          setSoundState(false);
           if (playBtn) playBtn.hidden = false;
         }
       }
@@ -82,10 +102,11 @@ const isAdminPage = pathname.startsWith('/admin');
 
     soundBtn?.addEventListener('click', (event) => {
       event.stopPropagation();
-      video.muted = false;
+      const shouldUnmute = video.muted;
+      video.muted = !shouldUnmute;
       video.volume = 1;
-      soundBtn.setAttribute('aria-pressed', 'true');
-      soundBtn.textContent = '🔊 声音已开';
+      soundBtn.setAttribute('aria-pressed', String(shouldUnmute));
+      soundBtn.setAttribute('aria-label', shouldUnmute ? '关闭声音' : '开启声音');
       if (video.paused) void video.play();
     });
 
