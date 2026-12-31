@@ -88,3 +88,51 @@ test('a chapter with an admin override shows the admin-edited badge and status',
   assert.equal(tocCounts[0].textContent, '1');
   assert.equal(badge.isVisible(), true, 'badge should be visible after the override is applied');
 });
+
+test('toc links built from admin headings escape markup characters', async () => {
+  const { applyChapterOverride } = await loadChapterOverride();
+  const badge = createBadge();
+  const status = { textContent: '' };
+  const tocNavs = [{ innerHTML: '' }];
+  const article = {
+    attrs: { 'data-law-mode': '11', 'data-law-slug': 'offside' },
+    innerHTML: '',
+    getAttribute(name) {
+      return this.attrs[name] ?? null;
+    },
+  };
+  const previousDocument = globalThis.document;
+  const previousFetch = globalThis.fetch;
+  globalThis.document = {
+    querySelectorAll(selector) {
+      if (selector === '[data-law-toc]') return tocNavs;
+      return [];
+    },
+    getElementById(id) {
+      if (id === 'chapter-admin-edited') return badge;
+      if (id === 'chapter-content-status') return status;
+      return null;
+    },
+  };
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        chapter: {
+          mode: '11',
+          slug: 'offside',
+          body: '## 越位 <b>与</b> 干扰 & 利益 {#ov-x}\n\n正文。',
+          updatedAt: '2027-01-01T00:00:00.000Z',
+        },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  try {
+    await applyChapterOverride(article);
+  } finally {
+    globalThis.document = previousDocument;
+    globalThis.fetch = previousFetch;
+  }
+  const html = tocNavs[0].innerHTML;
+  assert.ok(html.includes('越位 &lt;b&gt;与&lt;/b&gt; 干扰 &amp; 利益'), html);
+  assert.ok(!html.includes('<b>'), 'raw markup must not leak into the toc nav');
+});

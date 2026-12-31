@@ -1,4 +1,4 @@
-import { splitSections, renderLawSections } from './laws-render';
+import { escapeHtml, splitSections, renderLawSections } from './laws-render';
 import type { LawMode } from './types';
 
 export interface ChapterOverrideShape {
@@ -34,7 +34,10 @@ export async function applyChapterOverride(article: HTMLElement): Promise<void> 
 
     for (const nav of document.querySelectorAll<HTMLElement>('[data-law-toc]')) {
       nav.innerHTML = toc
-        .map((item) => `<a href="#${item.id}" class="toc-link rounded-r-lg" data-toc-link>${item.title}</a>`)
+        .map(
+          (item) =>
+            `<a href="#${item.id}" class="toc-link rounded-r-lg" data-toc-link>${escapeHtml(item.title)}</a>`,
+        )
         .join('');
     }
     for (const node of document.querySelectorAll('[data-law-toc-count]')) {
