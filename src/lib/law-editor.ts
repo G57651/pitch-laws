@@ -13,6 +13,20 @@ function normalizeText(text: string): string {
   return text.replace(/\u00a0/g, ' ');
 }
 
+function headingText(node: Node): string {
+  if (node.nodeType === 3) return normalizeText(node.textContent ?? '');
+  if (node.nodeType !== 1) return '';
+  const element = node as Element;
+  if (
+    element.classList.contains('law-meta') ||
+    element.classList.contains('law-anchor') ||
+    element.classList.contains('law-note-link')
+  ) {
+    return '';
+  }
+  return Array.from(element.childNodes).map(headingText).join('');
+}
+
 /**
  * 后台章节编辑器的「所见即所得」HTML：与章节页/预览使用同一套渲染结果，
  * 只去掉锚点 # 与「记这一节」链接，并把小节标题还原成可直接编辑的文本。
@@ -167,7 +181,7 @@ export function serializeLawEditor(root: Element): string {
     if (element.tagName === 'SECTION' && element.classList.contains('law-section')) {
       const id = element.id || 'section';
       const heading = directChild(element, (child) => child.tagName === 'H2');
-      const title = normalizeText(heading?.textContent ?? '').replace(/\s+/g, ' ').trim() || id;
+      const title = (heading ? headingText(heading) : '').replace(/\s+/g, ' ').trim() || id;
       blocks.push(`## ${title} {#${id}}`);
       const body = directChild(element, (child) => child.classList.contains('law-section-body'));
       if (body) blocks.push(serializeBlocks(body));
