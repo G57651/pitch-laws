@@ -41,7 +41,10 @@ export async function applyChapterOverride(article: HTMLElement): Promise<void> 
       node.textContent = String(toc.length);
     }
     const badge = document.getElementById('chapter-admin-edited');
-    if (badge) badge.style.display = '';
+    if (badge) {
+      badge.classList.remove('hidden');
+      badge.style.display = '';
+    }
     const status = document.getElementById('chapter-content-status');
     if (status) status.textContent = '内容状态：后台编辑版';
   } catch {
