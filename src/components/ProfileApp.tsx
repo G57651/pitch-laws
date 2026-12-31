@@ -20,7 +20,7 @@ import {
 import { AuthProvider, useAuth } from './AuthProvider';
 import { Avatar, BackendBadge, DemoStrip, EmptyState, Spinner } from './ui';
 import type { ModeChapters, ProfileData } from '@/lib/types';
-import { deleteAccount, getProfile, isDemoMode, signOut, updateProfile } from '@/lib/backend';
+import { deleteAccount, getAccountRetentionDays, getProfile, isDemoMode, signOut, updateProfile } from '@/lib/backend';
 import { chapterLabel } from '@/lib/chapters';
 import { errorMessage, excerpt, formatDate, timeAgo } from '@/lib/format';
 
@@ -49,12 +49,26 @@ function ProfileInner({ modes }: { modes: ModeChapters[] }) {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const [loginHref, setLoginHref] = useState('/login');
+  const [retentionDays, setRetentionDays] = useState<number | null>(null);
 
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
     setParamId(sp.get('id'));
     setQueryReady(true);
     setLoginHref(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+  }, []);
+
+  useEffect(() => {
+    if (isDemoMode) return;
+    let alive = true;
+    getAccountRetentionDays()
+      .then((days) => {
+        if (alive) setRetentionDays(days);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -524,7 +538,7 @@ function ProfileInner({ modes }: { modes: ModeChapters[] }) {
                   </h2>
                   <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
                     注销后，你的个人资料、笔记、讨论、回复、点赞、举报记录与登录状态都会被永久清除，无法恢复。
-                    {!isDemoMode && ' 90 天未登录或未活跃使用的普通账号也会被系统自动清理。'}
+                    {!isDemoMode && retentionDays ? ` ${retentionDays} 天未登录或未活跃使用的普通账号也会被系统自动清理。` : ''}
                   </p>
                 </div>
                 <button

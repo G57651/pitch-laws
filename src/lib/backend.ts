@@ -551,6 +551,11 @@ export async function signOut(): Promise<void> {
   if (error) failSupabase(error, '退出登录失败，请稍后重试');
 }
 
+export async function getAccountRetentionDays(): Promise<number> {
+  if (backendMode === 'cloudflare') return cloudflare.getAccountRetentionDays();
+  return 90;
+}
+
 export async function deleteAccount(input: {
   confirmation: string;
   password?: string;

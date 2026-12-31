@@ -92,6 +92,12 @@ export async function signOut(): Promise<void> {
   await post<{ ok: true }>('/auth/logout', {});
 }
 
+export async function getAccountRetentionDays(): Promise<number> {
+  const data = await request<{ inactiveDays: number }>('/account/retention');
+  const days = Number(data?.inactiveDays);
+  return Number.isFinite(days) && days > 0 ? days : 90;
+}
+
 export async function deleteAccount(input: {
   confirmation: string;
   password?: string;
