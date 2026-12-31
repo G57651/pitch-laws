@@ -34,6 +34,7 @@ import {
 } from '@/lib/chapters';
 import { errorMessage, excerpt, parseTags, timeAgo } from '@/lib/format';
 import { clearNoteDraft, loadNoteDraft, saveNoteDraft } from '@/lib/note-draft';
+import { flushNoteEditorBeforeLeaving } from '@/lib/note-exit';
 
 interface DraftState {
   title: string;
@@ -137,6 +138,9 @@ function NotesInner({ modes }: { modes: ModeChapters[] }) {
   const initialHandled = useRef(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const aliveRef = useRef(true);
+  const savedNoteRef = useRef<Note | null>(null);
+  const myNotesRef = useRef<Note[]>(myNotes);
+  myNotesRef.current = myNotes;
 
   useEffect(() => {
     aliveRef.current = true;
@@ -197,31 +201,32 @@ function NotesInner({ modes }: { modes: ModeChapters[] }) {
   }, [authLoading, loading, user]);
 
   /* ---------- 保存（已存在笔记的自动保存） ---------- */
-  const saveExisting = useCallback(async () => {
+  const saveExisting = useCallback(async (): Promise<boolean> => {
     const id = editingIdRef.current;
-    if (!id) return;
+    if (!id) return true;
     const current = draftRef.current;
     const snapshot = JSON.stringify(current);
     if (snapshot === lastSavedRef.current) {
       setSaveState('saved');
-      return;
+      return true;
     }
     if (current.title.trim().length < 2) {
       setSaveError('标题至少需要 2 个字才能保存');
       setSaveState('unsaved');
-      return;
+      return false;
     }
     if (!current.body.trim()) {
       setSaveError('正文不能为空');
       setSaveState('unsaved');
-      return;
+      return false;
     }
     setSaveError('');
     setSaveState('saving');
     try {
       const saved = await updateNote(id, draftToInput(current));
-      if (!aliveRef.current) return;
+      if (!aliveRef.current) return true;
       lastSavedRef.current = snapshot;
+      savedNoteRef.current = saved;
       setMyNotes((prev) => {
         const next = prev.map((item) => (item.id === saved.id ? saved : item));
         if (!next.some((item) => item.id === saved.id)) next.unshift(saved);
@@ -241,10 +246,12 @@ function NotesInner({ modes }: { modes: ModeChapters[] }) {
       } else {
         setSaveState('unsaved');
       }
+      return true;
     } catch (err) {
-      if (!aliveRef.current) return;
+      if (!aliveRef.current) return false;
       setSaveError(errorMessage(err, '保存失败，请稍后重试'));
       setSaveState('error');
+      return false;
     }
   }, []);
 
@@ -334,10 +341,36 @@ function NotesInner({ modes }: { modes: ModeChapters[] }) {
     }
   };
 
-  const startNewNote = (prefill?: Partial<DraftState>) => {
+  const persistNewDraftNow = () => {
+    if (!user) return;
+    const current = draftRef.current;
+    const savedAt = new Date().toISOString();
+    try {
+      if (current.title.trim() || current.body.trim()) {
+        saveNoteDraft(window.localStorage, user.id, { draft: current, savedAt });
+        setPendingDraft({ draft: current, savedAt });
+      }
+    } catch {
+      /* 存储已满或不可用，忽略 */
+    }
+  };
+
+  const flushEditorBeforeLeaving = () =>
+    flushNoteEditorBeforeLeaving({
+      editingId: editingIdRef.current,
+      hasUnsavedChanges: editingIdRef.current
+        ? JSON.stringify(draftRef.current) !== lastSavedRef.current
+        : Boolean(draftRef.current.title.trim() || draftRef.current.body.trim()),
+      saveExisting,
+      persistNewDraft: persistNewDraftNow,
+    });
+
+  const startNewNote = async (prefill?: Partial<DraftState>) => {
+    if (editorOpen && !(await flushEditorBeforeLeaving())) return;
     setLoadNotice('');
     setReaderNote(null);
     setEditingId(null);
+    savedNoteRef.current = null;
     setEditorOpen(true);
     setPreviewMode(false);
     setSaveError('');
@@ -358,19 +391,25 @@ function NotesInner({ modes }: { modes: ModeChapters[] }) {
     scrollToPanel();
   };
 
-  const openReader = (note: Note, syncUrl = true) => {
+  const openReader = async (note: Note, syncUrl = true) => {
+    let target = note;
+    if (editorOpen) {
+      if (!(await flushEditorBeforeLeaving())) return;
+      if (savedNoteRef.current?.id === target.id) target = savedNoteRef.current;
+    }
     setLoadNotice('');
     setEditorOpen(false);
     setEditingId(null);
-    setReaderNote(note);
+    setReaderNote(target);
     setConfirmDelete(false);
-    if (syncUrl) replaceUrl(`/notes?id=${encodeURIComponent(note.id)}`);
+    if (syncUrl) replaceUrl(`/notes?id=${encodeURIComponent(target.id)}`);
     scrollToPanel();
   };
 
   const openEditor = (note: Note) => {
     setLoadNotice('');
     setReaderNote(null);
+    savedNoteRef.current = null;
     setEditingId(note.id);
     setEditorOpen(true);
     setPreviewMode(false);
@@ -384,9 +423,13 @@ function NotesInner({ modes }: { modes: ModeChapters[] }) {
     scrollToPanel();
   };
 
-  const closePanel = () => {
+  const closePanel = async () => {
+    if (editorOpen && !(await flushEditorBeforeLeaving())) return;
     if (editorOpen && editingId) {
-      const latest = myNotes.find((item) => item.id === editingId) ?? readerNote;
+      const latest =
+        (savedNoteRef.current?.id === editingId ? savedNoteRef.current : null) ??
+        myNotesRef.current.find((item) => item.id === editingId) ??
+        readerNote;
       setEditorOpen(false);
       setEditingId(null);
       if (latest) {
