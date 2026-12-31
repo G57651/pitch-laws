@@ -35,7 +35,7 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
           </span>
         </div>
 
-        <div className="grid gap-5 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:gap-6">
+        <div className="lawmap-grid grid gap-5 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:gap-6">
           <div className="min-w-0">
             <PitchStage>
               <PitchSvg mode={mode} selected={selected} onSelect={setSelected} onHover={setSelected} highlight />
@@ -87,7 +87,7 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
                     <p className="eyebrow text-cream/50">本章目录 · {chapter.sections.length} 节</p>
                     <span className="text-[11.5px] text-cream/40">点击小节直达原文位置</span>
                   </div>
-                  <div className="lawmap-toc mt-2 grid gap-1">
+                  <div className={`lawmap-toc mt-2 grid gap-0.5${chapter.sections.length >= 10 ? ' lawmap-toc--dense' : ''}`}>
                     {chapter.sections.map((section, index) => (
                       <a
                         href={chapterHref(mode, chapter.slug, section.id)}

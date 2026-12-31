@@ -760,6 +760,25 @@
   .lawmap-toc a:hover {
     border-color: rgba(255, 255, 255, 0.08);
   }
+  .lawmap-grid .pitch-3d-stage {
+    padding-bottom: 14px;
+  }
+  .lawmap-grid .pitch-spot-bg,
+  .lawmap-grid .pitch-spot-text {
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  .lawmap-grid .pitch-spot-text {
+    font-size: 16.5px;
+  }
+  @media (min-width: 768px) and (max-width: 1100px) {
+    .lawmap-grid {
+      align-items: center;
+    }
+    .lawmap-grid .pitch-3d-stage {
+      padding-bottom: 10px;
+    }
+  }
   .pitch-spot {
     cursor: pointer;
     outline: none;
@@ -1434,6 +1453,24 @@
 .pitch-spot-hit {
   fill: transparent;
   pointer-events: all;
+}
+
+@media (min-width: 768px) {
+  .lawmap-grid .lawmap-toc {
+    display: block;
+    column-gap: 0.75rem;
+  }
+
+  .lawmap-grid .lawmap-toc--dense {
+    column-count: 2;
+  }
+
+  .lawmap-grid .lawmap-toc--dense a {
+    break-inside: avoid;
+    margin-bottom: 0.3rem;
+    padding-block: 0.2rem;
+    line-height: 1.3;
+  }
 }
 
 @media (max-width: 640px) {
