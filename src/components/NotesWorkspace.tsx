@@ -33,8 +33,7 @@ import {
   guessLawMode,
 } from '@/lib/chapters';
 import { errorMessage, excerpt, parseTags, timeAgo } from '@/lib/format';
-
-const DRAFT_KEY = 'pitchlaws_new_note_draft_v1';
+import { clearNoteDraft, loadNoteDraft, saveNoteDraft } from '@/lib/note-draft';
 
 interface DraftState {
   title: string;
@@ -185,15 +184,15 @@ function NotesInner({ modes }: { modes: ModeChapters[] }) {
   /* ---------- 本地草稿检测 ---------- */
   useEffect(() => {
     if (authLoading || loading) return;
-    try {
-      const raw = window.localStorage.getItem(DRAFT_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as { draft?: DraftState; savedAt?: string };
-      if (parsed?.draft && (parsed.draft.title?.trim() || parsed.draft.body?.trim())) {
-        setPendingDraft({ draft: { ...EMPTY_DRAFT, ...parsed.draft }, savedAt: parsed.savedAt ?? '' });
-      }
-    } catch {
-      /* 草稿损坏，忽略 */
+    if (!user) {
+      setPendingDraft(null);
+      return;
+    }
+    const parsed = loadNoteDraft<DraftState>(window.localStorage, user.id);
+    if (parsed && (parsed.draft.title?.trim() || parsed.draft.body?.trim())) {
+      setPendingDraft({ draft: { ...EMPTY_DRAFT, ...parsed.draft }, savedAt: parsed.savedAt });
+    } else {
+      setPendingDraft(null);
     }
   }, [authLoading, loading, user]);
 
@@ -259,20 +258,20 @@ function NotesInner({ modes }: { modes: ModeChapters[] }) {
 
   /* ---------- 新笔记本地草稿 ---------- */
   useEffect(() => {
-    if (!editorOpen || editingId) return;
+    if (!user || !editorOpen || editingId) return;
     const timer = window.setTimeout(() => {
       try {
         if (draft.title.trim() || draft.body.trim()) {
-          window.localStorage.setItem(DRAFT_KEY, JSON.stringify({ draft, savedAt: new Date().toISOString() }));
+          saveNoteDraft(window.localStorage, user.id, { draft, savedAt: new Date().toISOString() });
         } else {
-          window.localStorage.removeItem(DRAFT_KEY);
+          clearNoteDraft(window.localStorage, user.id);
         }
       } catch {
         /* 存储已满或不可用，忽略 */
       }
     }, 700);
     return () => window.clearTimeout(timer);
-  }, [draft, editorOpen, editingId]);
+  }, [draft, editorOpen, editingId, user]);
 
   /* ---------- URL 参数处理 ---------- */
   useEffect(() => {
@@ -349,7 +348,7 @@ function NotesInner({ modes }: { modes: ModeChapters[] }) {
     setSaveState('idle');
     if (prefill) {
       try {
-        window.localStorage.removeItem(DRAFT_KEY);
+        if (user) clearNoteDraft(window.localStorage, user.id);
       } catch {
         /* ignore */
       }
@@ -435,7 +434,7 @@ function NotesInner({ modes }: { modes: ModeChapters[] }) {
         setPublicNotes((prev) => [created, ...prev].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
       }
       try {
-        window.localStorage.removeItem(DRAFT_KEY);
+        if (user) clearNoteDraft(window.localStorage, user.id);
       } catch {
         /* ignore */
       }
@@ -622,7 +621,7 @@ function NotesInner({ modes }: { modes: ModeChapters[] }) {
                   className="btn btn-outline btn-sm"
                   onClick={() => {
                     try {
-                      window.localStorage.removeItem(DRAFT_KEY);
+                      if (user) clearNoteDraft(window.localStorage, user.id);
                     } catch {
                       /* ignore */
                     }
