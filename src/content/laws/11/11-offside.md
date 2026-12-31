@@ -18,7 +18,7 @@ readMinutes: 3
 edition: 2026/27
 updatedAt: '2026-12-25'
 status: official
-officialUrl: 'https://www.theifab.com/laws/latest/offside/'
+officialUrl: 'https://downloads.theifab.com/downloads/laws-of-the-game-202627-double-pages?l=en'
 source: 2026/27 规则书（中文版）
 bookPages: [55, 57]
 ---

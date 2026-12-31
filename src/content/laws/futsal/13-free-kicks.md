@@ -27,7 +27,7 @@ readMinutes: 4
 edition: 2026/27
 updatedAt: '2026-12-25'
 status: official
-officialUrl: 'https://legal.fifa.com/en/legal/documents/'
+officialUrl: 'https://digitalhub.fifa.com/asset/86b95486-b7e6-40a2-816d-96f0d56e9b4f/Futsal-Laws-of-the-Game-2026-2027.pdf'
 source: FIFA 2026/27 中英对照（中文翻译）
 bookPages: [94, 104]
 ---
