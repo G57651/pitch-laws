@@ -574,7 +574,8 @@ export async function deleteAccount(input: {
     const db = await readDemoDB();
     const existing = db.users.find((u) => u.id === user.id);
     if (!existing) throw new Error('账号不存在，请重新登录');
-    if ((await hashPassword(existing.email, input.password ?? '')) !== existing.passwordHash) {
+    const password = input.password ?? '';
+    if (password && (await hashPassword(existing.email, password)) !== existing.passwordHash) {
       throw new Error('密码不正确，请确认后重试');
     }
     const commentIds = new Set(db.comments.filter((c) => c.userId === user.id).map((c) => c.id));

@@ -72,3 +72,28 @@ test('registering with an empty demo database never grants admin', async () => {
     delete globalThis.window;
   }
 });
+
+test('demo account deletion honors the blank password the dialog allows', async () => {
+  const storage = memoryStorage();
+  const backend = await loadDemoBackend(storage);
+  try {
+    const username = `dl_${Date.now().toString().slice(-8)}`;
+    const { user } = await backend.signUp(username, 'demo-delete-pass');
+    assert.ok(user);
+    const key = findDemoDbKey(storage);
+    assert.ok(key);
+
+    await assert.rejects(() =>
+      backend.deleteAccount({ confirmation: user.username, password: 'wrong-password' }),
+    );
+    assert.equal((await backend.getSession())?.id, user.id, 'wrong password must keep the session');
+
+    await backend.deleteAccount({ confirmation: user.username, password: '' });
+
+    assert.equal(await backend.getSession(), null);
+    const db = JSON.parse(storage.getItem(key));
+    assert.equal(db.users.some((item) => item.id === user.id), false);
+  } finally {
+    delete globalThis.window;
+  }
+});
