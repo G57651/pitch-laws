@@ -696,6 +696,18 @@
   .pitch-location {
     animation: pitch-zone-in 0.22s ease-out both;
   }
+  .lawmap-detail {
+    border-top: 1px solid rgba(244, 240, 228, 0.12);
+    padding-top: 1rem;
+  }
+  @media (min-width: 768px) {
+    .lawmap-detail {
+      border-top: 0;
+      padding-top: 0;
+      border-left: 1px solid rgba(244, 240, 228, 0.12);
+      padding-left: 1.5rem;
+    }
+  }
   .lawmap-toc a {
     border: 1px solid transparent;
     overflow-wrap: anywhere;

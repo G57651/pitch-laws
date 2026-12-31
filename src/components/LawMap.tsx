@@ -15,9 +15,9 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
   const activeSpot = group.chapters.find((item) => item.number === selected);
 
   return (
-    <div className="mx-auto max-w-[920px]">
+    <div className="mx-auto max-w-[1160px]">
       <div
-        className={`rounded-[24px] border border-cream/10 p-3 text-cream sm:p-4 mood-${mode}`}
+        className={`rounded-[24px] border border-cream/10 p-3 text-cream sm:p-4 sm:px-5 mood-${mode}`}
         style={{ backgroundColor: 'var(--mood-bg)' }}
       >
         <div className="flex flex-wrap items-center justify-between gap-2 px-1.5 pb-3 pt-1">
@@ -35,95 +35,96 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
           </span>
         </div>
 
-        <PitchStage>
-          <PitchSvg mode={mode} selected={selected} onSelect={setSelected} onHover={setSelected} highlight />
-        </PitchStage>
+        <div className="grid gap-5 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:gap-6">
+          <div className="min-w-0">
+            <PitchStage>
+              <PitchSvg mode={mode} selected={selected} onSelect={setSelected} onHover={setSelected} highlight />
+            </PitchStage>
 
-        {activeSpot && (
-          <div
-            key={`${mode}-${chapter.slug}`}
-            className="pitch-location anim-pop mx-1.5 mt-4 border-t border-cream/12 px-1 pt-4"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <Compass size={15} style={{ color: accent }} aria-hidden="true" />
-                <span className="eyebrow" style={{ color: accent }}>
-                  LAW {String(chapter.number).padStart(2, '0')} · {group.label}
-                </span>
-                {chapter.newRulesCount > 0 && (
-                  <span className="chip chip-on-dark !h-5 !text-[11px]">2026/27 新规 {chapter.newRulesCount} 条</span>
-                )}
-              </div>
-              <span className="text-[12px] text-cream/50">约 {chapter.readMinutes} 分钟读完</span>
+            <div className="flex flex-wrap gap-1.5 px-1 pb-1 pt-2" role="group" aria-label="按章节编号选择">
+              {group.chapters.map((item) => {
+                const active = item.number === selected;
+                return (
+                  <button
+                    key={item.slug}
+                    type="button"
+                    aria-label={`第 ${item.number} 章 ${item.title}`}
+                    aria-pressed={active}
+                    onClick={() => setSelected(item.number)}
+                    className={`h-7 w-7 rounded-lg font-display text-[15px] font-bold transition-colors ${
+                      active ? '' : 'bg-cream/10 text-cream/75 hover:bg-cream/20 hover:text-cream'
+                    }`}
+                    style={active ? { backgroundColor: accent, color: accentInk } : undefined}
+                  >
+                    {item.number}
+                  </button>
+                );
+              })}
             </div>
-            <h3 className="cn-title mt-2 text-[22px] text-cream sm:text-[25px]">{chapter.title}</h3>
-            <p className="mt-1.5 text-[14px] leading-relaxed text-cream/75">{chapter.summary}</p>
+            <p className="px-1 pb-1 pt-2 text-[11px] text-cream/45">示意图仅用于章节定位，非精确比例</p>
+          </div>
 
-            {chapter.sections.length > 0 && (
-              <div className="mt-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                  <p className="eyebrow text-cream/50">本章目录 · {chapter.sections.length} 节</p>
-                  <span className="text-[11.5px] text-cream/40">点击小节直达原文位置</span>
+          {activeSpot && (
+            <div key={`${mode}-${chapter.slug}`} className="lawmap-detail pitch-location anim-pop min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Compass size={15} style={{ color: accent }} aria-hidden="true" />
+                  <span className="eyebrow" style={{ color: accent }}>
+                    LAW {String(chapter.number).padStart(2, '0')} · {group.label}
+                  </span>
+                  {chapter.newRulesCount > 0 && (
+                    <span className="chip chip-on-dark !h-5 !text-[11px]">2026/27 新规 {chapter.newRulesCount} 条</span>
+                  )}
                 </div>
-                <div className="lawmap-toc mt-2 grid gap-1 sm:grid-cols-2">
-                  {chapter.sections.map((section, index) => (
-                    <a
-                      href={chapterHref(mode, chapter.slug, section.id)}
-                      className="flex items-start gap-2.5 rounded-lg px-2.5 py-2 text-[13px] leading-snug text-cream/80 transition-colors hover:bg-cream/10 hover:text-cream"
-                    >
-                      <span
-                        className="mt-0.5 shrink-0 font-display text-[12px] font-bold tracking-[0.06em]"
-                        style={{ color: accent }}
+                <span className="text-[12px] text-cream/50">约 {chapter.readMinutes} 分钟读完</span>
+              </div>
+              <h3 className="cn-title mt-2 text-[22px] text-cream sm:text-[25px]">{chapter.title}</h3>
+              <p className="mt-1.5 text-[14px] leading-relaxed text-cream/75">{chapter.summary}</p>
+
+              {chapter.sections.length > 0 && (
+                <div className="mt-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                    <p className="eyebrow text-cream/50">本章目录 · {chapter.sections.length} 节</p>
+                    <span className="text-[11.5px] text-cream/40">点击小节直达原文位置</span>
+                  </div>
+                  <div className="lawmap-toc mt-2 grid gap-1">
+                    {chapter.sections.map((section, index) => (
+                      <a
+                        href={chapterHref(mode, chapter.slug, section.id)}
+                        className="flex items-start gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] leading-snug text-cream/80 transition-colors hover:bg-cream/10 hover:text-cream"
                       >
-                        {String(index + 1).padStart(2, '0')}
-                      </span>
-                      <span className="min-w-0">{section.title}</span>
-                    </a>
+                        <span
+                          className="mt-0.5 shrink-0 font-display text-[12px] font-bold tracking-[0.06em]"
+                          style={{ color: accent }}
+                        >
+                          {String(index + 1).padStart(2, '0')}
+                        </span>
+                        <span className="min-w-0">{section.title}</span>
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {chapter.tags.map((tag) => (
+                    <span key={tag} className="chip chip-on-dark !h-6">
+                      {tag}
+                    </span>
                   ))}
                 </div>
+                <a
+                  href={chapterHref(mode, chapter.slug)}
+                  className={`btn btn-sm shrink-0 ${mode === 'futsal' ? 'btn-teal' : 'btn-accent'}`}
+                >
+                  阅读第 {chapter.number} 章
+                  <ArrowRight size={15} />
+                </a>
               </div>
-            )}
-
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap gap-1.5">
-                {chapter.tags.map((tag) => (
-                  <span key={tag} className="chip chip-on-dark !h-6">
-                    {tag}
-                  </span>
-                ))}
-              </div>
-              <a
-                href={chapterHref(mode, chapter.slug)}
-                className={`btn btn-sm shrink-0 ${mode === 'futsal' ? 'btn-teal' : 'btn-accent'}`}
-              >
-                阅读第 {chapter.number} 章
-                <ArrowRight size={15} />
-              </a>
             </div>
-          </div>
-        )}
-
-        <div className="flex flex-wrap gap-1.5 px-1 pb-1 pt-3" role="group" aria-label="按章节编号选择">
-          {group.chapters.map((item) => {
-            const active = item.number === selected;
-            return (
-              <button
-                key={item.slug}
-                type="button"
-                aria-label={`第 ${item.number} 章 ${item.title}`}
-                aria-pressed={active}
-                onClick={() => setSelected(item.number)}
-                className={`h-7 w-7 rounded-lg font-display text-[15px] font-bold transition-colors ${
-                  active ? '' : 'bg-cream/10 text-cream/75 hover:bg-cream/20 hover:text-cream'
-                }`}
-                style={active ? { backgroundColor: accent, color: accentInk } : undefined}
-              >
-                {item.number}
-              </button>
-            );
-          })}
+          )}
         </div>
-        <p className="px-1 pb-1 pt-2 text-[11px] text-cream/45">示意图仅用于章节定位，非精确比例</p>
       </div>
     </div>
   );
