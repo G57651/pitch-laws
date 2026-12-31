@@ -40,12 +40,21 @@ function enhanceFigures(html: string, dims: Record<string, { width: number; heig
   });
 }
 
+function enhanceTables(html: string): string {
+  return html.replace(/<table\b([^>]*)>/g, (_full: string, attributes: string) => {
+    let next = attributes;
+    if (!/\btabindex=/.test(next)) next += ' tabindex="0"';
+    if (!/\baria-label=/.test(next)) next += ' aria-label="规则表格"';
+    return `<table${next}>`;
+  });
+}
+
 export function renderLawMarkdown(
   md: string,
   dims: Record<string, { width: number; height: number }> = {},
 ): string {
   const html = marked.parse(md, { gfm: true, breaks: false, async: false }) as string;
-  return enhanceFigures(html, dims);
+  return enhanceTables(enhanceFigures(html, dims));
 }
 
 export interface RawSection {
