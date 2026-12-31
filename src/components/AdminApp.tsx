@@ -63,6 +63,12 @@ import {
 import { chapterLabel } from '@/lib/chapters';
 import { errorMessage, excerpt, formatDate, formatDateTime, timeAgo } from '@/lib/format';
 import { renderLawEditorHtml, serializeLawEditor } from '@/lib/law-editor';
+import {
+  initLawHistory,
+  pushLawHistory,
+  undoLawHistory,
+  type LawHistoryState,
+} from '@/lib/law-history';
 import { renderLawPreview } from '@/lib/markdown';
 import { DEMO_PASSWORD } from '@/lib/demo-data';
 
@@ -443,11 +449,24 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
   const editorBoxRef = useRef<HTMLDivElement | null>(null);
   const pendingEditorTarget = useRef<string | null>(null);
   const [editorRevision, setEditorRevision] = useState(0);
-  const historyRef = useRef<string[]>([]);
-  const historyIndexRef = useRef(-1);
-  const lastCommittedRef = useRef('');
+  const historyRef = useRef<LawHistoryState | null>(null);
   const commitTimerRef = useRef<number | null>(null);
   const [undoCount, setUndoCount] = useState(0);
+  const scopeOf = (target: { mode: LawMode; slug: string }) => `${target.mode}/${target.slug}`;
+  const cancelPendingCommit = () => {
+    if (commitTimerRef.current !== null) {
+      window.clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+    }
+  };
+  const commitNow = (scope: string, value: string) => {
+    const current = historyRef.current;
+    if (!current) return;
+    const next = pushLawHistory(current, value, scope);
+    if (next === current) return;
+    historyRef.current = next;
+    setUndoCount(next.index);
+  };
 
   const chapters = useMemo(() => {
     const all = modes.flatMap((group) =>
@@ -477,12 +496,11 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
   ) => {
     const saved = source === 'saved' ? overrideMap.get(`${chapter.mode}:${chapter.slug}`) : undefined;
     const body = saved?.body ?? (await fetchChapterMarkdown(chapter.mode, chapter.slug));
+    cancelPendingCommit();
     setEditing({ mode: chapter.mode, slug: chapter.slug });
     setDraftBody(body);
     setFormError('');
-    historyRef.current = [body];
-    historyIndexRef.current = 0;
-    lastCommittedRef.current = body;
+    historyRef.current = initLawHistory(`${chapter.mode}/${chapter.slug}`, body);
     setUndoCount(0);
     setEditorRevision((value) => value + 1);
   };
@@ -506,22 +524,20 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
   }, [editing]);
 
   const commitHistory = (next: string) => {
-    if (commitTimerRef.current !== null) window.clearTimeout(commitTimerRef.current);
+    if (!editing) return;
+    const scope = scopeOf(editing);
+    cancelPendingCommit();
     commitTimerRef.current = window.setTimeout(() => {
       commitTimerRef.current = null;
-      if (next === lastCommittedRef.current) return;
-      const history = historyRef.current.slice(0, historyIndexRef.current + 1);
-      history.push(next);
-      if (history.length > 80) history.shift();
-      historyRef.current = history;
-      historyIndexRef.current = history.length - 1;
-      lastCommittedRef.current = next;
-      setUndoCount(historyIndexRef.current);
+      commitNow(scope, next);
     }, 900);
   };
 
   useEffect(() => () => {
-    if (commitTimerRef.current !== null) window.clearTimeout(commitTimerRef.current);
+    if (commitTimerRef.current !== null) {
+      window.clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+    }
   }, []);
 
   useEffect(() => {
@@ -549,22 +565,17 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
   };
 
   const undoLastChange = () => {
-    if (commitTimerRef.current !== null) {
-      window.clearTimeout(commitTimerRef.current);
-      commitTimerRef.current = null;
-      historyRef.current = historyRef.current.slice(0, historyIndexRef.current + 1);
-      if (draftBody !== lastCommittedRef.current) {
-        historyRef.current.push(draftBody);
-        historyIndexRef.current = historyRef.current.length - 1;
-        lastCommittedRef.current = draftBody;
-      }
+    if (editing && commitTimerRef.current !== null) {
+      cancelPendingCommit();
+      commitNow(scopeOf(editing), draftBody);
     }
-    if (historyIndexRef.current <= 0) return;
-    historyIndexRef.current -= 1;
-    const previous = historyRef.current[historyIndexRef.current];
-    lastCommittedRef.current = previous;
-    setUndoCount(historyIndexRef.current);
-    setDraftBody(previous);
+    const current = historyRef.current;
+    if (!current) return;
+    const previous = undoLawHistory(current);
+    if (!previous) return;
+    historyRef.current = previous.state;
+    setUndoCount(previous.state.index);
+    setDraftBody(previous.value);
     setEditorRevision((value) => value + 1);
   };
 
@@ -600,12 +611,13 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
     }
     pendingEditorTarget.current = id;
     const next = `${draftBody.trimEnd()}\n\n## 新小节 {#${id}}\n\n在这里输入正文。`;
-    commitTimerRef.current = null;
-    historyRef.current = historyRef.current.slice(0, historyIndexRef.current + 1);
-    historyRef.current.push(next);
-    historyIndexRef.current = historyRef.current.length - 1;
-    lastCommittedRef.current = next;
-    setUndoCount(historyIndexRef.current);
+    if (editing) {
+      const scope = scopeOf(editing);
+      const hadPending = commitTimerRef.current !== null;
+      cancelPendingCommit();
+      if (hadPending) commitNow(scope, draftBody);
+      commitNow(scope, next);
+    }
     setDraftBody(next);
     setEditorRevision((value) => value + 1);
   };
@@ -641,11 +653,8 @@ function ChaptersTab({ runAction, actionKey, modes }: ChaptersTabProps) {
         }, '章节内容已保存，章节页将显示后台编辑版');
       }
       setEditing(null);
-      if (commitTimerRef.current !== null) window.clearTimeout(commitTimerRef.current);
-      commitTimerRef.current = null;
-      historyRef.current = [];
-      historyIndexRef.current = -1;
-      lastCommittedRef.current = '';
+      cancelPendingCommit();
+      historyRef.current = null;
       setUndoCount(0);
       void reload();
     } catch (err) {
