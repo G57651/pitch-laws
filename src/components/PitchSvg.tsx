@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import type { LawMode } from '@/lib/types';
 import { LAW_SPOTS, type LawSpot } from '@/data/law-map';
 
@@ -30,6 +30,9 @@ export default function PitchSvg({
   const activeSpots = spots ?? LAW_SPOTS[mode];
   const isFutsal = mode === 'futsal';
   const activeSpot = selected != null ? activeSpots.find((spot) => spot.number === selected) : undefined;
+  const svgRef = useRef<SVGSVGElement>(null);
+  const interactive = Boolean(showSpots && onSelect);
+  const focusNumber = activeSpot?.number ?? activeSpots[0]?.number;
 
   const zone =
     highlight && activeSpot ? { cx: activeSpot.x, cy: activeSpot.y, r: activeSpot.number === 8 ? 52 : 42 } : null;
@@ -37,9 +40,10 @@ export default function PitchSvg({
   return (
     <div className={`pitch-board ${className}`} data-mode={mode}>
       <svg
+        ref={svgRef}
         viewBox="0 0 680 440"
         className="pitch-svg"
-        role="img"
+        role={interactive ? 'group' : 'img'}
         aria-label={isFutsal ? '五人制球场规则地图' : '十一人制足球场规则地图'}
         onClick={
           showSpots && onSelect
@@ -49,7 +53,7 @@ export default function PitchSvg({
                 if (!rect.width || !rect.height) return;
 
                 let nearest: LawSpot | null = null;
-                let nearestDistance = 28;
+                let nearestDistance = window.matchMedia('(pointer: coarse)').matches ? 44 : 28;
                 for (const spot of activeSpots) {
                   const spotX = rect.left + (spot.x / 680) * rect.width;
                   const spotY = rect.top + (spot.y / 440) * rect.height;
@@ -149,13 +153,13 @@ export default function PitchSvg({
           <g>
             {activeSpots.map((spot) => {
               const active = selected === spot.number;
-              const interactive = Boolean(onSelect);
               return (
                 <g
                   key={spot.number}
+                  data-spot={spot.number}
                   className={`pitch-spot${active ? ' is-active' : ''}${interactive ? '' : ' is-static'}`}
                   transform={`translate(${spot.x} ${spot.y})`}
-                  tabIndex={interactive ? 0 : undefined}
+                  tabIndex={interactive ? (spot.number === focusNumber ? 0 : -1) : undefined}
                   role={interactive ? 'button' : undefined}
                   aria-label={interactive ? `第 ${spot.number} 章 ${spot.label}` : undefined}
                   aria-pressed={interactive ? active : undefined}
@@ -166,7 +170,23 @@ export default function PitchSvg({
                           if (event.key === 'Enter' || event.key === ' ') {
                             event.preventDefault();
                             onSelect?.(spot.number);
+                            return;
                           }
+                          const delta =
+                            event.key === 'ArrowRight' || event.key === 'ArrowDown'
+                              ? 1
+                              : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+                                ? -1
+                                : 0;
+                          if (!delta) return;
+                          event.preventDefault();
+                          const index = activeSpots.findIndex((item) => item.number === spot.number);
+                          const next = activeSpots[(index + delta + activeSpots.length) % activeSpots.length];
+                          if (!next) return;
+                          onSelect?.(next.number);
+                          window.requestAnimationFrame(() => {
+                            svgRef.current?.querySelector<SVGGElement>(`[data-spot="${next.number}"]`)?.focus();
+                          });
                         }
                       : undefined
                   }

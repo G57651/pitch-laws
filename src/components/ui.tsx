@@ -75,7 +75,7 @@ export function SectionHeading({
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div className="max-w-2xl">
-        <p className={`eyebrow mb-2 ${light ? 'text-cream/55' : 'text-grass'}`}>{eyebrow}</p>
+        <p className={`eyebrow mb-2 ${light ? 'text-cream/65' : 'text-grass'}`}>{eyebrow}</p>
         <h2 className={`cn-title text-2xl sm:text-[28px] ${light ? 'text-cream' : 'text-ink'}`}>{title}</h2>
         {desc && <p className={`mt-2 text-sm leading-relaxed ${light ? 'text-cream/70' : 'text-muted'}`}>{desc}</p>}
       </div>

@@ -501,7 +501,7 @@
   }
   .input::placeholder,
   .textarea::placeholder {
-    color: #94a199;
+    color: #5c6b62;
   }
   .input:focus,
   .textarea:focus,
@@ -1493,19 +1493,38 @@
   }
 
   .icon-btn {
-    width: 42px;
-    height: 42px;
+    width: 44px;
+    height: 44px;
     touch-action: manipulation;
   }
 
+  .btn-sm {
+    height: 44px;
+  }
+
   .lawmap-num {
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
     border-radius: 10px;
   }
 
   .lawmap-toc a {
-    padding-block: 0.55rem;
+    min-height: 44px;
+    align-items: center;
+    padding-block: 0.5rem;
+  }
+
+  .lawmap-toc a > span:first-child {
+    margin-top: 0;
+  }
+
+  .toc-link {
+    padding-block: 0.8rem;
+  }
+
+  .tag-btn {
+    height: 36px;
+    padding-inline: 0.85rem;
   }
 
   .pitch-spot-bg {

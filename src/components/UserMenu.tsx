@@ -34,7 +34,12 @@ function UserMenuInner() {
   }, [open]);
 
   if (loading) {
-    return <span className="skeleton inline-block h-9 w-9 rounded-full" aria-label="正在读取登录状态" />;
+    return (
+      <span className="btn btn-accent btn-sm pointer-events-none" role="status" aria-label="正在读取登录状态">
+        <User size={15} />
+        登录<span className="hidden sm:inline"> / 注册</span>
+      </span>
+    );
   }
 
   if (!user) {

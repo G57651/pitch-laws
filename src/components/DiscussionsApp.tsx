@@ -699,7 +699,7 @@ function DiscussionsInner({ modes }: { modes: ModeChapters[] }) {
                 {filterChapter
                   ? `${chapterFilter.mode === 'futsal' ? '五人制' : '十一人制'} · 第 ${filterChapter.number} 章 ${filterChapter.title}`
                   : chapterFilter.slug}
-                <button type="button" onClick={clearChapterFilter} aria-label="清除章节筛选" className="rounded-full hover:bg-white/70">
+                <button type="button" onClick={clearChapterFilter} aria-label="清除章节筛选" className="inline-flex h-6 w-6 items-center justify-center rounded-full hover:bg-white/70">
                   <X size={13} />
                 </button>
               </span>
@@ -707,7 +707,7 @@ function DiscussionsInner({ modes }: { modes: ModeChapters[] }) {
             {tagFilter && (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-mist px-3 py-1 font-medium text-forest">
                 #{tagFilter}
-                <button type="button" onClick={() => setTagFilter(null)} aria-label="清除标签筛选" className="rounded-full hover:bg-white/70">
+                <button type="button" onClick={() => setTagFilter(null)} aria-label="清除标签筛选" className="inline-flex h-6 w-6 items-center justify-center rounded-full hover:bg-white/70">
                   <X size={13} />
                 </button>
               </span>
@@ -831,28 +831,28 @@ function DiscussionsInner({ modes }: { modes: ModeChapters[] }) {
               </div>
               <ul className="mt-4 space-y-3 text-[13.5px] leading-relaxed text-[#3b4e44]">
                 <li className="flex gap-2.5">
-                  <span className="font-display text-[15px] font-bold text-grass">01</span>
+                  <span className="w-5 shrink-0 font-display text-[15px] font-bold text-grass">01</span>
                   <span>
                     <strong className="font-semibold text-ink">讲清场景：</strong>
                     十一人制还是五人制？球在哪里？谁先触球？有没有裁判鸣哨？
                   </span>
                 </li>
                 <li className="flex gap-2.5">
-                  <span className="font-display text-[15px] font-bold text-grass">02</span>
+                  <span className="w-5 shrink-0 font-display text-[15px] font-bold text-grass">02</span>
                   <span>
                     <strong className="font-semibold text-ink">贴上你的理解：</strong>
                     先说说你查到的条款和判断，别人更容易指出分歧在哪。
                   </span>
                 </li>
                 <li className="flex gap-2.5">
-                  <span className="font-display text-[15px] font-bold text-grass">03</span>
+                  <span className="w-5 shrink-0 font-display text-[15px] font-bold text-grass">03</span>
                   <span>
                     <strong className="font-semibold text-ink">对事不对人：</strong>
                     可以质疑判罚、质疑条文理解，但不要攻击球友；广告、灌水与人身攻击会被隐藏。
                   </span>
                 </li>
                 <li className="flex gap-2.5">
-                  <span className="font-display text-[15px] font-bold text-grass">04</span>
+                  <span className="w-5 shrink-0 font-display text-[15px] font-bold text-grass">04</span>
                   <span>
                     <strong className="font-semibold text-ink">善用举报：</strong>
                     看到不友善、广告或错误引导内容，点举报并写明原因，管理员会在后台处理。

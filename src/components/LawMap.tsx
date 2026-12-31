@@ -22,7 +22,7 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
       >
         <div className="flex flex-wrap items-center justify-between gap-2 px-1.5 pb-3 pt-1">
           <div>
-            <p className="eyebrow text-cream/55">Competition Rules Index · 竞赛规则索引</p>
+            <p className="eyebrow text-cream/65">Competition Rules Index · 竞赛规则索引</p>
             <p className="mt-1 text-[13px] font-medium text-cream/80">
               {mode === 'futsal'
                 ? '点击球场上的编号查看对应章节与本章目录：从场地图标 14 开始理解 6 米罚球点'
@@ -61,7 +61,7 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
                 );
               })}
             </div>
-            <p className="px-1 pb-1 pt-2 text-[11px] text-cream/45">示意图仅用于章节定位，非精确比例</p>
+            <p className="px-1 pb-1 pt-2 text-[11px] text-cream/65">示意图仅用于章节定位，非精确比例</p>
           </div>
 
           {activeSpot && (
@@ -76,16 +76,16 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
                     <span className="chip chip-on-dark !h-5 !text-[11px]">2026/27 新规 {chapter.newRulesCount} 条</span>
                   )}
                 </div>
-                <span className="text-[12px] text-cream/50">约 {chapter.readMinutes} 分钟读完</span>
+                <span className="text-[12px] text-cream/65">约 {chapter.readMinutes} 分钟读完</span>
               </div>
               <h3 className="cn-title mt-2 text-[22px] text-cream sm:text-[25px]">{chapter.title}</h3>
               <p className="mt-1.5 text-[14px] leading-relaxed text-cream/75">{chapter.summary}</p>
 
               {chapter.sections.length > 0 && (
                 <div className="mt-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                    <p className="eyebrow text-cream/50">本章目录 · {chapter.sections.length} 节</p>
-                    <span className="text-[11.5px] text-cream/40">点击小节直达原文位置</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="eyebrow text-cream/65">本章目录 · {chapter.sections.length} 节</p>
+                    <span className="text-[11.5px] text-cream/65">点击小节直达原文位置</span>
                   </div>
                   <div className={`lawmap-toc mt-2 grid gap-0.5${chapter.sections.length >= 10 ? ' lawmap-toc--dense' : ''}`}>
                     {chapter.sections.map((section, index) => (
@@ -94,7 +94,7 @@ export default function LawMap({ modes, mode }: { modes: ModeChapters[]; mode: L
                         className="flex items-start gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] leading-snug text-cream/80 transition-colors hover:bg-cream/10 hover:text-cream"
                       >
                         <span
-                          className="mt-0.5 shrink-0 font-display text-[12px] font-bold tracking-[0.06em]"
+                          className="mt-0.5 w-4 shrink-0 font-display text-[12px] font-bold tracking-[0.06em]"
                           style={{ color: accent }}
                         >
                           {String(index + 1).padStart(2, '0')}

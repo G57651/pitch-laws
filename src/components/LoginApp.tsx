@@ -143,7 +143,7 @@ function LoginInner() {
             <div className="mt-8 max-w-md">
               <PitchSvg mode="11" showSpots={false} />
             </div>
-            <p className="mt-3 text-[11.5px] text-cream/45">十一人制与五人制 · 2026/27 规则学习站 · 免费使用</p>
+            <p className="mt-3 text-[11.5px] text-cream/65">十一人制与五人制 · 2026/27 规则学习站 · 免费使用</p>
           </div>
         </section>
 
@@ -277,7 +277,7 @@ function LoginInner() {
                       />
                       <button
                         type="button"
-                        className="absolute right-2 top-1/2 inline-flex h-8 -translate-y-1/2 items-center gap-1 rounded-lg px-2 text-[12px] text-muted transition-colors hover:bg-mist hover:text-ink"
+                        className="absolute right-2 top-1/2 inline-flex h-11 -translate-y-1/2 items-center gap-1 rounded-lg px-2 text-[12px] text-muted transition-colors hover:bg-mist hover:text-ink sm:h-8"
                         onClick={() => setShowPassword((value) => !value)}
                         aria-label={showPassword ? '隐藏密码' : '显示密码'}
                       >

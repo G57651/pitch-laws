@@ -38,7 +38,7 @@ export default function HeroPitch({ modes, compact = false }: { modes: ModeChapt
     >
       <div className={`flex flex-wrap items-start justify-between gap-3 px-1.5 ${compact ? 'pb-2 pt-0.5' : 'pb-3 pt-1'}`}>
         <div>
-          <p className="eyebrow text-cream/55">Competition Rules Index · 竞赛规则索引</p>
+          <p className="eyebrow text-cream/65">Competition Rules Index · 竞赛规则索引</p>
           <p className={`mt-1.5 font-medium text-cream/85 ${compact ? 'text-[12px]' : 'text-[13.5px]'}`}>
             点击球场上的编号，快速定位对应规则章节
           </p>

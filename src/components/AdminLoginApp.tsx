@@ -141,7 +141,7 @@ function AdminLoginInner() {
                       />
                       <button
                         type="button"
-                        className="absolute right-2 top-1/2 inline-flex h-8 -translate-y-1/2 items-center gap-1 rounded-lg px-2 text-[12px] text-muted transition-colors hover:bg-mist hover:text-ink"
+                        className="absolute right-2 top-1/2 inline-flex h-11 -translate-y-1/2 items-center gap-1 rounded-lg px-2 text-[12px] text-muted transition-colors hover:bg-mist hover:text-ink sm:h-8"
                         onClick={() => setShowPassword((value) => !value)}
                         aria-label={showPassword ? '隐藏密码' : '显示密码'}
                       >

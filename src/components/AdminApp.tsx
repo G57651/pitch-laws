@@ -356,7 +356,7 @@ function StatCard({
       <div className="min-w-0">
         <p className="font-display text-[28px] font-bold leading-none text-ink">{value}</p>
         <p className="mt-1 text-[12px] text-muted">{label}</p>
-        {hint && <p className="mt-0.5 truncate text-[11.5px] text-[#7c8a80]">{hint}</p>}
+        {hint && <p className="mt-0.5 truncate text-[11.5px] text-muted">{hint}</p>}
       </div>
     </>
   );
