@@ -118,6 +118,60 @@ test('shortening the duration clamps all keyframe times', async () => {
   }
 });
 
+test('moving a waypoint changes only its position and preserves its time', async () => {
+  const { moveWaypoint } = await loadTactics();
+  const actor = {
+    id: 'player-123456',
+    kind: 'player',
+    team: 'attack',
+    number: 9,
+    waypoints: [
+      { t: 0, x: 0, y: 0 },
+      { t: 3, x: 12, y: -4 },
+      { t: 6, x: 24, y: 8 },
+    ],
+  };
+  const moved = moveWaypoint(actor, 3, { x: -18, y: 15 }, '11');
+
+  assert.deepEqual(moved.waypoints, [
+    { t: 0, x: 0, y: 0 },
+    { t: 3, x: -18, y: 15 },
+    { t: 6, x: 24, y: 8 },
+  ]);
+});
+
+test('moving a waypoint clamps it to the pitch and ignores an unknown time', async () => {
+  const { moveWaypoint, TACTIC_PITCHES } = await loadTactics();
+  const pitch = TACTIC_PITCHES.futsal;
+  const actor = {
+    id: 'player-123456',
+    kind: 'player',
+    team: 'defense',
+    number: 4,
+    waypoints: [{ t: 2, x: 0, y: 0 }],
+  };
+  const moved = moveWaypoint(actor, 2, { x: 999, y: -999 }, 'futsal');
+  const unchanged = moveWaypoint(moved, 5, { x: 1, y: 1 }, 'futsal');
+
+  assert.equal(moved.waypoints[0].t, 2);
+  assert.equal(moved.waypoints[0].x, pitch.length / 2 - Math.min(pitch.length * 0.012, 0.8));
+  assert.equal(moved.waypoints[0].y, -(pitch.width / 2 - Math.min(pitch.width * 0.012, 0.8)));
+  assert.equal(unchanged, moved);
+});
+
+test('the 3D canvas exposes draggable waypoint handles and waypoint updates', () => {
+  const canvasSource = readFileSync(path.join(root, 'src', 'components', 'TacticsCanvas.tsx'), 'utf8');
+  const appSource = readFileSync(path.join(root, 'src', 'components', 'TacticsApp.tsx'), 'utf8');
+
+  assert.match(canvasSource, /userData\.waypointHandle = true/);
+  assert.match(canvasSource, /userData\.waypointTime = waypoint\.t/);
+  assert.match(canvasSource, /pickWaypoint/);
+  assert.match(canvasSource, /onMoveWaypoint\(drag\.actorId, drag\.time, point\)/);
+  assert.match(appSource, /const handleMoveWaypoint/);
+  assert.match(appSource, /onMoveWaypoint=\{handleMoveWaypoint\}/);
+  assert.match(appSource, /handleJumpToWaypoint/);
+});
+
 test('the 3D player model is built as a humanoid figure rather than a cylinder marker', async () => {
   const source = readFileSync(path.join(root, 'src', 'components', 'TacticsCanvas.tsx'), 'utf8');
 

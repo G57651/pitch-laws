@@ -222,6 +222,21 @@ export function removeWaypoint(actor: TacticActor, time: number): TacticActor {
   };
 }
 
+export function moveWaypoint(
+  actor: TacticActor,
+  time: number,
+  point: TacticPoint,
+  mode: LawMode,
+): TacticActor {
+  const index = actor.waypoints.findIndex((item) => Math.abs(item.t - time) <= WAYPOINT_TIME_TOLERANCE);
+  if (index < 0) return actor;
+  const clamped = clampTacticPoint(point, mode);
+  const waypoints = actor.waypoints.map((waypoint, waypointIndex) =>
+    waypointIndex === index ? { ...waypoint, x: clamped.x, y: clamped.y } : waypoint,
+  );
+  return { ...actor, waypoints };
+}
+
 export function resetActorPath(actor: TacticActor, time: number, duration = 60): TacticActor {
   const point = actorPointAt(actor, time);
   if (!point) return actor;

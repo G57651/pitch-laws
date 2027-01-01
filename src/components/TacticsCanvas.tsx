@@ -20,20 +20,40 @@ interface TacticsCanvasProps {
   tool: TacticsTool;
   onSelectActor: (id: string | null) => void;
   onMoveActor: (id: string, point: TacticPoint) => void;
+  onMoveWaypoint: (id: string, time: number, point: TacticPoint) => void;
   onAddAt: (tool: Exclude<TacticsTool, 'select'>, point: TacticPoint) => void;
 }
 
-interface DragState {
+interface ActorDragState {
+  kind: 'actor';
   actorId: string;
   pointerId: number;
   offsetX: number;
   offsetZ: number;
 }
 
+interface WaypointDragState {
+  kind: 'waypoint';
+  actorId: string;
+  time: number;
+  pointerId: number;
+  offsetX: number;
+  offsetZ: number;
+}
+
+type DragState = ActorDragState | WaypointDragState;
+
 interface CanvasHandlers {
   onSelectActor: (id: string | null) => void;
   onMoveActor: (id: string, point: TacticPoint) => void;
+  onMoveWaypoint: (id: string, time: number, point: TacticPoint) => void;
   onAddAt: (tool: Exclude<TacticsTool, 'select'>, point: TacticPoint) => void;
+}
+
+interface WaypointHandle {
+  actorId: string;
+  time: number;
+  group: THREE.Group;
 }
 
 const FIELD_LINE_Y = 0.075;
@@ -675,38 +695,99 @@ function syncActorPositions(
   }
 }
 
-function syncPathLines(group: THREE.Group, actors: TacticActor[], selectedId: string | null, mode: TacticScenario['mode']) {
+function syncPathLines(
+  group: THREE.Group,
+  actors: TacticActor[],
+  selectedId: string | null,
+  mode: TacticScenario['mode'],
+): WaypointHandle[] {
   disposeTree(group);
   const pitch = TACTIC_PITCHES[mode];
   const scale = pitch.tokenScale;
+  const accent = mode === 'futsal' ? '#2FB8A6' : '#F2C230';
+  const handles: WaypointHandle[] = [];
   for (const actor of actors) {
-    if (actor.waypoints.length < 2) continue;
     const color = tacticTeamColor(actor.team);
     const selected = actor.id === selectedId;
-    const points = actor.waypoints.map((waypoint) => new THREE.Vector3(waypoint.x, 0.12, waypoint.y));
-    const geometry = new THREE.BufferGeometry().setFromPoints(points);
-    const material = selected
-      ? new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95 })
-      : new THREE.LineDashedMaterial({
-          color,
-          transparent: true,
-          opacity: actor.team === 'ball' ? 0.55 : 0.42,
-          dashSize: scale * 0.55,
-          gapSize: scale * 0.42,
-        });
-    const line = new THREE.Line(geometry, material);
-    if (material instanceof THREE.LineDashedMaterial) line.computeLineDistances();
-    line.renderOrder = 2;
-    group.add(line);
-    const markerGeometry = new THREE.SphereGeometry(selected ? scale * 0.17 : scale * 0.12, 12, 8);
-    const markerMaterial = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: selected ? 0.95 : 0.62 });
-    for (const waypoint of actor.waypoints) {
-      const marker = new THREE.Mesh(markerGeometry, markerMaterial);
-      marker.position.set(waypoint.x, 0.15, waypoint.y);
-      marker.renderOrder = 3;
-      group.add(marker);
+    if (!selected && actor.waypoints.length < 2) continue;
+
+    if (actor.waypoints.length >= 2) {
+      const points = actor.waypoints.map((waypoint) => new THREE.Vector3(waypoint.x, 0.12, waypoint.y));
+      const geometry = new THREE.BufferGeometry().setFromPoints(points);
+      const material = selected
+        ? new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95 })
+        : new THREE.LineDashedMaterial({
+            color,
+            transparent: true,
+            opacity: actor.team === 'ball' ? 0.55 : 0.42,
+            dashSize: scale * 0.55,
+            gapSize: scale * 0.42,
+          });
+      const line = new THREE.Line(geometry, material);
+      if (material instanceof THREE.LineDashedMaterial) line.computeLineDistances();
+      line.renderOrder = 2;
+      group.add(line);
+    }
+
+    if (selected) {
+      const coreGeometry = new THREE.SphereGeometry(scale * 0.21, 18, 12);
+      const coreMaterial = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.98,
+        depthTest: false,
+        depthWrite: false,
+      });
+      const haloGeometry = new THREE.TorusGeometry(scale * 0.31, scale * 0.045, 8, 32);
+      const haloMaterial = new THREE.MeshBasicMaterial({
+        color: actor.team === 'ball' ? accent : '#F4F7F2',
+        transparent: true,
+        opacity: 0.92,
+        depthTest: false,
+        depthWrite: false,
+      });
+      const hitGeometry = new THREE.CylinderGeometry(scale * 0.85, scale * 0.85, scale * 0.24, 20);
+      const hitMaterial = new THREE.MeshBasicMaterial({
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        colorWrite: false,
+      });
+      for (const waypoint of actor.waypoints) {
+        const handleGroup = new THREE.Group();
+        handleGroup.position.set(waypoint.x, 0.16, waypoint.y);
+        handleGroup.userData.waypointHandle = true;
+        handleGroup.userData.actorId = actor.id;
+        handleGroup.userData.waypointTime = waypoint.t;
+
+        const core = new THREE.Mesh(coreGeometry, coreMaterial);
+        core.renderOrder = 6;
+        handleGroup.add(core);
+
+        const halo = new THREE.Mesh(haloGeometry, haloMaterial);
+        halo.rotation.x = -Math.PI / 2;
+        halo.renderOrder = 5;
+        handleGroup.add(halo);
+
+        const hitProxy = new THREE.Mesh(hitGeometry, hitMaterial);
+        hitProxy.userData.waypointHandle = true;
+        handleGroup.add(hitProxy);
+
+        group.add(handleGroup);
+        handles.push({ actorId: actor.id, time: waypoint.t, group: handleGroup });
+      }
+    } else {
+      const markerGeometry = new THREE.SphereGeometry(scale * 0.12, 12, 8);
+      const markerMaterial = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.62 });
+      for (const waypoint of actor.waypoints) {
+        const marker = new THREE.Mesh(markerGeometry, markerMaterial);
+        marker.position.set(waypoint.x, 0.15, waypoint.y);
+        marker.renderOrder = 3;
+        group.add(marker);
+      }
     }
   }
+  return handles;
 }
 
 function framePitch(
@@ -746,6 +827,7 @@ export default function TacticsCanvas({
   tool,
   onSelectActor,
   onMoveActor,
+  onMoveWaypoint,
   onAddAt,
 }: TacticsCanvasProps) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -757,15 +839,16 @@ export default function TacticsCanvas({
   const actorsGroupRef = useRef<THREE.Group | null>(null);
   const pathsGroupRef = useRef<THREE.Group | null>(null);
   const actorObjectsRef = useRef<Map<string, THREE.Group>>(new Map());
+  const waypointHandlesRef = useRef<WaypointHandle[]>([]);
   const resetCameraRef = useRef<(() => void) | null>(null);
   const draggingRef = useRef<DragState | null>(null);
   const dragPointRef = useRef<TacticPoint | null>(null);
-  const handlersRef = useRef<CanvasHandlers>({ onSelectActor, onMoveActor, onAddAt });
+  const handlersRef = useRef<CanvasHandlers>({ onSelectActor, onMoveActor, onMoveWaypoint, onAddAt });
   const stateRef = useRef({ scenario, currentTime, selectedId, tool });
   const [ready, setReady] = useState(false);
   const [sceneError, setSceneError] = useState<string | null>(null);
 
-  handlersRef.current = { onSelectActor, onMoveActor, onAddAt };
+  handlersRef.current = { onSelectActor, onMoveActor, onMoveWaypoint, onAddAt };
   stateRef.current = { scenario, currentTime, selectedId, tool };
 
   const actorSignature = useMemo(
@@ -875,19 +958,49 @@ export default function TacticsCanvas({
       pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
     };
-    const pickActor = (): string | null => {
+    const pickActorHit = (): { actorId: string; distance: number } | null => {
       const groups = Array.from(actorObjectsRef.current.values());
       if (groups.length === 0) return null;
       const hits = raycaster.intersectObjects(groups, true);
       for (const hit of hits) {
         let object: THREE.Object3D | null = hit.object;
         while (object) {
-          if (typeof object.userData.actorId === 'string') return object.userData.actorId;
+          if (typeof object.userData.actorId === 'string') {
+            return { actorId: object.userData.actorId, distance: hit.distance };
+          }
           object = object.parent;
         }
       }
       return null;
     };
+    const pickActor = (): string | null => pickActorHit()?.actorId ?? null;
+    const pickWaypointHit = (): { handle: WaypointHandle; distance: number } | null => {
+      const handles = waypointHandlesRef.current;
+      if (handles.length === 0) return null;
+      const hits = raycaster.intersectObjects(
+        handles.map((handle) => handle.group),
+        true,
+      );
+      for (const hit of hits) {
+        let object: THREE.Object3D | null = hit.object;
+        while (object) {
+          if (object.userData.waypointHandle === true) {
+            const actorId = object.userData.actorId;
+            const time = object.userData.waypointTime;
+            if (typeof actorId === 'string' && typeof time === 'number') {
+              const handle =
+                handles.find(
+                  (item) => item.actorId === actorId && Math.abs(item.time - time) <= 0.001,
+                ) ?? null;
+              return handle ? { handle, distance: hit.distance } : null;
+            }
+          }
+          object = object.parent;
+        }
+      }
+      return null;
+    };
+    const pickWaypoint = (): WaypointHandle | null => pickWaypointHit()?.handle ?? null;
     const pickPoint = (): TacticPoint | null => {
       if (!raycaster.ray.intersectPlane(groundPlane, planeHit)) return null;
       const mode = stateRef.current.scenario.mode;
@@ -909,11 +1022,38 @@ export default function TacticsCanvas({
         }
         return;
       }
-      const actorId = pickActor();
-      if (!actorId) {
+      const waypointHit = pickWaypointHit();
+      const actorHit = pickActorHit();
+      if (waypointHit && (!actorHit || waypointHit.distance < actorHit.distance)) {
+        const waypoint = waypointHit.handle;
+        const groundPoint = pickPoint();
+        if (!groundPoint) return;
+        event.preventDefault();
+        event.stopPropagation();
+        controls.enabled = false;
+        try {
+          renderer.domElement.setPointerCapture(event.pointerId);
+        } catch {
+          /* 某些触屏浏览器不支持 pointer capture，窗口事件仍能继续拖拽 */
+        }
+        draggingRef.current = {
+          kind: 'waypoint',
+          actorId: waypoint.actorId,
+          time: waypoint.time,
+          pointerId: event.pointerId,
+          offsetX: waypoint.group.position.x - groundPoint.x,
+          offsetZ: waypoint.group.position.z - groundPoint.y,
+        };
+        dragPointRef.current = { x: waypoint.group.position.x, y: waypoint.group.position.z };
+        renderer.domElement.style.cursor = 'grabbing';
+        handlersRef.current.onSelectActor(waypoint.actorId);
+        return;
+      }
+      if (!actorHit) {
         handlersRef.current.onSelectActor(null);
         return;
       }
+      const actorId = actorHit.actorId;
       const group = actorObjectsRef.current.get(actorId);
       if (!group || !pickPoint()) return;
       event.preventDefault();
@@ -930,6 +1070,7 @@ export default function TacticsCanvas({
         return;
       }
       draggingRef.current = {
+        kind: 'actor',
         actorId,
         pointerId: event.pointerId,
         offsetX: group.position.x - groundPoint.x,
@@ -953,13 +1094,24 @@ export default function TacticsCanvas({
           mode,
         );
         dragPointRef.current = next;
-        const group = actorObjectsRef.current.get(drag.actorId);
-        if (group) group.position.set(next.x, PLAYER_Y, next.y);
+        if (drag.kind === 'waypoint') {
+          const handle = waypointHandlesRef.current.find(
+            (item) => item.actorId === drag.actorId && Math.abs(item.time - drag.time) <= 0.001,
+          );
+          if (handle) handle.group.position.set(next.x, 0.16, next.y);
+        } else {
+          const group = actorObjectsRef.current.get(drag.actorId);
+          if (group) group.position.set(next.x, PLAYER_Y, next.y);
+        }
         return;
       }
       if (event.pointerType !== 'mouse') return;
       renderer.domElement.style.cursor =
-        stateRef.current.tool === 'select' ? (pickActor() ? 'grab' : 'default') : 'crosshair';
+        stateRef.current.tool === 'select'
+          ? pickWaypoint() || pickActor()
+            ? 'grab'
+            : 'default'
+          : 'crosshair';
     };
 
     const endDrag = (event: PointerEvent) => {
@@ -976,7 +1128,13 @@ export default function TacticsCanvas({
       }
       const point = dragPointRef.current;
       dragPointRef.current = null;
-      if (point) handlersRef.current.onMoveActor(drag.actorId, point);
+      if (point) {
+        if (drag.kind === 'waypoint') {
+          handlersRef.current.onMoveWaypoint(drag.actorId, drag.time, point);
+        } else {
+          handlersRef.current.onMoveActor(drag.actorId, point);
+        }
+      }
       renderer.domElement.style.cursor = stateRef.current.tool === 'select' ? 'grab' : 'crosshair';
     };
 
@@ -1016,6 +1174,7 @@ export default function TacticsCanvas({
       window.removeEventListener('pointerup', endDrag, true);
       window.removeEventListener('pointercancel', endDrag, true);
       controls.dispose();
+      waypointHandlesRef.current = [];
       disposeTree(scene);
       renderer.dispose();
       if (renderer.domElement.parentNode === host) host.removeChild(renderer.domElement);
@@ -1056,7 +1215,12 @@ export default function TacticsCanvas({
       actorsGroup.add(group);
       actorObjectsRef.current.set(actor.id, group);
     }
-    syncActorPositions(scenario.actors, actorObjectsRef.current, currentTime, draggingRef.current?.actorId ?? null);
+    syncActorPositions(
+      scenario.actors,
+      actorObjectsRef.current,
+      currentTime,
+      draggingRef.current?.kind === 'actor' ? draggingRef.current.actorId : null,
+    );
     for (const [id, group] of actorObjectsRef.current) {
       const ring = group.userData.selectionRing as THREE.Object3D | undefined;
       if (ring) ring.visible = id === selectedId;
@@ -1069,7 +1233,7 @@ export default function TacticsCanvas({
       scenario.actors,
       actorObjectsRef.current,
       currentTime,
-      draggingRef.current?.actorId ?? null,
+      draggingRef.current?.kind === 'actor' ? draggingRef.current.actorId : null,
     );
   }, [ready, scenario.actors, currentTime]);
 
@@ -1084,7 +1248,12 @@ export default function TacticsCanvas({
   useEffect(() => {
     const pathsGroup = pathsGroupRef.current;
     if (!ready || !pathsGroup) return;
-    syncPathLines(pathsGroup, scenario.actors, selectedId, scenario.mode);
+    waypointHandlesRef.current = syncPathLines(
+      pathsGroup,
+      scenario.actors,
+      selectedId,
+      scenario.mode,
+    );
   }, [ready, scenario.actors, selectedId, scenario.mode]);
 
   useEffect(() => {
@@ -1095,7 +1264,7 @@ export default function TacticsCanvas({
 
   return (
     <div className="relative h-full w-full overflow-hidden rounded-[18px]" style={{ background: 'radial-gradient(circle at 50% 22%, var(--theme-primary) 0%, var(--theme-primary-deep) 74%)' }}>
-      <div ref={hostRef} className="h-full w-full" role="img" aria-label="可交互的 3D 足球战术沙盘：拖拽棋子调整站位，旋转或缩放球场查看空间关系" />
+      <div ref={hostRef} className="h-full w-full" role="img" aria-label="可交互的 3D 足球战术沙盘：拖拽棋子调整站位，拖动轨迹圆点修改路径，旋转或缩放球场查看空间关系" />
       {!ready && !sceneError && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#06150f]/50 text-sm font-medium text-cream/80">
           正在加载 3D 球场…

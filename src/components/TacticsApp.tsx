@@ -29,6 +29,7 @@ import {
   createEmptyScenario,
   createSampleScenario,
   formatTacticTime,
+  moveWaypoint,
   normalizeTacticScenario,
   parseTacticScenarioJson,
   placeBallAt,
@@ -227,6 +228,17 @@ function TacticsWorkspace() {
     setScenario((previous) => updateActorAtTime(previous, id, point, currentTime));
   };
 
+  const handleMoveWaypoint = (id: string, time: number, point: TacticPoint) => {
+    setPlaying(false);
+    setScenario((previous) => ({
+      ...previous,
+      actors: previous.actors.map((actor) =>
+        actor.id === id ? moveWaypoint(actor, time, point, previous.mode) : actor,
+      ),
+    }));
+    showNotice('success', `已调整 ${formatTacticTime(time)} 的轨迹位置。`);
+  };
+
   const handleAddAt = (nextTool: Exclude<TacticsTool, 'select'>, point: TacticPoint) => {
     setPlaying(false);
     if (nextTool === 'add-ball') {
@@ -277,6 +289,7 @@ function TacticsWorkspace() {
     if (!selectedActor) return;
     const point = actorPointAt(selectedActor, currentTime);
     if (!point) return;
+    setPlaying(false);
     setScenario((previous) => ({
       ...previous,
       actors: previous.actors.map((actor) =>
@@ -294,12 +307,18 @@ function TacticsWorkspace() {
       showNotice('error', '至少需要保留一个关键帧，不能删除最后一个位置。');
       return;
     }
+    setPlaying(false);
     setScenario((previous) => ({
       ...previous,
       actors: previous.actors.map((actor) =>
         actor.id === selectedActor.id ? removeWaypoint(actor, time) : actor,
       ),
     }));
+  };
+
+  const handleJumpToWaypoint = (time: number) => {
+    setPlaying(false);
+    setCurrentTime(time);
   };
 
   const handleNumberChange = (value: string) => {
@@ -521,6 +540,7 @@ function TacticsWorkspace() {
                   tool={tool}
                   onSelectActor={handleSelectActor}
                   onMoveActor={handleMoveActor}
+                  onMoveWaypoint={handleMoveWaypoint}
                   onAddAt={handleAddAt}
                 />
               </div>
@@ -549,7 +569,7 @@ function TacticsWorkspace() {
               </div>
               <p className="mt-2.5 text-[12px] leading-snug text-muted sm:text-[12.5px] sm:leading-relaxed">
                 {tool === 'select'
-                  ? '选择工具下：拖动棋子会在当前时间插入或更新关键帧；在球场空白处拖动可旋转视角。'
+                  ? '选择工具下：拖动棋子会记录当前时间的位置；拖动带光环的轨迹圆点可直接修改已有路径；空白处拖动可旋转视角。'
                   : tool === 'add-ball'
                     ? '点击球场放置足球；如果场上已有足球，会在当前时间记录它的新位置。'
                     : '点击球场放置球员；放置后会自动回到选择工具，可直接拖动棋子，再次点击按钮可继续添加。'}
@@ -630,15 +650,23 @@ function TacticsWorkspace() {
                     )}
                   </div>
                   <p className="mt-2 text-[12px] leading-relaxed text-muted">
-                    当前有 {selectedActor.waypoints.length} 个关键帧。把时间轴停在某个时刻并拖动棋子，或点击下方按钮记录新位置。
+                    当前有 {selectedActor.waypoints.length} 个关键帧。点击时间标签可跳到该时刻；拖动球场上带光环的轨迹圆点可直接改路径，也可以停好时间后拖动棋子记录新位置。
                   </p>
                   <div className="mt-2.5 flex flex-wrap gap-1.5">
                     {selectedActor.waypoints.map((waypoint) => (
                       <span
                         key={waypoint.t}
-                        className="inline-flex h-7 items-center gap-1 rounded-full border border-line bg-white pl-2.5 pr-1 text-[11.5px] font-medium text-ink"
+                        className="inline-flex h-7 items-center gap-0.5 rounded-full border border-line bg-white pr-1 text-[11.5px] font-medium text-ink"
                       >
-                        {formatTacticTime(waypoint.t)}
+                        <button
+                          type="button"
+                          className="inline-flex h-7 items-center rounded-full px-2.5 transition-colors hover:bg-mist"
+                          onClick={() => handleJumpToWaypoint(waypoint.t)}
+                          aria-label={`跳转到 ${formatTacticTime(waypoint.t)} 的关键帧`}
+                          title="跳转到该时刻"
+                        >
+                          {formatTacticTime(waypoint.t)}
+                        </button>
                         <button
                           type="button"
                           className="inline-flex h-5 w-5 items-center justify-center rounded-full text-muted transition-colors hover:bg-mist hover:text-ink"
@@ -653,7 +681,7 @@ function TacticsWorkspace() {
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button type="button" className={secondaryButtonClass} onClick={handleAddKeyframe}>
                       <ListPlus size={14} />
-                      记录当前位置
+                      在当前时间添加轨迹点
                     </button>
                     <button type="button" className={secondaryButtonClass} onClick={handleResetPath}>
                       <History size={14} />
@@ -912,7 +940,7 @@ function TacticsWorkspace() {
           <div className="card-flat p-4">
             <p className="eyebrow text-grass">02 · 记录轨迹</p>
             <p className="mt-2 text-[13px] leading-relaxed text-muted">
-              把时间轴停在某个时刻，拖动棋子到目标位置，系统会自动记录该时刻的关键帧并连成轨迹。
+              把时间轴停在某个时刻并拖动棋子可记录新位置；选中对象后，也可直接拖动球场上的轨迹圆点调整已有路径。
             </p>
           </div>
           <div className="card-flat p-4">
