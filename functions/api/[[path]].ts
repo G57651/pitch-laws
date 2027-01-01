@@ -17,6 +17,12 @@ import type {
   Thread,
   ThreadSort,
 } from '../../src/lib/types';
+import {
+  normalizeTacticScenario,
+  TACTIC_LIMITS,
+  type StoredTacticScenario,
+  type TacticScenario,
+} from '../../src/lib/tactics.ts';
 
 interface D1Result<T = unknown> {
   results?: T[];
@@ -135,6 +141,16 @@ interface PostRow {
   status: PostStatus;
   pinned: number;
   published_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface TacticScenarioRow {
+  id: string;
+  user_id: string;
+  title: string;
+  mode: LawMode;
+  data: string;
   created_at: string;
   updated_at: string;
 }
@@ -560,6 +576,7 @@ async function deleteUserCompletely(db: D1Database, userId: string): Promise<voi
     db.prepare('DELETE FROM threads WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM notes WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM posts WHERE author_id = ?').bind(userId),
+    db.prepare('DELETE FROM tactic_scenarios WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM users WHERE id = ?').bind(userId),
   ];
@@ -1775,10 +1792,167 @@ async function adminNoteAction(env: Env, request: Request, method: string, id: s
   methodNotAllowed();
 }
 
+/* ------------------------------------------------------------------ */
+/* 3D 战术演示场景                                                       */
+/* ------------------------------------------------------------------ */
+
+let tacticsSchemaPromise: Promise<void> | null = null;
+
+async function ensureTacticsSchema(db: D1Database): Promise<void> {
+  if (!tacticsSchemaPromise) {
+    tacticsSchemaPromise = (async () => {
+      await db
+        .prepare(
+          `CREATE TABLE IF NOT EXISTS tactic_scenarios (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 80),
+            mode TEXT NOT NULL CHECK (mode IN ('11', 'futsal')),
+            data TEXT NOT NULL CHECK (length(data) BETWEEN 2 AND 200000),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          )`,
+        )
+        .run();
+      await db
+        .prepare('CREATE INDEX IF NOT EXISTS tactic_scenarios_user_idx ON tactic_scenarios (user_id, updated_at DESC)')
+        .run();
+    })().catch((error) => {
+      tacticsSchemaPromise = null;
+      throw error;
+    });
+  }
+  return tacticsSchemaPromise;
+}
+
+function parseTacticScenarioInput(body: JsonRecord): { scenario: TacticScenario; data: string } {
+  const raw = body.scenario ?? body;
+  let scenario: TacticScenario;
+  try {
+    scenario = normalizeTacticScenario(raw);
+  } catch (error) {
+    fail(400, error instanceof Error ? error.message : '战术演示数据格式错误');
+  }
+  const data = JSON.stringify({ ...scenario, id: undefined, updatedAt: undefined });
+  if (data.length > TACTIC_LIMITS.maxCloudDataLength) {
+    fail(413, '战术演示数据过大，请减少对象或轨迹点后再保存');
+  }
+  return { scenario, data };
+}
+
+function mapTacticScenario(row: TacticScenarioRow): StoredTacticScenario {
+  const parsed = JSON.parse(row.data) as unknown;
+  const scenario = normalizeTacticScenario(parsed);
+  return {
+    ...scenario,
+    id: row.id,
+    title: row.title,
+    mode: row.mode,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+async function loadTacticScenarioRow(db: D1Database, id: string): Promise<TacticScenarioRow | null> {
+  return first<TacticScenarioRow>(db, 'SELECT * FROM tactic_scenarios WHERE id = ?', id);
+}
+
+async function listMyTacticScenarios(env: Env, request: Request): Promise<Response> {
+  const viewer = await requireViewer(env.DB, request);
+  const rows = await all<TacticScenarioRow>(
+    env.DB,
+    'SELECT * FROM tactic_scenarios WHERE user_id = ? ORDER BY updated_at DESC LIMIT 100',
+    viewer.id,
+  );
+  const scenarios: StoredTacticScenario[] = [];
+  for (const row of rows) {
+    try {
+      scenarios.push(mapTacticScenario(row));
+    } catch {
+      continue;
+    }
+  }
+  return json({ scenarios });
+}
+
+async function createTacticScenario(env: Env, request: Request, body: JsonRecord): Promise<Response> {
+  const viewer = await requireViewer(env.DB, request);
+  const { scenario, data } = parseTacticScenarioInput(body);
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  await run(
+    env.DB,
+    `INSERT INTO tactic_scenarios (id, user_id, title, mode, data, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    id,
+    viewer.id,
+    scenario.title,
+    scenario.mode,
+    data,
+    now,
+    now,
+  );
+  return json(
+    {
+      scenario: {
+        ...scenario,
+        id,
+        createdAt: now,
+        updatedAt: now,
+      },
+    },
+    201,
+  );
+}
+
+async function updateTacticScenario(
+  env: Env,
+  request: Request,
+  id: string,
+  body: JsonRecord,
+): Promise<Response> {
+  const viewer = await requireViewer(env.DB, request);
+  const existing = await loadTacticScenarioRow(env.DB, id);
+  if (!existing) fail(404, '战术演示不存在或已被删除');
+  if (existing.user_id !== viewer.id) fail(403, '无权修改他人的战术演示');
+  const { scenario, data } = parseTacticScenarioInput(body);
+  const now = new Date().toISOString();
+  await run(
+    env.DB,
+    `UPDATE tactic_scenarios
+     SET title = ?, mode = ?, data = ?, updated_at = ?
+     WHERE id = ? AND user_id = ?`,
+    scenario.title,
+    scenario.mode,
+    data,
+    now,
+    id,
+    viewer.id,
+  );
+  return json({
+    scenario: {
+      ...scenario,
+      id,
+      createdAt: existing.created_at,
+      updatedAt: now,
+    },
+  });
+}
+
+async function deleteTacticScenario(env: Env, request: Request, id: string): Promise<Response> {
+  const viewer = await requireViewer(env.DB, request);
+  const existing = await loadTacticScenarioRow(env.DB, id);
+  if (!existing) return json({ ok: true });
+  if (existing.user_id !== viewer.id && viewer.role !== 'admin') fail(403, '无权删除他人的战术演示');
+  await run(env.DB, 'DELETE FROM tactic_scenarios WHERE id = ?', id);
+  return json({ ok: true });
+}
+
 async function route(request: Request, env: Env): Promise<Response> {
   if (!env.DB) fail(503, '云端数据库尚未绑定，请稍后重试');
   retentionByDatabase.set(env.DB, retentionDaysFromEnv(env));
   await ensurePostsSchema(env.DB).catch(() => undefined);
+  await ensureTacticsSchema(env.DB).catch(() => undefined);
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
   let parts: string[];
@@ -1832,6 +2006,30 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (!expected || !constantTimeTextEqual(secret, expected)) fail(401, '清理凭据无效');
     const removed = await cleanupInactiveUsers(env.DB, { force: true, retentionDays: retentionDaysFromEnv(env) });
     return json({ ok: true, removed });
+  }
+
+  if (path === '/tactic-scenarios/mine' && method === 'GET') {
+    return listMyTacticScenarios(env, request);
+  }
+  if (path === '/tactic-scenarios') {
+    if (method !== 'POST') methodNotAllowed();
+    return createTacticScenario(env, request, await readBody(request));
+  }
+  const tacticScenarioMatch = path.match(/^\/tactic-scenarios\/([^/]+)$/);
+  if (tacticScenarioMatch) {
+    const scenarioId = tacticScenarioMatch[1];
+    if (method === 'GET') {
+      const viewer = await requireViewer(env.DB, request);
+      const row = await loadTacticScenarioRow(env.DB, scenarioId);
+      if (!row) fail(404, '战术演示不存在或已被删除');
+      if (row.user_id !== viewer.id && viewer.role !== 'admin') fail(403, '无权查看他人的战术演示');
+      return json({ scenario: mapTacticScenario(row) });
+    }
+    if (method === 'PATCH') {
+      return updateTacticScenario(env, request, scenarioId, await readBody(request));
+    }
+    if (method === 'DELETE') return deleteTacticScenario(env, request, scenarioId);
+    methodNotAllowed();
   }
 
   if (path === '/notes/public' && method === 'GET') {

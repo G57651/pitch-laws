@@ -26,3 +26,9 @@ test('law and chapter pages link the figures entry to the matching mode', () => 
   assert.equal(itemFor('/laws/11/', '原书图示').href, '/figures/11');
   assert.equal(itemFor('/laws/11/offside/', '原书图示').href, '/figures/11');
 });
+
+test('the tactics page is reachable from the primary navigation and highlighted', () => {
+  assert.equal(itemFor('/tactics', '3D演示').href, '/tactics');
+  assert.equal(itemFor('/tactics', '3D演示').active, true);
+  assert.equal(itemFor('/', '3D演示').active, false);
+});

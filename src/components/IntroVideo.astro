@@ -66,7 +66,9 @@ const isAdminPage = pathname.startsWith('/admin');
       sessionStorage.setItem('whistle_intro_done', '1');
       intro.classList.remove('is-active');
       document.documentElement.classList.remove('intro-locked');
-      if (window.location.pathname !== '/' && window.location.pathname !== '/index.html') {
+      const path = window.location.pathname;
+      const isTacticsPage = path === '/tactics' || path === '/tactics/';
+      if (path !== '/' && path !== '/index.html' && !isTacticsPage) {
         window.location.href = '/';
       }
     };

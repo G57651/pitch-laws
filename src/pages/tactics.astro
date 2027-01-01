@@ -1,0 +1,21 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import TacticsApp from '@/components/TacticsApp';
+---
+
+<BaseLayout
+  title="3D 足球战术演示"
+  description="在 3D 足球场沙盘上自由摆放进攻球员、防守球员与足球，记录关键位置和运动轨迹，用时间轴回放球场上的真实战术场景。支持十一人制与五人制。"
+  keywords={[
+    '执哨',
+    '3D 足球战术演示',
+    '足球战术沙盘',
+    '足球规则',
+    '足球竞赛规则',
+    '十一人制',
+    '五人制',
+    '战术复盘',
+  ]}
+>
+  <TacticsApp client:only="react" />
+</BaseLayout>

@@ -1,6 +1,6 @@
 # 执哨 WHISTLE
 
-足球竞赛规则学习网站，包含十一人制与五人制规则、章节检索、规则讨论、学习笔记和个人中心。
+足球竞赛规则学习网站，包含十一人制与五人制规则、章节检索、规则讨论、学习笔记、个人中心和 3D 战术演示。
 
 ## 本地运行
 
@@ -24,7 +24,7 @@ npm run build
 
 线上站点默认使用 Cloudflare Pages Functions + D1：
 
-- 数据库迁移：`migrations/0001_init.sql`、`migrations/0002_username_auth.sql`、`migrations/0003_account_activity.sql`、`migrations/0004_blog_posts.sql`、`migrations/0005_chapter_overrides.sql`
+- 数据库迁移：`migrations/0001_init.sql`、`migrations/0002_username_auth.sql`、`migrations/0003_account_activity.sql`、`migrations/0004_blog_posts.sql`、`migrations/0005_chapter_overrides.sql`、`migrations/0006_tactic_scenarios.sql`
 - Pages 绑定：`DB` → `lwas-db`
 - 配置：`wrangler.toml`
 - 注册只需用户名和密码，所有注册账号均为普通成员
@@ -32,6 +32,7 @@ npm run build
 - 已同步 2026/27 十一人制与五人制规则书中文条款及原书插图
 - 章节页只展示本章原书插图；裁判手势、信号、选位与实践指南集中在 `/figures/11`、`/figures/futsal`
 - `/compare` 是唯一展示十一人制 / 五人制双栏条款对比的页面，支持章节与关键词筛选；章节页与目录页只提供入口链接
+- `/tactics` 提供 3D 战术沙盘：支持十一人制 / 五人制切换、添加进攻球员 / 防守球员 / 足球、拖动关键帧与共享时间轴回放；未登录用户草稿自动保存在本机，登录用户可保存到云端并导入 / 导出 JSON
 - 五人制页面自动使用蓝色主题，十一人制保持绿色主题
 - 用户可在“我的主页 → 注销账号”自行永久注销，账号关联数据会被一并清理
 - 普通账号连续 90 天未登录或活跃会自动清理，管理员账号不参与自动清理（可通过 `ACCOUNT_RETENTION_DAYS` 调整）

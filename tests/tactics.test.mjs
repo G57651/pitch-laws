@@ -1,0 +1,118 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+async function loadTactics() {
+  const result = await build({
+    entryPoints: [path.join(root, 'src', 'lib', 'tactics.ts')],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    write: false,
+    logLevel: 'silent',
+  });
+  const code = result.outputFiles[0].text;
+  return import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+}
+
+test('actor position is linearly interpolated between keyframes and held outside them', async () => {
+  const { actorPointAt } = await loadTactics();
+  const actor = {
+    id: 'player-123456',
+    kind: 'player',
+    team: 'attack',
+    number: 9,
+    waypoints: [
+      { t: 0, x: 0, y: 0 },
+      { t: 4, x: 20, y: 10 },
+    ],
+  };
+
+  assert.deepEqual(actorPointAt(actor, -1), { x: 0, y: 0 });
+  assert.deepEqual(actorPointAt(actor, 2), { x: 10, y: 5 });
+  assert.deepEqual(actorPointAt(actor, 8), { x: 20, y: 10 });
+});
+
+test('upserting a waypoint updates the current time and clamps to the pitch', async () => {
+  const { upsertWaypoint, TACTIC_PITCHES } = await loadTactics();
+  const pitch = TACTIC_PITCHES['11'];
+  const actor = {
+    id: 'player-123456',
+    kind: 'player',
+    team: 'attack',
+    number: 9,
+    waypoints: [{ t: 2, x: 0, y: 0 }],
+  };
+  const moved = upsertWaypoint(actor, 2, { x: 999, y: -999 }, '11', 8);
+
+  assert.equal(moved.waypoints.length, 1);
+  assert.equal(moved.waypoints[0].t, 2);
+  assert.equal(moved.waypoints[0].x, pitch.length / 2 - Math.min(pitch.length * 0.012, 0.8));
+  assert.equal(moved.waypoints[0].y, -(pitch.width / 2 - Math.min(pitch.width * 0.012, 0.8)));
+});
+
+test('only one ball can exist and placing it again records a new keyframe', async () => {
+  const { createEmptyScenario, placeBallAt } = await loadTactics();
+  const empty = createEmptyScenario('11');
+  const first = placeBallAt(empty, { x: -10, y: 0 }, 0);
+  const second = placeBallAt(first.scenario, { x: 12, y: 4 }, 3);
+
+  assert.equal(second.scenario.actors.filter((actor) => actor.kind === 'ball').length, 1);
+  assert.equal(second.scenario.actors[0].waypoints.length, 2);
+  assert.deepEqual(
+    second.scenario.actors[0].waypoints.map((waypoint) => waypoint.t),
+    [0, 3],
+  );
+});
+
+test('normalizing imported data rejects bad modes and strips duplicate balls', async () => {
+  const { normalizeTacticScenario } = await loadTactics();
+  assert.throws(() => normalizeTacticScenario({ mode: 'seven-a-side' }), /mode/);
+
+  const normalized = normalizeTacticScenario({
+    mode: 'futsal',
+    title: '  导入场景  ',
+    duration: 5,
+    actors: [
+      { id: 'ball-one', kind: 'ball', team: 'ball', number: 0, waypoints: [{ t: 1, x: 0, y: 0 }] },
+      { id: 'ball-two', kind: 'ball', team: 'ball', number: 0, waypoints: [{ t: 2, x: 1, y: 1 }] },
+      { id: 'player-one', kind: 'player', team: 'attack', number: 9, waypoints: [{ t: 1, x: -999, y: 3 }] },
+    ],
+  });
+
+  assert.equal(normalized.title, '导入场景');
+  assert.equal(normalized.mode, 'futsal');
+  assert.equal(normalized.actors.filter((actor) => actor.kind === 'ball').length, 1);
+  assert.equal(normalized.actors.length, 2);
+  assert.ok(normalized.actors[1].waypoints[0].x >= -20);
+});
+
+test('switching format rescales actor positions into the new pitch bounds', async () => {
+  const { createSampleScenario, rescaleScenario, TACTIC_PITCHES } = await loadTactics();
+  const source = createSampleScenario('11');
+  const resized = rescaleScenario(source, 'futsal');
+  const pitch = TACTIC_PITCHES.futsal;
+
+  assert.equal(resized.mode, 'futsal');
+  assert.equal(resized.actors.length, source.actors.length);
+  for (const actor of resized.actors) {
+    for (const waypoint of actor.waypoints) {
+      assert.ok(waypoint.x >= -pitch.length / 2 && waypoint.x <= pitch.length / 2);
+      assert.ok(waypoint.y >= -pitch.width / 2 && waypoint.y <= pitch.width / 2);
+    }
+  }
+});
+
+test('shortening the duration clamps all keyframe times', async () => {
+  const { createSampleScenario, setScenarioDuration } = await loadTactics();
+  const shortened = setScenarioDuration(createSampleScenario('11'), 4);
+
+  assert.equal(shortened.duration, 4);
+  for (const actor of shortened.actors) {
+    for (const waypoint of actor.waypoints) assert.ok(waypoint.t <= 4);
+  }
+});

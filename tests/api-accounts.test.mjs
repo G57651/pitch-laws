@@ -153,3 +153,85 @@ test('ACCOUNT_RETENTION_DAYS governs session expiry and admin inactive classific
   assert.ok(Math.abs(age - 30 * 24 * 60 * 60 * 1000) < 5 * 60 * 1000);
   assert.ok(data.users.some((item) => item.id === user.id));
 });
+
+test('signed-in members can create, list, update and delete their own tactic scenarios', async () => {
+  const env = makeEnv();
+  await register(env, 'coach');
+  const login = await api(env, '/api/auth/login', {
+    method: 'POST',
+    body: { username: 'coach', password: 'secret123' },
+  });
+  const cookie = cookieFrom(login);
+  const scenario = {
+    schemaVersion: 1,
+    title: '越位瞬间复盘',
+    note: '观察进攻球员前插的时机',
+    mode: '11',
+    duration: 8,
+    actors: [
+      {
+        id: 'sample-attack-9',
+        kind: 'player',
+        team: 'attack',
+        number: 9,
+        waypoints: [
+          { t: 0, x: -10, y: 0 },
+          { t: 4, x: 8, y: 2 },
+        ],
+      },
+      {
+        id: 'sample-ball',
+        kind: 'ball',
+        team: 'ball',
+        number: 0,
+        waypoints: [{ t: 0, x: -10, y: 0 }],
+      },
+    ],
+  };
+
+  const created = await api(env, '/api/tactic-scenarios', {
+    method: 'POST',
+    body: { scenario },
+    cookie,
+  });
+  assert.equal(created.status, 201);
+  const createdScenario = (await created.json()).scenario;
+  assert.ok(createdScenario.id);
+  assert.equal(createdScenario.title, '越位瞬间复盘');
+
+  const listed = await api(env, '/api/tactic-scenarios/mine', { cookie });
+  assert.equal(listed.status, 200);
+  const list = await listed.json();
+  assert.equal(list.scenarios.length, 1);
+  assert.equal(list.scenarios[0].actors.length, 2);
+
+  const updated = await api(env, `/api/tactic-scenarios/${createdScenario.id}`, {
+    method: 'PATCH',
+    cookie,
+    body: { scenario: { ...scenario, title: '更新后的复盘', duration: 12 } },
+  });
+  assert.equal(updated.status, 200);
+  const updatedScenario = (await updated.json()).scenario;
+  assert.equal(updatedScenario.title, '更新后的复盘');
+  assert.equal(updatedScenario.duration, 12);
+
+  await register(env, 'othercoach');
+  const otherLogin = await api(env, '/api/auth/login', {
+    method: 'POST',
+    body: { username: 'othercoach', password: 'secret123' },
+  });
+  const forbidden = await api(env, `/api/tactic-scenarios/${createdScenario.id}`, {
+    method: 'PATCH',
+    cookie: cookieFrom(otherLogin),
+    body: { scenario },
+  });
+  assert.equal(forbidden.status, 403);
+
+  const deleted = await api(env, `/api/tactic-scenarios/${createdScenario.id}`, {
+    method: 'DELETE',
+    cookie,
+  });
+  assert.equal(deleted.status, 200);
+  const afterDelete = await api(env, '/api/tactic-scenarios/mine', { cookie });
+  assert.equal((await afterDelete.json()).scenarios.length, 0);
+});

@@ -26,6 +26,12 @@ export function getHeaderNav(pathname: string): HeaderNavItem[] {
   return [
     { key: 'home', label: '首页', href: '/', active: path === '/' || path === '/index.html' },
     {
+      key: 'tactics',
+      label: '3D演示',
+      href: '/tactics',
+      active: path === '/tactics' || path.startsWith('/tactics/'),
+    },
+    {
       key: '11',
       label: '十一人制',
       href: '/laws/11/',

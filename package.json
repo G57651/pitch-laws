@@ -33,10 +33,12 @@
     "marked": "^18.4.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tailwindcss": "^4.3.5"
+    "tailwindcss": "^4.3.5",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
+    "@types/three": "^0.188.0",
     "typescript": "^6.0.3",
     "wrangler": "^4.177.0"
   }
