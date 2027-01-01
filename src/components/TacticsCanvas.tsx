@@ -395,43 +395,182 @@ function drawNumberTexture(number: number, color: string): THREE.CanvasTexture {
 function createPlayerToken(actor: TacticActor, scale: number, accent: string): THREE.Group {
   const group = new THREE.Group();
   group.userData.actorId = actor.id;
+  group.userData.kind = actor.kind;
   const teamColor = tacticTeamColor(actor.team);
-  const baseMaterial = new THREE.MeshStandardMaterial({
+  const shirtMaterial = new THREE.MeshStandardMaterial({
     color: teamColor,
-    roughness: 0.42,
-    metalness: 0.12,
+    roughness: 0.46,
+    metalness: 0.02,
   });
-  const bodyMaterial = new THREE.MeshStandardMaterial({
-    color: teamColor,
-    roughness: 0.5,
-    metalness: 0.08,
+  const shortsMaterial = new THREE.MeshStandardMaterial({ color: '#13251D', roughness: 0.7 });
+  const socksMaterial = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.64 });
+  const bootsMaterial = new THREE.MeshStandardMaterial({ color: '#0B131B', roughness: 0.4, metalness: 0.08 });
+  const trimMaterial = new THREE.MeshStandardMaterial({ color: '#F4F0E4', roughness: 0.58 });
+  const skinTones = ['#F0CDB4', '#E5BA99', '#D7A27C', '#C18A62', '#9A6747', '#F5DDC8'];
+  const hairColors = ['#1B1613', '#2C1D15', '#3C2A1E', '#5A4431', '#0D0C0B'];
+  const seed = Math.abs(actor.number);
+  const skinMaterial = new THREE.MeshStandardMaterial({
+    color: skinTones[seed % skinTones.length],
+    roughness: 0.74,
   });
-  const skinMaterial = new THREE.MeshStandardMaterial({ color: '#F4D9BF', roughness: 0.62 });
+  const hairMaterial = new THREE.MeshStandardMaterial({
+    color: hairColors[(seed * 3 + 1) % hairColors.length],
+    roughness: 0.86,
+  });
 
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(scale, scale * 1.08, scale * 0.26, 32), baseMaterial);
-  base.position.y = scale * 0.22;
-  base.castShadow = true;
-  base.receiveShadow = true;
-  group.add(base);
+  const addPart = (
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    rotation?: [number, number, number],
+    partScale?: [number, number, number],
+  ) => {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(x * scale, y * scale, z * scale);
+    if (rotation) mesh.rotation.set(rotation[0], rotation[1], rotation[2]);
+    if (partScale) mesh.scale.set(partScale[0], partScale[1], partScale[2]);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    return mesh;
+  };
 
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(scale * 0.44, scale * 0.76, scale * 1.14, 24), bodyMaterial);
-  body.position.y = scale * 0.9;
-  body.castShadow = true;
-  group.add(body);
+  // 双腿、球袜与球鞋：站立时双脚自然分开。
+  for (const side of [-1, 1] as const) {
+    addPart(
+      new THREE.CapsuleGeometry(scale * 0.12, scale * 0.16, 6, 12),
+      shortsMaterial,
+      side * 0.145,
+      0.87,
+      0,
+      [0, 0, side * 0.035],
+    );
+    addPart(new THREE.SphereGeometry(scale * 0.1, 14, 10), skinMaterial, side * 0.15, 0.67, 0.005);
+    addPart(
+      new THREE.CapsuleGeometry(scale * 0.092, scale * 0.3, 6, 12),
+      socksMaterial,
+      side * 0.15,
+      0.39,
+      0,
+      [0, 0, side * 0.018],
+    );
+    addPart(
+      new THREE.CylinderGeometry(scale * 0.107, scale * 0.107, scale * 0.045, 14),
+      trimMaterial,
+      side * 0.15,
+      0.615,
+      0,
+    );
+    addPart(
+      new THREE.SphereGeometry(scale * 0.11, 16, 10),
+      bootsMaterial,
+      side * 0.15,
+      0.085,
+      0.062,
+      [0, 0, 0],
+      [1.02, 0.55, 1.72],
+    );
+  }
 
-  const shoulder = new THREE.Mesh(new THREE.SphereGeometry(scale * 0.48, 20, 12), bodyMaterial);
-  shoulder.position.y = scale * 1.43;
-  shoulder.scale.y = 0.55;
-  shoulder.castShadow = true;
-  group.add(shoulder);
+  // 短裤、躯干与球衣。
+  addPart(
+    new THREE.SphereGeometry(scale * 0.22, 18, 12),
+    shortsMaterial,
+    0,
+    1.03,
+    0,
+    [0, 0, 0],
+    [1.13, 0.62, 0.84],
+  );
+  addPart(
+    new THREE.CapsuleGeometry(scale * 0.245, scale * 0.32, 8, 16),
+    shirtMaterial,
+    0,
+    1.38,
+    0,
+    [0, 0, 0],
+    [1.04, 1, 0.74],
+  );
+  addPart(
+    new THREE.TorusGeometry(scale * 0.115, scale * 0.024, 8, 18),
+    trimMaterial,
+    0,
+    1.71,
+    0,
+    [Math.PI / 2, 0, 0],
+  );
 
-  const head = new THREE.Mesh(new THREE.SphereGeometry(scale * 0.34, 20, 14), skinMaterial);
-  head.position.y = scale * 1.85;
-  head.castShadow = true;
-  group.add(head);
+  // 双臂自然下垂，手掌、前臂与短袖球衣分层。
+  for (const side of [-1, 1] as const) {
+    addPart(
+      new THREE.CapsuleGeometry(scale * 0.085, scale * 0.15, 6, 10),
+      shirtMaterial,
+      side * 0.335,
+      1.5,
+      0,
+      [0, 0, side * 0.16],
+    );
+    addPart(
+      new THREE.CapsuleGeometry(scale * 0.064, scale * 0.2, 6, 10),
+      skinMaterial,
+      side * 0.397,
+      1.22,
+      0.012,
+      [0, 0, side * 0.11],
+    );
+    addPart(new THREE.SphereGeometry(scale * 0.075, 12, 10), skinMaterial, side * 0.425, 1.035, 0.02);
+    addPart(
+      new THREE.CylinderGeometry(scale * 0.088, scale * 0.088, scale * 0.035, 12),
+      trimMaterial,
+      side * 0.335,
+      1.365,
+      0,
+      [0, 0, side * 0.16],
+    );
+  }
+
+  // 脖子、头部、耳朵、鼻子与头发轮廓。
+  addPart(new THREE.CylinderGeometry(scale * 0.085, scale * 0.098, scale * 0.14, 14), skinMaterial, 0, 1.76, 0);
+  addPart(
+    new THREE.SphereGeometry(scale * 0.225, 24, 18),
+    skinMaterial,
+    0,
+    1.97,
+    0,
+    [0, 0, 0],
+    [0.92, 1.08, 0.96],
+  );
+  for (const side of [-1, 1] as const) {
+    addPart(new THREE.SphereGeometry(scale * 0.045, 10, 8), skinMaterial, side * 0.205, 1.97, 0);
+  }
+  addPart(new THREE.SphereGeometry(scale * 0.038, 10, 8), skinMaterial, 0, 1.955, 0.213);
+  addPart(
+    new THREE.SphereGeometry(scale * 0.236, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    hairMaterial,
+    0,
+    1.985,
+    -0.006,
+    [0, 0, 0],
+    [0.94, 1, 0.98],
+  );
+
+  const hitProxy = new THREE.Mesh(
+    new THREE.CylinderGeometry(scale * 0.5, scale * 0.5, scale * 2.25, 8),
+    new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      colorWrite: false,
+    }),
+  );
+  hitProxy.position.y = scale * 1.12;
+  hitProxy.userData.hitProxy = true;
+  group.add(hitProxy);
 
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(scale * 1.12, scale * 1.34, 48),
+    new THREE.RingGeometry(scale * 0.55, scale * 0.68, 48),
     new THREE.MeshBasicMaterial({
       color: accent,
       transparent: true,
@@ -454,8 +593,8 @@ function createPlayerToken(actor: TacticActor, scale: number, accent: string): T
     depthWrite: false,
   });
   const label = new THREE.Sprite(labelMaterial);
-  label.scale.set(scale * 1.05, scale * 1.05, 1);
-  label.position.y = scale * 2.62;
+  label.scale.set(scale * 0.88, scale * 0.88, 1);
+  label.position.y = scale * 2.55;
   label.renderOrder = 8;
   group.add(label);
   return group;
@@ -464,7 +603,8 @@ function createPlayerToken(actor: TacticActor, scale: number, accent: string): T
 function createBallToken(actor: TacticActor, scale: number, accent: string): THREE.Group {
   const group = new THREE.Group();
   group.userData.actorId = actor.id;
-  const radius = scale * 0.48;
+  group.userData.kind = actor.kind;
+  const radius = scale * 0.28;
   const ball = new THREE.Mesh(
     new THREE.SphereGeometry(radius, 32, 20),
     new THREE.MeshStandardMaterial({
@@ -493,6 +633,18 @@ function createBallToken(actor: TacticActor, scale: number, accent: string): THR
   ring.renderOrder = 3;
   group.add(ring);
   group.userData.selectionRing = ring;
+  const hitProxy = new THREE.Mesh(
+    new THREE.CylinderGeometry(scale * 0.62, scale * 0.62, scale * 1.3, 12),
+    new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      colorWrite: false,
+    }),
+  );
+  hitProxy.position.y = scale * 0.65;
+  hitProxy.userData.hitProxy = true;
+  group.add(hitProxy);
   return group;
 }
 
@@ -509,6 +661,17 @@ function syncActorPositions(
     const point = actorPointAt(actor, time);
     if (!point) continue;
     group.position.set(point.x, PLAYER_Y, point.y);
+    if (actor.kind === 'player') {
+      const firstTime = actor.waypoints[0]?.t ?? 0;
+      const lastTime = actor.waypoints[actor.waypoints.length - 1]?.t ?? 0;
+      const behind = actorPointAt(actor, Math.max(firstTime, time - 0.06));
+      const ahead = actorPointAt(actor, Math.min(lastTime, time + 0.06));
+      if (behind && ahead) {
+        const dx = ahead.x - behind.x;
+        const dz = ahead.y - behind.y;
+        if (dx * dx + dz * dz > 0.0004) group.rotation.y = Math.atan2(dx, dz);
+      }
+    }
   }
 }
 

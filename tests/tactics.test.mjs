@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -115,4 +116,15 @@ test('shortening the duration clamps all keyframe times', async () => {
   for (const actor of shortened.actors) {
     for (const waypoint of actor.waypoints) assert.ok(waypoint.t <= 4);
   }
+});
+
+test('the 3D player model is built as a humanoid figure rather than a cylinder marker', async () => {
+  const source = readFileSync(path.join(root, 'src', 'components', 'TacticsCanvas.tsx'), 'utf8');
+
+  assert.match(source, /function createPlayerToken/);
+  assert.match(source, /CapsuleGeometry\(scale \* 0\.12/);
+  assert.match(source, /CapsuleGeometry\(scale \* 0\.245/);
+  assert.match(source, /SphereGeometry\(scale \* 0\.225/);
+  assert.match(source, /TorusGeometry\(scale \* 0\.115/);
+  assert.doesNotMatch(source, /CylinderGeometry\(scale, scale \* 1\.08/);
 });

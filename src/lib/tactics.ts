@@ -86,7 +86,7 @@ export const TACTIC_PITCHES: Record<LawMode, TacticPitch> = {
     goalAreaWidth: 18.32,
     penaltySpot: 11,
     teamPlayers: 11,
-    tokenScale: 2.05,
+    tokenScale: 2.3,
   },
   futsal: {
     mode: 'futsal',
@@ -104,7 +104,7 @@ export const TACTIC_PITCHES: Record<LawMode, TacticPitch> = {
     goalAreaWidth: 0,
     penaltySpot: 6,
     teamPlayers: 5,
-    tokenScale: 0.86,
+    tokenScale: 1,
   },
 };
 
