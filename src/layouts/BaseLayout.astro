@@ -26,12 +26,13 @@ const site = Astro.site ?? new URL('https://lwas.pages.dev');
 const canonical = new URL(Astro.url.pathname, site);
 const fullTitle = title.includes('执哨') ? title : `${title} · 执哨 WHISTLE`;
 const isFutsal = mode === 'futsal' || Astro.url.pathname.startsWith('/laws/futsal');
+const isTactics = Astro.url.pathname === '/tactics' || Astro.url.pathname === '/tactics/';
 const keywordsContent = Array.isArray(keywords) ? keywords.join(',') : keywords;
 const structuredData = JSON.stringify(buildWebsiteStructuredData(canonical.href));
 ---
 
 <!doctype html>
-<html lang="zh-CN" data-mode={mode ?? (isFutsal ? 'futsal' : '11')}>
+<html lang="zh-CN" data-mode={mode ?? (isFutsal ? 'futsal' : '11')} data-page={isTactics ? 'tactics' : undefined}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />

@@ -449,7 +449,7 @@ function TacticsWorkspace() {
   return (
     <>
       <header className="hero-bg relative text-cream">
-        <div className="shell py-5 sm:py-9">
+        <div className="shell py-5 sm:py-9 2xl:py-12">
           <nav className="flex items-center gap-2 text-[12.5px] text-cream/65" aria-label="面包屑">
             <a href="/" className="transition-colors hover:text-cream">首页</a>
             <span aria-hidden="true">/</span>
@@ -458,7 +458,7 @@ function TacticsWorkspace() {
           <div className="mt-4 flex flex-col gap-4 sm:mt-5 lg:flex-row lg:items-end lg:justify-between">
             <div className="max-w-3xl">
               <p className="eyebrow text-cream/65">TACTICS LAB · 3D MATCH REPLAY</p>
-              <h1 className="cn-title mt-2 text-[26px] leading-tight text-cream sm:text-[38px]">3D 战术演示</h1>
+              <h1 className="cn-title mt-2 text-[26px] leading-tight text-cream sm:text-[38px] 2xl:text-[44px]">3D 战术演示</h1>
               <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-cream/75 sm:text-[14.5px]">
                 在可旋转的足球场沙盘上摆放进攻球员、防守球员与足球，记录每个对象的关键位置和运动轨迹，再用共享时间轴复现球场上的那一瞬间。
               </p>
@@ -510,10 +510,10 @@ function TacticsWorkspace() {
           </div>
         )}
 
-        <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_390px]">
+        <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_390px] 2xl:grid-cols-[minmax(0,1fr)_440px]">
           <div className="flex min-w-0 flex-col gap-3">
             <div className="order-2 rounded-[22px] border border-cream/10 bg-[#04130e] p-2 shadow-[0_22px_60px_-28px_rgba(4,19,14,0.85)] sm:p-3">
-              <div className="h-[clamp(300px,54vh,520px)] sm:h-[clamp(380px,56vh,620px)] lg:h-[clamp(420px,calc(100vh_-_170px),670px)]">
+              <div className="h-[clamp(300px,54vh,520px)] sm:h-[clamp(380px,56vh,620px)] lg:h-[clamp(420px,calc(100vh_-_170px),980px)]">
                 <TacticsCanvas
                   scenario={scenario}
                   currentTime={currentTime}
@@ -557,7 +557,7 @@ function TacticsWorkspace() {
             </div>
           </div>
 
-          <aside className="flex min-w-0 flex-col gap-4 md:grid md:grid-cols-2 md:items-start md:gap-4 lg:flex lg:flex-col">
+          <aside className="flex min-w-0 flex-col gap-4 md:grid md:grid-cols-2 md:items-start md:gap-4 lg:flex lg:flex-col lg:items-stretch">
             <section className="card order-3 p-4">
               <div className="flex items-center justify-between gap-3">
                 <p className="eyebrow text-grass">SCENARIO · 场景</p>
@@ -682,7 +682,7 @@ function TacticsWorkspace() {
                     场上还没有对象。使用上方「添加进攻球员」「添加防守球员」「添加 / 移动足球」开始摆位。
                   </p>
                 ) : (
-                  <div className="max-h-[190px] space-y-1.5 overflow-y-auto pr-1">
+                  <div className="max-h-[190px] space-y-1.5 overflow-y-auto pr-1 2xl:max-h-[300px]">
                     {scenario.actors.map((actor) => {
                       const active = actor.id === selectedId;
                       return (
@@ -862,7 +862,7 @@ function TacticsWorkspace() {
                       还没有云端演示。完成摆位后点击「保存到云端」。
                     </p>
                   ) : (
-                    <div className="mt-2 max-h-[190px] space-y-1.5 overflow-y-auto pr-1">
+                    <div className="mt-2 max-h-[190px] space-y-1.5 overflow-y-auto pr-1 2xl:max-h-[300px]">
                       {cloudList.map((item) => (
                         <div
                           key={item.id}
