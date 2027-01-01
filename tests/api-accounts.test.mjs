@@ -180,6 +180,14 @@ test('signed-in members can create, list, update and delete their own tactic sce
         ],
       },
       {
+        id: 'sample-defense-1',
+        kind: 'player',
+        team: 'defense',
+        number: 1,
+        isGoalkeeper: true,
+        waypoints: [{ t: 0, x: 44, y: 0 }],
+      },
+      {
         id: 'sample-ball',
         kind: 'ball',
         team: 'ball',
@@ -198,12 +206,15 @@ test('signed-in members can create, list, update and delete their own tactic sce
   const createdScenario = (await created.json()).scenario;
   assert.ok(createdScenario.id);
   assert.equal(createdScenario.title, '越位瞬间复盘');
+  assert.equal(createdScenario.actors.find((actor) => actor.id === 'sample-attack-9').isGoalkeeper, false, '旧客户端不带字段时默认非门将');
+  assert.equal(createdScenario.actors.find((actor) => actor.id === 'sample-defense-1').isGoalkeeper, true, '云端规范化保留门将标记');
 
   const listed = await api(env, '/api/tactic-scenarios/mine', { cookie });
   assert.equal(listed.status, 200);
   const list = await listed.json();
   assert.equal(list.scenarios.length, 1);
-  assert.equal(list.scenarios[0].actors.length, 2);
+  assert.equal(list.scenarios[0].actors.length, 3);
+  assert.equal(list.scenarios[0].actors.find((actor) => actor.id === 'sample-defense-1').isGoalkeeper, true);
 
   const updated = await api(env, `/api/tactic-scenarios/${createdScenario.id}`, {
     method: 'PATCH',

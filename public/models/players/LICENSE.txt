@@ -9,5 +9,7 @@ License: CC0 1.0 Universal (Public Domain Dedication)
 https://creativecommons.org/publicdomain/zero/1.0/
 
 The distributed GLB was resized and recompressed for this website.
-Football kit meshes, team colors, skin/hair variants and procedural motion
-are applied at runtime by the website.
+Football kit meshes (with fixed jersey cut for all players; goalkeepers use
+their own kit colours, gloves and team-coloured collar), team colors,
+skin/hair variants and procedural motion are applied at runtime by the
+website. Goal frames, nets and football textures are procedurally generated.

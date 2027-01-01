@@ -4,10 +4,14 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   createPlayerModel,
   disposePlayerTemplate,
+  GOALKEEPER_KIT,
   loadPlayerTemplate,
   updatePlayerAnimations,
   type PlayerTemplate,
 } from '@/lib/player-model';
+import { createGoal, createGoalNetMaterial } from '@/lib/goal-model';
+import { BALL_GROUND_Y, updateBallRolling } from '@/lib/ball-motion';
+import { actorHeadingAt } from '@/lib/player-motion';
 import {
   actorPointAt,
   clampTacticPoint,
@@ -18,7 +22,7 @@ import {
   type TacticScenario,
 } from '@/lib/tactics';
 
-export type TacticsTool = 'select' | 'add-attack' | 'add-defense' | 'add-ball';
+export type TacticsTool = 'select' | 'add-attack' | 'add-defense' | 'add-goalkeeper' | 'add-ball';
 
 interface TacticsCanvasProps {
   scenario: TacticScenario;
@@ -152,76 +156,6 @@ function addArcRibbon(
   parent.add(mesh);
 }
 
-function addGoal(
-  parent: THREE.Group,
-  side: -1 | 1,
-  pitch: (typeof TACTIC_PITCHES)[keyof typeof TACTIC_PITCHES],
-  frameMaterial: THREE.Material,
-) {
-  const goalLineX = side * (pitch.length / 2);
-  const backX = side * (pitch.length / 2 + pitch.goalDepth);
-  const halfGoal = pitch.goalWidth / 2;
-  const postRadius = Math.max(0.045, pitch.goalWidth * 0.035);
-  const frame = new THREE.Group();
-  frame.name = 'goal';
-
-  const postGeometry = new THREE.CylinderGeometry(postRadius, postRadius, pitch.goalHeight, 10);
-  for (const z of [-halfGoal, halfGoal]) {
-    const post = new THREE.Mesh(postGeometry.clone(), frameMaterial);
-    post.position.set(goalLineX, pitch.goalHeight / 2, z);
-    post.castShadow = true;
-    frame.add(post);
-    const backPost = new THREE.Mesh(postGeometry.clone(), frameMaterial);
-    backPost.position.set(backX, pitch.goalHeight / 2, z);
-    backPost.castShadow = true;
-    frame.add(backPost);
-  }
-  postGeometry.dispose();
-
-  const crossbarGeometry = new THREE.CylinderGeometry(postRadius, postRadius, pitch.goalWidth + postRadius * 2, 10);
-  const crossbar = new THREE.Mesh(crossbarGeometry, frameMaterial);
-  crossbar.rotation.x = Math.PI / 2;
-  crossbar.position.set(goalLineX, pitch.goalHeight, 0);
-  crossbar.castShadow = true;
-  frame.add(crossbar);
-  const backBar = new THREE.Mesh(crossbarGeometry.clone(), frameMaterial);
-  backBar.rotation.x = Math.PI / 2;
-  backBar.position.set(backX, pitch.goalHeight, 0);
-  frame.add(backBar);
-  crossbarGeometry.dispose();
-  const topSideGeometry = new THREE.CylinderGeometry(postRadius * 0.75, postRadius * 0.75, pitch.goalDepth, 8);
-  for (const z of [-halfGoal, halfGoal]) {
-    const sideBar = new THREE.Mesh(topSideGeometry.clone(), frameMaterial);
-    sideBar.rotation.z = Math.PI / 2;
-    sideBar.position.set((goalLineX + backX) / 2, pitch.goalHeight, z);
-    frame.add(sideBar);
-  }
-  topSideGeometry.dispose();
-
-  const netMaterial = new THREE.MeshBasicMaterial({
-    color: '#F7F4EA',
-    transparent: true,
-    opacity: 0.1,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  const backNet = new THREE.Mesh(new THREE.PlaneGeometry(pitch.goalWidth, pitch.goalHeight), netMaterial);
-  backNet.rotation.y = Math.PI / 2;
-  backNet.position.set(backX, pitch.goalHeight / 2, 0);
-  frame.add(backNet);
-  const topNet = new THREE.Mesh(new THREE.PlaneGeometry(pitch.goalDepth, pitch.goalWidth), netMaterial);
-  topNet.rotation.z = Math.PI / 2;
-  topNet.rotation.y = Math.PI / 2;
-  topNet.position.set((goalLineX + backX) / 2, pitch.goalHeight, 0);
-  frame.add(topNet);
-  for (const z of [-halfGoal, halfGoal]) {
-    const sideNet = new THREE.Mesh(new THREE.PlaneGeometry(pitch.goalDepth, pitch.goalHeight), netMaterial);
-    sideNet.position.set((goalLineX + backX) / 2, pitch.goalHeight / 2, z);
-    frame.add(sideNet);
-  }
-  parent.add(frame);
-}
-
 function buildPitch(mode: TacticScenario['mode']): THREE.Group {
   const pitch = TACTIC_PITCHES[mode];
   const group = new THREE.Group();
@@ -260,7 +194,7 @@ function buildPitch(mode: TacticScenario['mode']): THREE.Group {
     opacity: isFutsal ? 0.86 : 0.82,
     side: THREE.DoubleSide,
   });
-  const thickness = isFutsal ? 0.075 : 0.2;
+  const thickness = isFutsal ? 0.08 : 0.12;
   addLineRect(group, 0, width / 2, length + thickness, thickness, lineMaterial);
   addLineRect(group, 0, -width / 2, length + thickness, thickness, lineMaterial);
   addLineRect(group, -length / 2, 0, thickness, width + thickness, lineMaterial);
@@ -357,25 +291,43 @@ function buildPitch(mode: TacticScenario['mode']): THREE.Group {
   }
 
   const goalFrameMaterial = new THREE.MeshStandardMaterial({
-    color: '#F7F4EA',
-    roughness: 0.34,
-    metalness: 0.12,
+    color: '#FFFFFF',
+    roughness: 0.3,
+    metalness: 0.1,
   });
-  addGoal(group, -1, pitch, goalFrameMaterial);
-  addGoal(group, 1, pitch, goalFrameMaterial);
+  const goalSupportMaterial = new THREE.MeshStandardMaterial({
+    color: '#E3E9E7',
+    roughness: 0.38,
+    metalness: 0.18,
+  });
+  const goalCounterweightMaterial = new THREE.MeshStandardMaterial({
+    color: '#364248',
+    roughness: 0.66,
+    metalness: 0.16,
+  });
+  const goalMaterials = {
+    frame: goalFrameMaterial,
+    support: goalSupportMaterial,
+    counterweight: goalCounterweightMaterial,
+    net: createGoalNetMaterial(),
+  };
+  createGoal(group, -1, pitch, goalMaterials);
+  createGoal(group, 1, pitch, goalMaterials);
 
   return group;
 }
 
 function drawFootballTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
+  canvas.width = 512;
   canvas.height = 256;
   const context = canvas.getContext('2d');
   if (context) {
-    context.fillStyle = '#F6F2E5';
-    context.fillRect(0, 0, 256, 256);
-    context.fillStyle = '#14231C';
+    context.fillStyle = '#F7F4EA';
+    context.fillRect(0, 0, 512, 256);
+    context.strokeStyle = 'rgba(40, 52, 46, 0.42)';
+    context.lineWidth = 2.2;
+    context.fillStyle = '#17231D';
     const drawPentagon = (cx: number, cy: number, radius: number, rotation = 0) => {
       context.beginPath();
       for (let index = 0; index < 5; index += 1) {
@@ -387,20 +339,43 @@ function drawFootballTexture(): THREE.CanvasTexture {
       }
       context.closePath();
       context.fill();
+      context.stroke();
     };
-    drawPentagon(128, 48, 27, -Math.PI / 2);
-    drawPentagon(47, 132, 25, 0.2);
-    drawPentagon(207, 132, 25, Math.PI);
-    drawPentagon(128, 208, 27, Math.PI / 2);
-    drawPentagon(128, 128, 31, 0.1);
+    const patches: Array<[number, number, number, number]> = [
+      [64, 48, 24, -Math.PI / 2],
+      [220, 44, 25, -Math.PI / 2],
+      [380, 52, 24, -Math.PI / 2],
+      [140, 128, 30, 0.1],
+      [300, 132, 30, 0.35],
+      [462, 128, 29, -0.2],
+      [60, 210, 24, Math.PI / 2],
+      [226, 212, 25, Math.PI / 2],
+      [392, 204, 24, Math.PI / 2],
+    ];
+    // 连接黑色五边形的接缝线让旋转轨迹更易辨识。
+    for (let i = 0; i < patches.length; i += 1) {
+      const [x1, y1] = patches[i];
+      for (let j = i + 1; j < patches.length; j += 1) {
+        const [x2, y2] = patches[j];
+        const d = Math.hypot(x2 - x1, y2 - y1);
+        if (d < 185) {
+          context.beginPath();
+          context.moveTo(x1, y1);
+          context.lineTo(x2, y2);
+          context.stroke();
+        }
+      }
+    }
+    for (const [cx, cy, radius, rotation] of patches) drawPentagon(cx, cy, radius, rotation);
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
   texture.needsUpdate = true;
   return texture;
 }
 
-function drawNumberTexture(number: number, color: string): THREE.CanvasTexture {
+function drawNumberTexture(number: number, color: string, isGoalkeeper = false): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 128;
   canvas.height = 128;
@@ -411,14 +386,21 @@ function drawNumberTexture(number: number, color: string): THREE.CanvasTexture {
     context.beginPath();
     context.arc(64, 64, 57, 0, Math.PI * 2);
     context.fill();
-    context.lineWidth = 6;
-    context.strokeStyle = 'rgba(255,255,255,0.92)';
+    context.lineWidth = isGoalkeeper ? 9 : 6;
+    context.strokeStyle = isGoalkeeper ? GOALKEEPER_KIT.gloves : 'rgba(255,255,255,0.92)';
     context.stroke();
     context.fillStyle = '#081C15';
-    context.font = '700 66px "Barlow Condensed", "Arial Narrow", Arial, sans-serif';
     context.textAlign = 'center';
     context.textBaseline = 'middle';
-    context.fillText(String(number), 64, 69);
+    if (isGoalkeeper) {
+      context.font = '700 52px "Barlow Condensed", "Arial Narrow", Arial, sans-serif';
+      context.fillText(String(number), 64, 55);
+      context.font = '800 23px "Barlow Condensed", "Arial Narrow", Arial, sans-serif';
+      context.fillText('GK', 64, 101);
+    } else {
+      context.font = '700 66px "Barlow Condensed", "Arial Narrow", Arial, sans-serif';
+      context.fillText(String(number), 64, 69);
+    }
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -463,8 +445,9 @@ function addPlayerOverlay(
   group.add(ring);
   group.userData.selectionRing = ring;
 
+  const isGoalkeeper = actor.kind === 'player' && actor.isGoalkeeper === true;
   const labelMaterial = new THREE.SpriteMaterial({
-    map: drawNumberTexture(actor.number, teamColor),
+    map: drawNumberTexture(actor.number, teamColor, isGoalkeeper),
     transparent: true,
     depthTest: false,
     depthWrite: false,
@@ -480,14 +463,23 @@ function createPrimitivePlayerToken(actor: TacticActor, scale: number, accent: s
   const group = new THREE.Group();
   group.userData.actorId = actor.id;
   group.userData.kind = actor.kind;
+  group.userData.isGoalkeeper = actor.isGoalkeeper === true;
+  const isGoalkeeper = actor.isGoalkeeper === true;
   const teamColor = tacticTeamColor(actor.team);
   const shirtMaterial = new THREE.MeshStandardMaterial({
-    color: teamColor,
+    color: isGoalkeeper ? GOALKEEPER_KIT.shirt : teamColor,
     roughness: 0.46,
     metalness: 0.02,
   });
-  const shortsMaterial = new THREE.MeshStandardMaterial({ color: '#13251D', roughness: 0.7 });
-  const socksMaterial = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.64 });
+  const shortsMaterial = new THREE.MeshStandardMaterial({
+    color: isGoalkeeper ? GOALKEEPER_KIT.shorts : '#13251D',
+    roughness: 0.7,
+  });
+  const socksMaterial = new THREE.MeshStandardMaterial({
+    color: isGoalkeeper ? GOALKEEPER_KIT.socks : teamColor,
+    roughness: 0.64,
+  });
+  const glovesMaterial = new THREE.MeshStandardMaterial({ color: GOALKEEPER_KIT.gloves, roughness: 0.55 });
   const bootsMaterial = new THREE.MeshStandardMaterial({ color: '#0B131B', roughness: 0.4, metalness: 0.08 });
   const trimMaterial = new THREE.MeshStandardMaterial({ color: '#F4F0E4', roughness: 0.58 });
   const skinTones = ['#F0CDB4', '#E5BA99', '#D7A27C', '#C18A62', '#9A6747', '#F5DDC8'];
@@ -604,7 +596,13 @@ function createPrimitivePlayerToken(actor: TacticActor, scale: number, accent: s
       0.012,
       [0, 0, side * 0.11],
     );
-    addPart(new THREE.SphereGeometry(scale * 0.075, 12, 10), skinMaterial, side * 0.425, 1.035, 0.02);
+    addPart(
+      new THREE.SphereGeometry(scale * (isGoalkeeper ? 0.092 : 0.075), 12, 10),
+      isGoalkeeper ? glovesMaterial : skinMaterial,
+      side * 0.425,
+      1.035,
+      0.02,
+    );
     addPart(
       new THREE.CylinderGeometry(scale * 0.088, scale * 0.088, scale * 0.035, 12),
       trimMaterial,
@@ -650,36 +648,46 @@ function createPlayerToken(
   accent: string,
   template: PlayerTemplate | null,
 ): THREE.Group {
-  if (!template) return createPrimitivePlayerToken(actor, scale, accent);
+  if (!template) {
+    const fallback = createPrimitivePlayerToken(actor, scale, accent);
+    fallback.userData.tokenScale = scale;
+    return fallback;
+  }
   const group = new THREE.Group();
   group.userData.actorId = actor.id;
   group.userData.kind = actor.kind;
+  group.userData.isGoalkeeper = actor.isGoalkeeper === true;
+  group.userData.tokenScale = scale;
   const model = createPlayerModel(actor, scale, template);
   group.add(model.root);
   group.userData.animator = model.animator;
+  group.userData.modelRoot = model.root;
   addPlayerOverlay(group, actor, scale, accent);
   return group;
 }
 
-function createBallToken(actor: TacticActor, scale: number, accent: string): THREE.Group {
+function createBallToken(actor: TacticActor, radius: number, scale: number, accent: string): THREE.Group {
   const group = new THREE.Group();
   group.userData.actorId = actor.id;
   group.userData.kind = actor.kind;
-  const radius = scale * 0.28;
+  group.userData.ballRadius = radius;
   const ball = new THREE.Mesh(
-    new THREE.SphereGeometry(radius, 32, 20),
+    new THREE.SphereGeometry(radius, 32, 22),
     new THREE.MeshStandardMaterial({
       map: drawFootballTexture(),
       roughness: 0.62,
       metalness: 0.02,
     }),
   );
+  ball.name = 'football-body';
   ball.position.y = radius;
   ball.castShadow = true;
+  ball.receiveShadow = true;
   group.add(ball);
+  group.userData.ballMesh = ball;
 
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(radius * 1.35, radius * 1.65, 40),
+    new THREE.RingGeometry(radius * 1.35, radius * 1.68, 40),
     new THREE.MeshBasicMaterial({
       color: accent,
       transparent: true,
@@ -689,13 +697,14 @@ function createBallToken(actor: TacticActor, scale: number, accent: string): THR
     }),
   );
   ring.rotation.x = -Math.PI / 2;
-  ring.position.y = 0.075;
+  ring.position.y = 0.068 - BALL_GROUND_Y;
   ring.visible = false;
   ring.renderOrder = 3;
   group.add(ring);
   group.userData.selectionRing = ring;
+  const hitRadius = Math.max(radius * 1.8, scale * 0.5);
   const hitProxy = new THREE.Mesh(
-    new THREE.CylinderGeometry(scale * 0.62, scale * 0.62, scale * 1.3, 12),
+    new THREE.CylinderGeometry(hitRadius, hitRadius, radius * 3.2, 12),
     new THREE.MeshBasicMaterial({
       transparent: true,
       opacity: 0,
@@ -703,7 +712,7 @@ function createBallToken(actor: TacticActor, scale: number, accent: string): THR
       colorWrite: false,
     }),
   );
-  hitProxy.position.y = scale * 0.65;
+  hitProxy.position.y = radius * 1.4;
   hitProxy.userData.hitProxy = true;
   group.add(hitProxy);
   return group;
@@ -721,18 +730,11 @@ function syncActorPositions(
     if (!group) continue;
     const point = actorPointAt(actor, time);
     if (!point) continue;
-    group.position.set(point.x, PLAYER_Y, point.y);
     if (actor.kind === 'player') {
-      const firstTime = actor.waypoints[0]?.t ?? 0;
-      const lastTime = actor.waypoints[actor.waypoints.length - 1]?.t ?? 0;
-      const behind = actorPointAt(actor, Math.max(firstTime, time - 0.06));
-      const ahead = actorPointAt(actor, Math.min(lastTime, time + 0.06));
-      if (behind && ahead) {
-        const dx = ahead.x - behind.x;
-        const dz = ahead.y - behind.y;
-        if (dx * dx + dz * dz > 0.0004) group.rotation.y = Math.atan2(dx, dz);
-      }
+      group.position.set(point.x, PLAYER_Y, point.y);
+      group.rotation.y = actorHeadingAt(actor, time, group.rotation.y);
     }
+    // 足球位置与四元数由 updateBallRolling 统一按时间同步，避免重置朝向。
   }
 }
 
@@ -856,7 +858,7 @@ function framePitch(
   if (portrait) camera.position.set(horizontal, vertical, 0);
   else camera.position.set(0, vertical, horizontal);
   controls.target.set(0, 0, 0);
-  controls.minDistance = Math.max(12, pitch.length * 0.35);
+  controls.minDistance = Math.max(5, pitch.length * 0.08);
   controls.maxDistance = Math.max(160, pitch.length * 2.4);
   controls.update();
 }
@@ -897,7 +899,7 @@ export default function TacticsCanvas({
   const actorSignature = useMemo(
     () =>
       `${scenario.mode}|${scenario.actors
-        .map((actor) => `${actor.id}:${actor.kind}:${actor.team}:${actor.number}`)
+        .map((actor) => `${actor.id}:${actor.kind}:${actor.team}:${actor.number}:${actor.isGoalkeeper ? 1 : 0}`)
         .join('|')}`,
     [scenario.mode, scenario.actors],
   );
@@ -1171,7 +1173,10 @@ export default function TacticsCanvas({
           if (handle) handle.group.position.set(next.x, 0.16, next.y);
         } else {
           const group = actorObjectsRef.current.get(drag.actorId);
-          if (group) group.position.set(next.x, PLAYER_Y, next.y);
+          if (group) {
+            const draggedKind = stateRef.current.scenario.actors.find((item) => item.id === drag.actorId)?.kind;
+            group.position.set(next.x, draggedKind === 'ball' ? BALL_GROUND_Y : PLAYER_Y, next.y);
+          }
         }
         return;
       }
@@ -1233,12 +1238,153 @@ export default function TacticsCanvas({
         actorObjectsRef.current,
         stateRef.current.currentTime,
       );
+      updateBallRolling(
+        stateRef.current.scenario.actors,
+        actorObjectsRef.current,
+        stateRef.current.currentTime,
+        TACTIC_PITCHES[stateRef.current.scenario.mode].ballVisualRadius,
+        draggingRef.current?.kind === 'actor' ? draggingRef.current.actorId : null,
+      );
       renderer.render(scene, camera);
     };
     render();
     setReady(true);
 
+    const debugWindow = window as unknown as {
+      __tacticsDebug?: {
+        snapshot: () => unknown;
+        focusCamera: (position: [number, number, number], target: [number, number, number]) => void;
+        resetCamera: () => void;
+        projectActor: (id: string) => { x: number; y: number } | null;
+        projectPoint: (x: number, z: number) => { x: number; y: number } | null;
+      };
+    };
+    if (import.meta.env.DEV) {
+      debugWindow.__tacticsDebug = {
+        snapshot: () => {
+          const goals: unknown[] = [];
+          fieldGroup.traverse((object) => {
+            if (object.name !== 'goal') return;
+            const group = object as THREE.Group;
+            const front = group.getObjectByName('goal-front-frame') as THREE.Mesh | undefined;
+            const net = group.getObjectByName('goal-net') as THREE.Mesh | undefined;
+            front?.geometry.computeBoundingBox();
+            net?.geometry.computeBoundingBox();
+            const spec = group.userData.goalSpec as { netBottomDepth: number };
+            const backLocal = group.localToWorld(new THREE.Vector3(spec.netBottomDepth, 0, 0));
+            goals.push({
+              position: group.position.toArray(),
+              rotationY: group.rotation.y,
+              spec,
+              hasFrontFrame: Boolean(front),
+              hasRearSupport: Boolean(group.getObjectByName('goal-rear-support')),
+              hasStabilizer: Boolean(group.getObjectByName('goal-stabilizer')),
+              hasNet: Boolean(net),
+              netVertices: net?.geometry.getAttribute('position')?.count ?? 0,
+              netHasTexture: Boolean((net?.material as THREE.MeshBasicMaterial | undefined)?.map),
+              frontBoxLocal: front?.geometry.boundingBox
+                ? { min: front.geometry.boundingBox.min.toArray(), max: front.geometry.boundingBox.max.toArray() }
+                : null,
+              backNetWorld: backLocal.toArray(),
+              drawCallsApprox: group.children.filter((child) => (child as THREE.Mesh).isMesh).length,
+            });
+          });
+          const players = stateRef.current.scenario.actors
+            .filter((actor) => actor.kind === 'player')
+            .map((actor) => {
+              const group = actorObjectsRef.current.get(actor.id);
+              const kits: string[] = [];
+              const kitColors: Record<string, string> = {};
+              const kitGeometryIds: Record<string, string> = {};
+              const boneLocal: Record<string, number[]> = {};
+              group?.traverse((object) => {
+                if (object.name.startsWith('Kit_')) {
+                  kits.push(object.name);
+                  const mesh = object as THREE.Mesh;
+                  const material = mesh.material as THREE.MeshStandardMaterial | undefined;
+                  if (material?.color) kitColors[object.name] = `#${material.color.getHexString()}`;
+                  if (mesh.geometry) kitGeometryIds[object.name] = mesh.geometry.uuid;
+                }
+              });
+              const modelRoot = group?.userData.modelRoot as THREE.Object3D | undefined;
+              if (group && modelRoot) {
+                modelRoot.updateMatrixWorld(true);
+                for (const name of ['foot_l', 'foot_r', 'ball_l', 'ball_r', 'hand_l', 'hand_r', 'lowerarm_l', 'lowerarm_r']) {
+                  const bone = modelRoot.getObjectByName(name);
+                  if (bone) {
+                    const local = group.worldToLocal(bone.getWorldPosition(new THREE.Vector3()));
+                    boneLocal[name] = local.toArray().map((value) => Number(value.toFixed(3)));
+                  }
+                }
+              }
+              return {
+                id: actor.id,
+                number: actor.number,
+                team: actor.team,
+                isGoalkeeper: actor.isGoalkeeper === true,
+                groupIsGoalkeeper: group?.userData.isGoalkeeper === true,
+                kits,
+                kitColors,
+                kitGeometryIds,
+                position: group?.position.toArray() ?? null,
+                rotationY: group?.rotation.y ?? null,
+                runBlend: group?.userData.runBlend ?? 0,
+                motionSpeed: group?.userData.motionSpeed ?? 0,
+                boneLocal,
+              };
+            });
+          const balls = stateRef.current.scenario.actors
+            .filter((actor) => actor.kind === 'ball')
+            .map((actor) => {
+              const group = actorObjectsRef.current.get(actor.id);
+              const mesh = group?.userData.ballMesh as THREE.Mesh | undefined;
+              const worldPos = mesh?.getWorldPosition(new THREE.Vector3());
+              return {
+                id: actor.id,
+                position: group?.position.toArray() ?? null,
+                quaternion: mesh?.quaternion.toArray() ?? null,
+                radius: group?.userData.ballRadius ?? null,
+                traveledDistance: group?.userData.traveledDistance ?? 0,
+                bottomWorldY: worldPos ? worldPos.y - (group?.userData.ballRadius as number) : null,
+              };
+            });
+          return {
+            mode: stateRef.current.scenario.mode,
+            currentTime: stateRef.current.currentTime,
+            pitch: TACTIC_PITCHES[stateRef.current.scenario.mode],
+            playerTemplateLoaded: Boolean(playerTemplateRef.current),
+            goals,
+            players,
+            balls,
+            rendererInfo: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles },
+          };
+        },
+        focusCamera: (position, target) => {
+          camera.position.set(position[0], position[1], position[2]);
+          controls.target.set(target[0], target[1], target[2]);
+          controls.update();
+          camera.updateMatrixWorld(true);
+        },
+        resetCamera: () => resetCameraRef.current?.(),
+        projectPoint: (x, z) => {
+          const rect = renderer.domElement.getBoundingClientRect();
+          const point = new THREE.Vector3(x, 0.1, z).project(camera);
+          return { x: rect.left + (point.x + 1) * 0.5 * rect.width, y: rect.top + (1 - point.y) * 0.5 * rect.height };
+        },
+        projectActor: (id) => {
+          const group = actorObjectsRef.current.get(id);
+          if (!group) return null;
+          const rect = renderer.domElement.getBoundingClientRect();
+          const point = group.position.clone();
+          point.y += (group.userData.tokenScale as number | undefined ?? 1) * 1.1;
+          point.project(camera);
+          return { x: rect.left + (point.x + 1) * 0.5 * rect.width, y: rect.top + (1 - point.y) * 0.5 * rect.height };
+        },
+      };
+    }
+
     return () => {
+      if (import.meta.env.DEV && debugWindow.__tacticsDebug) delete debugWindow.__tacticsDebug;
       cancelAnimationFrame(frameId);
       intersectionObserver?.disconnect();
       resizeObserver.disconnect();
@@ -1285,7 +1431,7 @@ export default function TacticsCanvas({
     for (const actor of scenario.actors) {
       let group: THREE.Group;
       if (actor.kind === 'ball') {
-        group = createBallToken(actor, scale, accent);
+        group = createBallToken(actor, TACTIC_PITCHES[scenario.mode].ballVisualRadius, scale, accent);
       } else if (playerTemplateRef.current) {
         group = createPlayerToken(actor, scale, accent, playerTemplateRef.current);
       } else if (playerTemplateStatus === 'failed') {
@@ -1316,7 +1462,13 @@ export default function TacticsCanvas({
       currentTime,
       draggingRef.current?.kind === 'actor' ? draggingRef.current.actorId : null,
     );
-  }, [ready, scenario.actors, currentTime]);
+    updateBallRolling(
+      scenario.actors,
+      actorObjectsRef.current,
+      currentTime,
+      TACTIC_PITCHES[scenario.mode].ballVisualRadius,
+    );
+  }, [ready, scenario.actors, scenario.mode, currentTime]);
 
   useEffect(() => {
     if (!ready) return;

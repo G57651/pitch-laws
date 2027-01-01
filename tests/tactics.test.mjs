@@ -182,3 +182,79 @@ test('the 3D player model is built as a humanoid figure rather than a cylinder m
   assert.match(source, /TorusGeometry\(scale \* 0\.115/);
   assert.doesNotMatch(source, /CylinderGeometry\(scale, scale \* 1\.08/);
 });
+
+test('goal and ball dimensions follow IFAB 2026/27 and FIFA Futsal 2026-27 specifications', async () => {
+  const { TACTIC_PITCHES } = await loadTactics();
+  const eleven = TACTIC_PITCHES['11'];
+  const futsal = TACTIC_PITCHES.futsal;
+
+  assert.equal(eleven.goalWidth, 7.32);
+  assert.equal(eleven.goalHeight, 2.44);
+  assert.ok(eleven.goalPostSize <= 0.12 && eleven.goalPostSize > 0);
+  assert.ok(eleven.goalNetTopDepth >= 0.8); // FIFA 认证测试手册现行值为 ≥0.8m，高于 0.5m 底线
+  assert.equal(eleven.goalDepth, 1.5);
+  assert.deepEqual([eleven.ballCircumferenceMinCm, eleven.ballCircumferenceMaxCm], [68, 70]);
+
+  assert.equal(futsal.goalWidth, 3);
+  assert.equal(futsal.goalHeight, 2);
+  assert.equal(futsal.goalPostSize, 0.08);
+  assert.equal(futsal.goalNetTopDepth, 0.8);
+  assert.equal(futsal.goalDepth, 1);
+  assert.deepEqual([futsal.ballCircumferenceMinCm, futsal.ballCircumferenceMaxCm], [62, 64]);
+
+  assert.ok(Math.abs(eleven.ballOfficialRadiusM - 0.69 / (2 * Math.PI)) < 1e-9);
+  assert.ok(Math.abs(futsal.ballOfficialRadiusM - 0.63 / (2 * Math.PI)) < 1e-9);
+  assert.ok(eleven.ballVisualRadius > eleven.ballOfficialRadiusM * 2, '十一人制球视觉放大以保持可读');
+  assert.ok(futsal.ballVisualRadius > futsal.ballOfficialRadiusM * 1.5, '五人制球视觉放大以保持可读');
+  assert.ok(futsal.ballVisualRadius < eleven.ballVisualRadius * 1.5);
+});
+
+test('goalkeeper role is backward compatible, normalized and preserved across JSON and mode switches', async () => {
+  const {
+    createSampleScenario,
+    normalizeTacticScenario,
+    serializeTacticScenario,
+    parseTacticScenarioJson,
+    addPlayerAt,
+    setActorGoalkeeper,
+    rescaleScenario,
+  } = await loadTactics();
+
+  for (const mode of ['11', 'futsal']) {
+    const sample = createSampleScenario(mode);
+    const gks = sample.actors.filter((actor) => actor.isGoalkeeper);
+    assert.equal(gks.length, 1);
+    assert.equal(gks[0].number, 1);
+    assert.equal(gks[0].team, 'defense');
+  }
+
+  const legacy = normalizeTacticScenario({
+    mode: '11',
+    duration: 8,
+    actors: [
+      { id: 'legacy-p1', kind: 'player', team: 'attack', number: 9, waypoints: [{ t: 0, x: 0, y: 0 }] },
+      { id: 'legacy-gk', kind: 'player', team: 'defense', number: 1, isGoalkeeper: true, waypoints: [{ t: 0, x: 40, y: 0 }] },
+      { id: 'legacy-ball', kind: 'ball', team: 'ball', number: 0, isGoalkeeper: true, waypoints: [{ t: 0, x: 0, y: 0 }] },
+      { id: 'string-gk', kind: 'player', team: 'attack', number: 7, isGoalkeeper: 'true', waypoints: [{ t: 0, x: 2, y: 1 }] },
+    ],
+  });
+  assert.equal(legacy.actors[0].isGoalkeeper, false, '旧数据缺省非守门员');
+  assert.equal(legacy.actors[1].isGoalkeeper, true);
+  assert.equal(legacy.actors[2].isGoalkeeper, false, '足球不能成为守门员');
+  assert.equal(legacy.actors[3].isGoalkeeper, false, '非布尔 true 不应误判');
+
+  const roundTrip = parseTacticScenarioJson(serializeTacticScenario(legacy));
+  assert.equal(roundTrip.actors[1].isGoalkeeper, true);
+  const toggled = setActorGoalkeeper(roundTrip, 'legacy-p1', true);
+  const target = toggled.actors.find((actor) => actor.id === 'legacy-p1');
+  assert.equal(target.isGoalkeeper, true);
+  assert.equal(target.number, 9);
+  assert.equal(target.team, 'attack');
+  assert.equal(toggled.actors[1].isGoalkeeper, true, '切换其他球员不影响已有守门员');
+
+  const added = addPlayerAt(toggled, 'defense', { x: -30, y: 4 }, 1, true);
+  assert.equal(added.actor.isGoalkeeper, true);
+  assert.equal(added.actor.team, 'defense');
+  const scaled = rescaleScenario(added.scenario, 'futsal');
+  assert.equal(scaled.actors.find((actor) => actor.id === added.actor.id).isGoalkeeper, true);
+});

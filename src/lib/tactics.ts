@@ -31,6 +31,8 @@ export interface TacticActor {
   team: TacticTeam;
   number: number;
   waypoints: TacticWaypoint[];
+  /** 可选增量字段：旧场景、JSON 与云端数据缺省为非守门员；足球始终为 false。 */
+  isGoalkeeper?: boolean;
 }
 
 export interface TacticScenario {
@@ -57,7 +59,19 @@ export interface TacticPitch {
   width: number;
   goalWidth: number;
   goalHeight: number;
+  /** 球网底部纵深（自球门线向后），米。 */
   goalDepth: number;
+  /** 门柱与横梁统一宽度/深度，米。 */
+  goalPostSize: number;
+  /** 自横梁背面起算的安装后球网顶部纵深，米。 */
+  goalNetTopDepth: number;
+  /** 球网网格节点间距（米），参考 FIFA 球门测试手册上限。 */
+  goalNetCellSize: number;
+  ballCircumferenceMinCm: number;
+  ballCircumferenceMaxCm: number;
+  ballOfficialRadiusM: number;
+  /** 战术沙盘中兼顾可读性的渲染半径，滚动计算与其一致以保证贴地无滑移。 */
+  ballVisualRadius: number;
   centerCircle: number;
   cornerArc: number;
   penaltyAreaDepth: number;
@@ -69,6 +83,13 @@ export interface TacticPitch {
   tokenScale: number;
 }
 
+const REFERENCE_11_BALL_RADIUS_M = 0.69 / (2 * Math.PI);
+
+function ballVisualRadius(officialRadius: number, tokenScale: number): number {
+  // 原沙盘的固定球半径为 tokenScale * 0.28；按官方半径比例区分赛制，并收敛到原值的约 0.68 倍。
+  return tokenScale * 0.19 * (officialRadius / REFERENCE_11_BALL_RADIUS_M);
+}
+
 export const TACTIC_PITCHES: Record<LawMode, TacticPitch> = {
   '11': {
     mode: '11',
@@ -77,7 +98,14 @@ export const TACTIC_PITCHES: Record<LawMode, TacticPitch> = {
     width: 68,
     goalWidth: 7.32,
     goalHeight: 2.44,
-    goalDepth: 2,
+    goalDepth: 1.5,
+    goalPostSize: 0.12,
+    goalNetTopDepth: 0.8,
+    goalNetCellSize: 0.12,
+    ballCircumferenceMinCm: 68,
+    ballCircumferenceMaxCm: 70,
+    ballOfficialRadiusM: REFERENCE_11_BALL_RADIUS_M,
+    ballVisualRadius: ballVisualRadius(REFERENCE_11_BALL_RADIUS_M, 2.3),
     centerCircle: 9.15,
     cornerArc: 1,
     penaltyAreaDepth: 16.5,
@@ -95,7 +123,14 @@ export const TACTIC_PITCHES: Record<LawMode, TacticPitch> = {
     width: 20,
     goalWidth: 3,
     goalHeight: 2,
-    goalDepth: 1.5,
+    goalDepth: 1,
+    goalPostSize: 0.08,
+    goalNetTopDepth: 0.8,
+    goalNetCellSize: 0.09,
+    ballCircumferenceMinCm: 62,
+    ballCircumferenceMaxCm: 64,
+    ballOfficialRadiusM: 0.63 / (2 * Math.PI),
+    ballVisualRadius: ballVisualRadius(0.63 / (2 * Math.PI), 1),
     centerCircle: 3,
     cornerArc: 0.25,
     penaltyAreaDepth: 6,
@@ -292,21 +327,41 @@ export function addPlayerAt(
   team: 'attack' | 'defense',
   point: TacticPoint,
   time = 0,
+  isGoalkeeper = false,
 ): { scenario: TacticScenario; actor: TacticActor | null } {
   if (scenario.actors.filter((actor) => actor.kind === 'player').length >= TACTIC_LIMITS.maxActors - 1) {
     return { scenario, actor: null };
   }
   const clamped = clampTacticPoint(point, scenario.mode);
+  const usedNumbers = new Set(
+    scenario.actors.filter((item) => item.team === team).map((item) => item.number),
+  );
   const actor: TacticActor = {
     id: createTacticId('player'),
     kind: 'player',
     team,
-    number: nextActorNumber(scenario, team),
+    number: isGoalkeeper && !usedNumbers.has(1) ? 1 : nextActorNumber(scenario, team),
+    isGoalkeeper,
     waypoints: [{ t: clampTacticTime(time, scenario.duration), x: clamped.x, y: clamped.y }],
   };
   return {
     scenario: { ...scenario, actors: [...scenario.actors, actor] },
     actor,
+  };
+}
+
+export function setActorGoalkeeper(
+  scenario: TacticScenario,
+  actorId: string,
+  isGoalkeeper: boolean,
+): TacticScenario {
+  return {
+    ...scenario,
+    actors: scenario.actors.map((actor) =>
+      actor.id === actorId && actor.kind === 'player'
+        ? { ...actor, isGoalkeeper }
+        : actor,
+    ),
   };
 }
 
@@ -329,6 +384,7 @@ export function placeBallAt(
     kind: 'ball',
     team: 'ball',
     number: 0,
+    isGoalkeeper: false,
     waypoints: [{ t: clampTacticTime(time, scenario.duration), x: clamped.x, y: clamped.y }],
   };
   return {
@@ -376,11 +432,13 @@ function sampleActors(mode: LawMode, duration: number): TacticActor[] {
       team: TacticTeam,
       number: number,
       waypoints: Array<[number, number, number]>,
+      isGoalkeeper = false,
     ): TacticActor => ({
       id,
       kind,
       team,
       number,
+      isGoalkeeper: kind === 'player' && isGoalkeeper,
       waypoints: waypoints.map(([t, x, y]) => ({
         t: Math.min(t, duration),
         x,
@@ -394,7 +452,7 @@ function sampleActors(mode: LawMode, duration: number): TacticActor[] {
       actor('sample-defense-4', 'player', 'defense', 4, [[0, 2, 2], [3, -2, 1], [6, 4, 0], [8, 12, 0]]),
       actor('sample-defense-5', 'player', 'defense', 5, [[0, -6, 1], [3, -7, 2], [6, 0, -1], [8, 8, -2]]),
       actor('sample-defense-6', 'player', 'defense', 6, [[0, -18, -3], [3, -11, -6], [6, -1, -8], [8, 6, -9]]),
-      actor('sample-defense-1', 'player', 'defense', 1, [[0, 43, 0], [4, 42, 0], [8, 37, 0]]),
+      actor('sample-defense-1', 'player', 'defense', 1, [[0, 43, 0], [4, 42, 0], [8, 37, 0]], true),
       actor('sample-ball', 'ball', 'ball', 0, [[0, -16, -0.8], [2, -12, 4], [4, -5, 4], [6, 5, 0], [8, 11, 0]]),
     ];
   }
@@ -452,6 +510,7 @@ function sampleActors(mode: LawMode, duration: number): TacticActor[] {
       kind: 'player',
       team: 'defense',
       number: 1,
+      isGoalkeeper: true,
       waypoints: [
         { t: 0, x: 17, y: 0 },
         { t: 4, x: 16, y: 0 },
@@ -502,6 +561,7 @@ function normalizeActor(raw: unknown, mode: LawMode, duration: number, index: nu
   const rawId = typeof value.id === 'string' ? value.id.trim() : '';
   const id = ID_RE.test(rawId) ? rawId : createTacticId(kind === 'ball' ? 'ball' : 'player');
   const number = kind === 'ball' ? 0 : normalizeNumber(value.number, index + 1);
+  const isGoalkeeper = kind === 'player' && value.isGoalkeeper === true;
   const rawWaypoints = Array.isArray(value.waypoints) ? value.waypoints : [];
   const waypoints: TacticWaypoint[] = [];
   for (const rawWaypoint of rawWaypoints.slice(0, TACTIC_LIMITS.maxWaypointsPerActor)) {
@@ -518,7 +578,7 @@ function normalizeActor(raw: unknown, mode: LawMode, duration: number, index: nu
     else waypoints.push({ t: time, ...point });
   }
   if (waypoints.length === 0) return null;
-  return { id, kind, team, number, waypoints: sortWaypoints(waypoints) };
+  return { id, kind, team, number, isGoalkeeper, waypoints: sortWaypoints(waypoints) };
 }
 
 export function normalizeTacticScenario(input: unknown): TacticScenario {

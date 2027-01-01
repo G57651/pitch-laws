@@ -3,6 +3,7 @@ import {
   CircleDot,
   CloudUpload,
   Download,
+  Hand,
   History,
   ListPlus,
   LogIn,
@@ -38,6 +39,7 @@ import {
   rescaleScenario,
   resetActorPath,
   serializeTacticScenario,
+  setActorGoalkeeper,
   setScenarioDuration,
   tacticTeamColor,
   updateActorAtTime,
@@ -70,6 +72,7 @@ const TOOL_OPTIONS: Array<{
   { id: 'select', label: '选择 / 移动', compactLabel: '移动', icon: MousePointer2 },
   { id: 'add-attack', label: '添加进攻球员', compactLabel: '进攻', icon: Swords },
   { id: 'add-defense', label: '添加防守球员', compactLabel: '防守', icon: Shield },
+  { id: 'add-goalkeeper', label: '添加守门员', compactLabel: '门将', icon: Hand },
   { id: 'add-ball', label: '添加 / 移动足球', compactLabel: '足球', icon: CircleDot },
 ];
 
@@ -87,7 +90,8 @@ function safeFileTitle(title: string): string {
 
 function actorName(actor: TacticActor): string {
   if (actor.kind === 'ball') return '足球';
-  return `${actor.team === 'attack' ? '进攻' : '防守'} ${actor.number} 号`;
+  const teamLabel = actor.team === 'attack' ? '进攻' : '防守';
+  return actor.isGoalkeeper ? `${teamLabel}门将 ${actor.number} 号` : `${teamLabel} ${actor.number} 号`;
 }
 
 function TacticsWorkspace() {
@@ -249,8 +253,9 @@ function TacticsWorkspace() {
       showNotice('info', '足球已放置在球场上；拖动对象可以在当前时间记录新位置。');
       return;
     }
+    const isGoalkeeper = nextTool === 'add-goalkeeper';
     const team = nextTool === 'add-attack' ? 'attack' : 'defense';
-    const result = addPlayerAt(scenario, team, point, currentTime);
+    const result = addPlayerAt(scenario, team, point, currentTime, isGoalkeeper);
     if (!result.actor) {
       showNotice('error', `场上对象已达到上限（最多 ${TACTIC_LIMITS.maxActors} 个），请先删除不需要的对象。`);
       return;
@@ -260,7 +265,20 @@ function TacticsWorkspace() {
     setTool('select');
     showNotice(
       'info',
-      `已添加${team === 'attack' ? '进攻' : '防守'} ${result.actor.number} 号。可直接拖动球员调整站位，再次选择工具可继续添加。`,
+      isGoalkeeper
+        ? `已添加防守门将 ${result.actor.number} 号（专属紫色球衣配色、门将手套与球袜）；可在右侧角色栏调整其球员身份。`
+        : `已添加${team === 'attack' ? '进攻' : '防守'} ${result.actor.number} 号。可直接拖动球员调整站位，再次选择工具可继续添加。`,
+    );
+  };
+
+  const handleGoalkeeperToggle = (isGoalkeeper: boolean) => {
+    if (!selectedActor || selectedActor.kind !== 'player') return;
+    setScenario((previous) => setActorGoalkeeper(previous, selectedActor.id, isGoalkeeper));
+    showNotice(
+      'info',
+      isGoalkeeper
+        ? `已将 ${actorName(selectedActor)} 设为守门员：使用专属球衣配色、门将手套与球袜，队伍归属和轨迹保持不变。`
+        : `已将 ${actorName(selectedActor)} 恢复为场上球员身份。`,
     );
   };
 
@@ -479,7 +497,7 @@ function TacticsWorkspace() {
               <p className="eyebrow text-cream/65">TACTICS LAB · 3D MATCH REPLAY</p>
               <h1 className="cn-title mt-2 text-[26px] leading-tight text-cream sm:text-[38px] 2xl:text-[44px]">3D 战术演示</h1>
               <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-cream/75 sm:text-[14.5px]">
-                在可旋转的足球场沙盘上摆放进攻球员、防守球员与足球，记录每个对象的关键位置和运动轨迹，再用共享时间轴复现球场上的那一瞬间。
+                在可旋转的足球场沙盘上摆放进攻球员、防守球员、守门员与足球，记录每个对象的关键位置和运动轨迹，再用共享时间轴复现球场上的那一瞬间。
               </p>
             </div>
             <div
@@ -547,7 +565,7 @@ function TacticsWorkspace() {
             </div>
 
             <div className="card order-1 p-3">
-              <div className="grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap sm:gap-2" role="toolbar" aria-label="沙盘工具">
+              <div className="grid grid-cols-5 gap-1.5 sm:flex sm:flex-wrap sm:gap-2" role="toolbar" aria-label="沙盘工具">
                 {TOOL_OPTIONS.map((option) => {
                   const Icon = option.icon;
                   const active = tool === option.id;
@@ -572,7 +590,9 @@ function TacticsWorkspace() {
                   ? '选择工具下：拖动球员或足球会记录当前时间的位置；拖动带光环的轨迹圆点可直接修改已有路径；空白处拖动可旋转视角。'
                   : tool === 'add-ball'
                     ? '点击球场放置足球；如果场上已有足球，会在当前时间记录它的新位置。'
-                    : '点击球场放置球员；放置后会自动回到选择工具，可直接拖动球员，再次点击按钮可继续添加。'}
+                    : tool === 'add-goalkeeper'
+                      ? '点击球场放置防守守门员（默认优先 1 号）；选中任意球员也可在右侧切换“守门员 / 场上球员”。'
+                      : '点击球场放置球员；放置后会自动回到选择工具，可直接拖动球员，再次点击按钮可继续添加。'}
               </p>
             </div>
           </div>
@@ -630,7 +650,7 @@ function TacticsWorkspace() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span
                       className="inline-block h-2.5 w-2.5 rounded-full"
-                      style={{ background: tacticTeamColor(selectedActor.team) }}
+                      style={{ background: selectedActor.kind === 'player' && selectedActor.isGoalkeeper ? '#6D3DF5' : tacticTeamColor(selectedActor.team) }}
                       aria-hidden="true"
                     />
                     <strong className="text-[14px] font-semibold text-ink">{actorName(selectedActor)}</strong>
@@ -649,6 +669,36 @@ function TacticsWorkspace() {
                       </label>
                     )}
                   </div>
+                  {selectedActor.kind === 'player' && (
+                    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-white p-2">
+                      <span className="px-1 text-[12px] font-medium text-muted">球员角色</span>
+                      <div className="flex rounded-lg bg-mist p-0.5" role="group" aria-label="切换球员角色">
+                        <button
+                          type="button"
+                          className={`h-7 rounded-md px-2.5 text-[12px] font-semibold transition-colors ${
+                            !selectedActor.isGoalkeeper ? 'bg-[var(--theme-primary)] text-cream' : 'text-muted hover:text-ink'
+                          }`}
+                          aria-pressed={!selectedActor.isGoalkeeper}
+                          onClick={() => handleGoalkeeperToggle(false)}
+                        >
+                          场上球员
+                        </button>
+                        <button
+                          type="button"
+                          className={`h-7 rounded-md px-2.5 text-[12px] font-semibold transition-colors ${
+                            selectedActor.isGoalkeeper ? 'bg-[#6D3DF5] text-white' : 'text-muted hover:text-ink'
+                          }`}
+                          aria-pressed={Boolean(selectedActor.isGoalkeeper)}
+                          onClick={() => handleGoalkeeperToggle(true)}
+                        >
+                          守门员
+                        </button>
+                      </div>
+                      {selectedActor.isGoalkeeper && (
+                        <span className="text-[11.5px] text-muted">守门员专属球衣配色、手套与球袜</span>
+                      )}
+                    </div>
+                  )}
                   <p className="mt-2 text-[12px] leading-relaxed text-muted">
                     当前有 {selectedActor.waypoints.length} 个关键帧。点击时间标签可跳到该时刻；拖动球场上带光环的轨迹圆点可直接改路径，也可以停好时间后拖动球员或足球记录新位置。
                   </p>
@@ -707,7 +757,7 @@ function TacticsWorkspace() {
                 <p className="label !mb-2">场上对象</p>
                 {scenario.actors.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-line px-3 py-4 text-center text-[12.5px] text-muted">
-                    场上还没有对象。使用上方「添加进攻球员」「添加防守球员」「添加 / 移动足球」开始摆位。
+                    场上还没有对象。使用上方「添加进攻球员」「添加防守球员」「添加守门员」「添加 / 移动足球」开始摆位。
                   </p>
                 ) : (
                   <div className="max-h-[190px] space-y-1.5 overflow-y-auto pr-1 2xl:max-h-[300px]">
@@ -934,7 +984,7 @@ function TacticsWorkspace() {
           <div className="card-flat p-4">
             <p className="eyebrow text-grass">01 · 摆位</p>
             <p className="mt-2 text-[13px] leading-relaxed text-muted">
-              点击工具后在球场上放置进攻球员、防守球员和足球。每个对象都有自己的号码与颜色，便于辨认。
+              点击工具后在球场上放置进攻球员、防守球员、守门员和足球。号码标签保留队伍色，守门员另有专属球衣配色与门将手套外观。
             </p>
           </div>
           <div className="card-flat p-4">
