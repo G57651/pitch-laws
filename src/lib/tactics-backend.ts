@@ -115,7 +115,7 @@ export async function createCloudTactic(
   scenario: TacticScenario,
   userId: string,
 ): Promise<StoredTacticScenario> {
-  const normalized = normalizeTacticScenario(scenario);
+  const normalized = normalizeTacticScenario(scenario, { strictActionCues: true });
   if (backendMode === 'demo') {
     const now = new Date().toISOString();
     const stored = toStored(normalized, createTacticId('tactic'), now, now);
@@ -136,7 +136,7 @@ export async function updateCloudTactic(
   scenario: TacticScenario,
   userId: string,
 ): Promise<StoredTacticScenario> {
-  const normalized = normalizeTacticScenario(scenario);
+  const normalized = normalizeTacticScenario(scenario, { strictActionCues: true });
   if (backendMode === 'demo') {
     const list = readDemoTactics(userId);
     const index = list.findIndex((item) => item.id === id);

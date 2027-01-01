@@ -1829,7 +1829,7 @@ function parseTacticScenarioInput(body: JsonRecord): { scenario: TacticScenario;
   const raw = body.scenario ?? body;
   let scenario: TacticScenario;
   try {
-    scenario = normalizeTacticScenario(raw);
+    scenario = normalizeTacticScenario(raw, { strictActionCues: true });
   } catch (error) {
     fail(400, error instanceof Error ? error.message : '战术演示数据格式错误');
   }

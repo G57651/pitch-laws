@@ -15,7 +15,12 @@ import {
   strideScaleForBodySpeed,
   type LocomotionWeights,
 } from './player-motion';
-import { tacticTeamColor, type TacticActor } from './tactics';
+import { tacticTeamColor, type TacticActionCue, type TacticActor } from './tactics';
+import {
+  ACTION_CLIP_INFO,
+  actionPlaybackForParticipant,
+  resolveActiveCueForPlayer,
+} from './action-motion';
 
 export const PLAYER_MODEL_URL = '/models/players/player-athlete.glb';
 
@@ -51,6 +56,16 @@ export interface PlayerTemplate {
   animations: THREE.AnimationClip[];
 }
 
+export interface ActionLayerDebugInfo {
+  id: string;
+  kind: string;
+  clipName: string;
+  weight: number;
+  clipTime: number;
+  phase: string;
+  isHeaderToucher: boolean;
+}
+
 export interface PlayerAnimator {
   modelRoot: THREE.Group;
   visual: THREE.Object3D;
@@ -62,6 +77,10 @@ export interface PlayerAnimator {
   pelvisUpLocal: THREE.Vector3;
   pelvisUpModelVertical: number;
   tokenScale: number;
+  actionBones: Array<{ bone: THREE.Bone | null; name: string; restQ: THREE.Quaternion }>;
+  floorBones: Array<{ bone: THREE.Bone; restY: number }>;
+  actionClips: Map<string, PreparedLocomotionClip> | null;
+  lastActionInfo: ActionLayerDebugInfo | null;
 }
 
 export const GOALKEEPER_KIT = {
@@ -302,6 +321,32 @@ function prepareLocomotionClips(animations: THREE.AnimationClip[]): PreparedLoco
   return prepared;
 }
 
+const PREPARED_ACTION_CACHE = new WeakMap<THREE.AnimationClip[], Map<string, PreparedLocomotionClip>>();
+
+function prepareActionClips(animations: THREE.AnimationClip[]): Map<string, PreparedLocomotionClip> | null {
+  const cached = PREPARED_ACTION_CACHE.get(animations);
+  if (cached) return cached;
+  const result = new Map<string, PreparedLocomotionClip>();
+  for (const name of Object.keys(ACTION_CLIP_INFO)) {
+    const clip = animations.find((item) => item.name === name);
+    if (!clip) continue;
+    const rotations = new Map<string, TrackData>();
+    let pelvisPosition: TrackData | null = null;
+    for (const track of clip.tracks) {
+      const dot = track.name.lastIndexOf('.');
+      if (dot <= 0) continue;
+      const nodeName = track.name.slice(0, dot);
+      const prop = track.name.slice(dot + 1);
+      if (prop === 'quaternion') rotations.set(nodeName, { times: track.times, values: track.values });
+      else if (prop === 'position' && nodeName === 'pelvis') pelvisPosition = { times: track.times, values: track.values };
+    }
+    result.set(name, { duration: clip.duration, rotations, pelvisPosition });
+  }
+  if (result.size === 0) return null;
+  PREPARED_ACTION_CACHE.set(animations, result);
+  return result;
+}
+
 function findKeyframeIndex(times: ArrayLike<number>, t: number): number {
   let lo = 0;
   let hi = times.length - 1;
@@ -412,6 +457,17 @@ function createPlayerAnimator(
     if (bone) bones.set(name, bone);
   }
   const prepared = prepareLocomotionClips(animations);
+  const actionPrepared = prepareActionClips(animations);
+  const actionBoneSet = new Set<string>();
+  if (actionPrepared) {
+    for (const clip of actionPrepared.values()) {
+      for (const name of clip.rotations.keys()) actionBoneSet.add(name);
+    }
+  }
+  const actionBones = Array.from(actionBoneSet).sort().map((name) => {
+    const bone = findBone(visual, name);
+    return { name, bone, restQ: bone ? bone.quaternion.clone() : new THREE.Quaternion() };
+  });
   const slots: BoneTrackSlot[] = [];
   const pelvisPosTracks: (TrackData | null)[] = [];
   if (prepared) {
@@ -436,6 +492,13 @@ function createPlayerAnimator(
     pelvisUpModelVertical = Math.max(0.2, pelvisUpLocal.clone().applyQuaternion(parentModelQ).y);
   }
 
+  const floorBones: Array<{ bone: THREE.Bone; restY: number }> = [];
+  visual.updateMatrixWorld(true);
+  for (const name of ['foot_l', 'foot_r', 'ball_l', 'ball_r']) {
+    const b = findBone(visual, name);
+    if (b) floorBones.push({ bone: b, restY: modelPositionRelative(visual, b, new THREE.Vector3()).y });
+  }
+
   return {
     modelRoot,
     visual,
@@ -447,6 +510,10 @@ function createPlayerAnimator(
     pelvisUpLocal,
     pelvisUpModelVertical,
     tokenScale,
+    actionBones,
+    floorBones,
+    actionClips: actionPrepared,
+    lastActionInfo: null,
   };
 }
 
@@ -656,10 +723,82 @@ function applyStrideAndTurnAdjustments(
   }
 }
 
+const ACTION_Q_SCRATCH: THREE.Quaternion[] = [];
+const ACTION_POS_SCRATCH = new THREE.Vector3();
+const BZ_Q_A = new THREE.Quaternion();
+const BZ_Q_B = new THREE.Quaternion();
+const FLOOR_POS_TMP = new THREE.Vector3();
+const FLOOR_Q_TMP = new THREE.Quaternion();
+const FLOOR_UP_LOCAL = new THREE.Vector3();
+
+
+function applyActionCueLayer(animator: PlayerAnimator, cues: TacticActionCue[] | undefined, actorId: string, time: number): void {
+  if (!cues || cues.length === 0 || !animator.actionBones.length || !animator.actionClips) {
+    animator.lastActionInfo = null;
+    return;
+  }
+  const cue = resolveActiveCueForPlayer(cues, actorId, time);
+  const playback = cue ? actionPlaybackForParticipant(cue, actorId, time) : null;
+  if (!cue || !playback || playback.weight <= 1e-5) {
+    animator.lastActionInfo = null;
+    return;
+  }
+  const actionClip = animator.actionClips.get(playback.clipName);
+  if (!actionClip) {
+    animator.lastActionInfo = null;
+    return;
+  }
+  const w = playback.weight;
+  for (let i = 0; i < animator.actionBones.length; i += 1) {
+    const { bone, name, restQ } = animator.actionBones[i];
+    if (!bone) continue;
+    const track = actionClip.rotations.get(name);
+    if (!track) continue;
+    if (!ACTION_Q_SCRATCH[i]) ACTION_Q_SCRATCH[i] = new THREE.Quaternion();
+    const actionQ = ACTION_Q_SCRATCH[i];
+    sampleRotationTrack(track, actionClip.duration, playback.clipTime, actionQ);
+    // Quadratic de Casteljau spherical Bezier via natural rest pose: smooth curve without
+    // antipodal geodesic branch flips, exact endpoints at w=0 (locomotion) and w=1 (action).
+    BZ_Q_A.copy(bone.quaternion).slerp(restQ, w);
+    BZ_Q_B.copy(restQ).slerp(actionQ, w);
+    bone.quaternion.copy(BZ_Q_A).slerp(BZ_Q_B, w).normalize();
+  }
+  const pelvis = animator.bones.get('pelvis');
+  if (pelvis && actionClip.pelvisPosition) {
+    samplePositionTrack(actionClip.pelvisPosition, actionClip.duration, playback.clipTime, ACTION_POS_SCRATCH);
+    pelvis.position.lerp(ACTION_POS_SCRATCH, playback.weight);
+  }
+  // Blended-pose grass floor protection: keep ankles/toes above rest ground clearance.
+  if (pelvis && pelvis.parent && animator.floorBones.length > 0) {
+    animator.visual.updateMatrixWorld(true);
+    let deficit = 0;
+    for (const item of animator.floorBones) {
+      const y = modelPositionRelative(animator.visual, item.bone, FLOOR_POS_TMP).y;
+      deficit = Math.max(deficit, item.restY - y);
+    }
+    if (deficit > 1e-4) {
+      // Express model-space +Y unit lift in pelvis local position coordinates (exact under hip rotation and uniform visual scale).
+      modelQuaternionRelative(animator.visual, pelvis.parent, FLOOR_Q_TMP);
+      FLOOR_UP_LOCAL.set(0, 1, 0).applyQuaternion(FLOOR_Q_TMP.invert()).normalize();
+      pelvis.position.addScaledVector(FLOOR_UP_LOCAL, Math.min(1, deficit));
+    }
+  }
+  animator.lastActionInfo = {
+    id: cue.id,
+    kind: cue.kind,
+    clipName: playback.clipName,
+    weight: w,
+    clipTime: playback.clipTime,
+    phase: playback.phase,
+    isHeaderToucher: playback.isHeaderToucher,
+  };
+}
+
 export function updatePlayerAnimations(
   actors: TacticActor[],
   groups: Map<string, THREE.Group>,
   time: number,
+  actionCues?: TacticActionCue[],
 ) {
   for (const actor of actors) {
     if (actor.kind !== 'player') continue;
@@ -701,9 +840,18 @@ export function updatePlayerAnimations(
       }
     }
 
+    applyActionCueLayer(animator, actionCues, actor.id, time);
+    const actionInfo = animator.lastActionInfo ?? null;
+
     group.userData.motionSpeed = motionSpeed;
     group.userData.runBlend = moveWeight;
     group.userData.gaitPhase = phase;
+    group.userData.activeActionId = actionInfo?.id ?? null;
+    group.userData.activeActionKind = actionInfo?.kind ?? null;
+    group.userData.activeActionWeight = actionInfo?.weight ?? 0;
+    group.userData.activeActionClipTime = actionInfo?.clipTime ?? 0;
+    group.userData.activeActionPhase = actionInfo?.phase ?? null;
+    group.userData.activeActionIsToucher = actionInfo?.isHeaderToucher ?? null;
   }
 }
 

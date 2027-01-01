@@ -10,13 +10,14 @@ import {
   type PlayerTemplate,
 } from '@/lib/player-model';
 import { createGoal, createGoalNetMaterial } from '@/lib/goal-model';
-import { BALL_GROUND_Y, updateBallRolling } from '@/lib/ball-motion';
+import { BALL_GROUND_Y, ballFlightArcPreviewPoints, updateBallRolling } from '@/lib/ball-motion';
 import { actorHeadingAt } from '@/lib/player-motion';
 import {
   actorPointAt,
   clampTacticPoint,
   TACTIC_PITCHES,
   tacticTeamColor,
+  waypointHeight,
   type TacticActor,
   type TacticPoint,
   type TacticScenario,
@@ -666,11 +667,59 @@ function createPlayerToken(
   return group;
 }
 
+function createBallShadowTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const gradient = ctx.createRadialGradient(32, 32, 2, 32, 32, 32);
+    gradient.addColorStop(0, 'rgba(0,0,0,0.95)');
+    gradient.addColorStop(0.45, 'rgba(0,0,0,0.55)');
+    gradient.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 64, 64);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  return texture;
+}
+
 function createBallToken(actor: TacticActor, radius: number, scale: number, accent: string): THREE.Group {
   const group = new THREE.Group();
   group.userData.actorId = actor.id;
   group.userData.kind = actor.kind;
   group.userData.ballRadius = radius;
+
+  // 地面柔和投影（每帧抵消球抬升高度使其贴地），帮助辨认球在空中的高度，不添加 HUD。
+  const shadow = new THREE.Mesh(
+    new THREE.CircleGeometry(radius * 1.6, 32),
+    new THREE.MeshBasicMaterial({
+      map: createBallShadowTexture(),
+      transparent: true,
+      opacity: 0.4,
+      depthWrite: false,
+      color: '#000000',
+    }),
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.renderOrder = 2;
+  shadow.raycast = () => {};
+  group.add(shadow);
+  group.userData.ballShadow = shadow;
+
+  const dropGeometry = new THREE.BufferGeometry();
+  dropGeometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0], 3));
+  const dropLine = new THREE.Line(
+    dropGeometry,
+    new THREE.LineBasicMaterial({ color: '#E6F5EC', transparent: true, opacity: 0.34, depthWrite: false }),
+  );
+  dropLine.visible = false;
+  dropLine.renderOrder = 4;
+  dropLine.raycast = () => {};
+  group.add(dropLine);
+  group.userData.ballDropLine = dropLine;
+
   const ball = new THREE.Mesh(
     new THREE.SphereGeometry(radius, 32, 22),
     new THREE.MeshStandardMaterial({
@@ -770,6 +819,43 @@ function syncPathLines(
       if (material instanceof THREE.LineDashedMaterial) line.computeLineDistances();
       line.renderOrder = 2;
       group.add(line);
+
+      // 飞行段绘制与实际球心高度轨迹一致的三维弧线；被抬高的关键帧加地面到高度的参考线（圆点仍在地面便于拖拽）。
+      if (actor.kind === 'ball') {
+        for (let segIndex = 0; segIndex < actor.waypoints.length - 1; segIndex += 1) {
+          const from = actor.waypoints[segIndex];
+          if (!from.flight) continue;
+          const arcPoints = ballFlightArcPreviewPoints(actor, segIndex, pitch.ballVisualRadius, 32);
+          if (arcPoints.length < 2) continue;
+          const arcGeo = new THREE.BufferGeometry().setFromPoints(arcPoints);
+          const arcLine = new THREE.Line(
+            arcGeo,
+            new THREE.LineBasicMaterial({
+              color: accent,
+              transparent: true,
+              opacity: selected ? 0.96 : 0.62,
+              depthWrite: false,
+            }),
+          );
+          arcLine.renderOrder = 3;
+          arcLine.raycast = () => {};
+          group.add(arcLine);
+        }
+        for (const waypoint of actor.waypoints) {
+          const h = waypointHeight(waypoint);
+          if (h <= 0.02) continue;
+          const stemGeo = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(waypoint.x, 0.14, waypoint.y),
+            new THREE.Vector3(waypoint.x, 0.14 + h, waypoint.y),
+          ]);
+          const stem = new THREE.Line(
+            stemGeo,
+            new THREE.LineBasicMaterial({ color: accent, transparent: true, opacity: selected ? 0.85 : 0.45 }),
+          );
+          stem.raycast = () => {};
+          group.add(stem);
+        }
+      }
     }
 
     if (selected) {
@@ -1237,6 +1323,7 @@ export default function TacticsCanvas({
         stateRef.current.scenario.actors,
         actorObjectsRef.current,
         stateRef.current.currentTime,
+        stateRef.current.scenario.actionCues,
       );
       updateBallRolling(
         stateRef.current.scenario.actors,
@@ -1255,6 +1342,8 @@ export default function TacticsCanvas({
         snapshot: () => unknown;
         focusCamera: (position: [number, number, number], target: [number, number, number]) => void;
         resetCamera: () => void;
+        setLabelsVisible: (visible: boolean) => void;
+        renderNow: () => void;
         projectActor: (id: string) => { x: number; y: number } | null;
         projectPoint: (x: number, z: number) => { x: number; y: number } | null;
       };
@@ -1309,7 +1398,7 @@ export default function TacticsCanvas({
               const modelRoot = group?.userData.modelRoot as THREE.Object3D | undefined;
               if (group && modelRoot) {
                 modelRoot.updateMatrixWorld(true);
-                for (const name of ['foot_l', 'foot_r', 'ball_l', 'ball_r', 'hand_l', 'hand_r', 'lowerarm_l', 'lowerarm_r']) {
+                for (const name of ['pelvis', 'neck_01', 'Head', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r', 'foot_l', 'foot_r', 'ball_l', 'ball_r', 'hand_l', 'hand_r', 'lowerarm_l', 'lowerarm_r', 'spine_03']) {
                   const bone = modelRoot.getObjectByName(name);
                   if (bone) {
                     const local = group.worldToLocal(bone.getWorldPosition(new THREE.Vector3()));
@@ -1330,6 +1419,12 @@ export default function TacticsCanvas({
                 rotationY: group?.rotation.y ?? null,
                 runBlend: group?.userData.runBlend ?? 0,
                 motionSpeed: group?.userData.motionSpeed ?? 0,
+                activeActionId: group?.userData.activeActionId ?? null,
+                activeActionKind: group?.userData.activeActionKind ?? null,
+                activeActionWeight: group?.userData.activeActionWeight ?? 0,
+                activeActionClipTime: group?.userData.activeActionClipTime ?? 0,
+                activeActionPhase: group?.userData.activeActionPhase ?? null,
+                activeActionIsToucher: group?.userData.activeActionIsToucher ?? null,
                 boneLocal,
               };
             });
@@ -1344,6 +1439,9 @@ export default function TacticsCanvas({
                 position: group?.position.toArray() ?? null,
                 quaternion: mesh?.quaternion.toArray() ?? null,
                 radius: group?.userData.ballRadius ?? null,
+                ballHeight: group?.userData.ballHeight ?? 0,
+                airborne: group?.userData.ballAirborne ?? false,
+                groupY: group?.position.y ?? null,
                 traveledDistance: group?.userData.traveledDistance ?? 0,
                 bottomWorldY: worldPos ? worldPos.y - (group?.userData.ballRadius as number) : null,
               };
@@ -1366,6 +1464,18 @@ export default function TacticsCanvas({
           camera.updateMatrixWorld(true);
         },
         resetCamera: () => resetCameraRef.current?.(),
+        setLabelsVisible: (visible) => {
+          for (const group of actorObjectsRef.current.values()) {
+            group.traverse((object) => {
+              if ((object as THREE.Sprite).isSprite) object.visible = visible;
+            });
+          }
+        },
+        renderNow: () => {
+          controls.update();
+          camera.updateMatrixWorld(true);
+          renderer.render(scene, camera);
+        },
         projectPoint: (x, z) => {
           const rect = renderer.domElement.getBoundingClientRect();
           const point = new THREE.Vector3(x, 0.1, z).project(camera);
@@ -1468,7 +1578,13 @@ export default function TacticsCanvas({
       currentTime,
       TACTIC_PITCHES[scenario.mode].ballVisualRadius,
     );
-  }, [ready, scenario.actors, scenario.mode, currentTime]);
+    updatePlayerAnimations(
+      scenario.actors,
+      actorObjectsRef.current,
+      currentTime,
+      scenario.actionCues,
+    );
+  }, [ready, scenario.actors, scenario.actionCues, scenario.mode, currentTime]);
 
   useEffect(() => {
     if (!ready) return;

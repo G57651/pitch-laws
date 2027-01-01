@@ -110,3 +110,11 @@ R_{\text{visual}} = \text{tokenScale} \times 0.19 \times \frac{r_{\text{official
 
 - 骨骼人形继续使用项目已有的 Quaternius《Universal Base Characters (Standard) – Male》压缩版 `public/models/players/player-athlete.glb`，许可证为 **CC0 1.0 Universal**，原许可证文件保留在 `public/models/players/LICENSE.txt`（本次仅更新运行时外观说明文字，CC0 授权不变）。
 - 本次**没有下载或引入任何外部 3D 模型、外部骨骼动画或第三方贴图**；球门、后支撑、配重、球网网格纹理、足球纹理、队服几何与手套均在本项目代码内程序化生成。因此无新增第三方素材许可风险，也不增加额外网络下载体积。
+
+> 注：上一条为早期球门/守门员轮次记录。后续跑动轮次（见 ADR 0004）为提升跑动自然度，在同一份 CC0 1.0 模型中内嵌了 Quaternius Universal Animation Library（Standard 免费版，CC0 1.0）的 4 个站立/步行/慢跑/冲刺循环片段；再之后的动作片段轮次（见 ADR 0005 与第 7 节）新增的 9 个动作片段则全部为本仓库原创骨骼关键帧与 IK 生成。
+
+## 7. 动作片段与足球飞行段的官方边界说明（2027-01 补充）
+
+- **官方规则边界**：2026/27 IFAB《足球竞赛规则》（Law 12 犯规与不正当行为）对铲球、争抢头球与守门员犯规有判罚规定，但本站的铲球、争顶头球、守门员扑救**动作片段**仅用于在用户指定时间段内复现场景表演与教学标注，**不自动作出犯规、越位、进球、黄牌红牌、控球权或手球判罚**，也不替用户决定接触后的球权归属或足球落点。足球接触后的轨迹由用户后续**关键帧**与**飞行段**决定。
+- **非官方球尺寸规则未被突破**：官方球体周长规格（十一人制 68–70cm、五人制 62–64cm）仍通过 ADR 0003 的**视觉半径**按比例换算并适度放大以保证沙盘可读；飞行段的高度单位沿用球场场景米，球底离地高度 `height` 与弧顶 `arcHeight` 都是相对草皮表面的高度，球心世界高度再叠加视觉半径。
+- **9 个动作片段来源与体积**：全部为本仓库 `scripts/bake-player-actions.mjs` 原创骨骼关键帧与离线铰链基 IK 生成（铲球左/右 2.2s、争顶头球 1.6s、六向门将扑救各 2.0s），不使用任何第三方非 CC0 或来源不明的动作素材；连同原有 4 个 CC0 locomotion 片段共 13 个片段内嵌在 `player-athlete.glb` 中，总大小 **950,652 B**，运行时无新增网络请求。完整来源、许可证和重/修改细节见 `public/models/players/LICENSE.txt`、决策取舍见 `docs/adr/0005-explicit-action-cues-and-ball-flight-segments.md`、站内视觉与交互验收见 `docs/action-review/README.md`。
