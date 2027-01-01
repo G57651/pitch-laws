@@ -530,9 +530,9 @@ function TacticsWorkspace() {
         )}
 
         <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_390px] 2xl:grid-cols-[minmax(0,1fr)_440px]">
-          <div className="flex min-w-0 flex-col gap-3">
+          <div className="flex min-w-0 flex-col gap-3 lg:sticky lg:top-20 lg:z-10 lg:self-start">
             <div className="order-2 rounded-[22px] border border-cream/10 bg-[#04130e] p-2 shadow-[0_22px_60px_-28px_rgba(4,19,14,0.85)] sm:p-3">
-              <div className="h-[clamp(300px,54vh,520px)] sm:h-[clamp(380px,56vh,620px)] lg:h-[clamp(420px,calc(100vh_-_170px),980px)]">
+              <div className="h-[clamp(300px,54vh,520px)] sm:h-[clamp(380px,56vh,620px)] lg:h-[clamp(380px,calc(100vh_-_230px),880px)]">
                 <TacticsCanvas
                   scenario={scenario}
                   currentTime={currentTime}
