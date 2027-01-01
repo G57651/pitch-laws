@@ -437,9 +437,9 @@ function TacticsWorkspace() {
   };
 
   const playbackButtonClass =
-    'inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[var(--theme-primary)] px-3.5 text-[13px] font-semibold text-cream transition-colors hover:bg-[var(--theme-primary-deep)]';
+    'inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--theme-primary)] px-2.5 text-[12.5px] font-semibold text-cream transition-colors hover:bg-[var(--theme-primary-deep)] sm:px-3.5 sm:text-[13px]';
   const secondaryButtonClass =
-    'inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-line bg-white px-2.5 text-[12.5px] font-medium text-ink transition-colors hover:bg-mist';
+    'inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-line bg-white px-2.5 text-[12.5px] font-medium text-ink transition-colors hover:bg-mist';
   const activeToolStyle = {
     background: 'var(--theme-primary)',
     borderColor: 'var(--theme-primary)',
@@ -449,17 +449,17 @@ function TacticsWorkspace() {
   return (
     <>
       <header className="hero-bg relative text-cream">
-        <div className="shell py-8 sm:py-10">
+        <div className="shell py-5 sm:py-9">
           <nav className="flex items-center gap-2 text-[12.5px] text-cream/65" aria-label="面包屑">
             <a href="/" className="transition-colors hover:text-cream">首页</a>
             <span aria-hidden="true">/</span>
             <span className="text-cream/85">3D 战术演示</span>
           </nav>
-          <div className="mt-5 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+          <div className="mt-4 flex flex-col gap-4 sm:mt-5 lg:flex-row lg:items-end lg:justify-between">
             <div className="max-w-3xl">
               <p className="eyebrow text-cream/65">TACTICS LAB · 3D MATCH REPLAY</p>
-              <h1 className="cn-title mt-2 text-[30px] leading-tight text-cream sm:text-[38px]">3D 战术演示</h1>
-              <p className="mt-3 max-w-2xl text-[14.5px] leading-relaxed text-cream/75">
+              <h1 className="cn-title mt-2 text-[26px] leading-tight text-cream sm:text-[38px]">3D 战术演示</h1>
+              <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-cream/75 sm:text-[14.5px]">
                 在可旋转的足球场沙盘上摆放进攻球员、防守球员与足球，记录每个对象的关键位置和运动轨迹，再用共享时间轴复现球场上的那一瞬间。
               </p>
             </div>
@@ -494,7 +494,7 @@ function TacticsWorkspace() {
         </div>
       </header>
 
-      <section className="shell py-6 sm:py-8">
+      <section className="shell py-4 sm:py-8">
         {backendMode === 'demo' && <DemoStrip className="mb-4" />}
         {notice && (
           <div className={`notice ${noticeClass(notice.type)} mb-4`} role="status">
@@ -510,10 +510,10 @@ function TacticsWorkspace() {
           </div>
         )}
 
-        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_390px]">
-          <div className="min-w-0 space-y-3">
-            <div className="rounded-[22px] border border-cream/10 bg-[#04130e] p-2 shadow-[0_22px_60px_-28px_rgba(4,19,14,0.85)] sm:p-3">
-              <div className="h-[56vh] min-h-[380px] max-h-[640px] lg:h-[670px] lg:max-h-none">
+        <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_390px]">
+          <div className="flex min-w-0 flex-col gap-3">
+            <div className="order-2 rounded-[22px] border border-cream/10 bg-[#04130e] p-2 shadow-[0_22px_60px_-28px_rgba(4,19,14,0.85)] sm:p-3">
+              <div className="h-[clamp(300px,54vh,520px)] sm:h-[clamp(380px,56vh,620px)] lg:h-[clamp(420px,calc(100vh_-_170px),670px)]">
                 <TacticsCanvas
                   scenario={scenario}
                   currentTime={currentTime}
@@ -526,8 +526,8 @@ function TacticsWorkspace() {
               </div>
             </div>
 
-            <div className="card p-3">
-              <div className="flex flex-wrap gap-2" role="toolbar" aria-label="沙盘工具">
+            <div className="card order-1 p-3">
+              <div className="grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap sm:gap-2" role="toolbar" aria-label="沙盘工具">
                 {TOOL_OPTIONS.map((option) => {
                   const Icon = option.icon;
                   const active = tool === option.id;
@@ -536,7 +536,7 @@ function TacticsWorkspace() {
                       key={option.id}
                       type="button"
                       onClick={() => setTool(option.id)}
-                      className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-line bg-white px-3 text-[13px] font-semibold text-ink transition-colors hover:border-[var(--theme-primary)] hover:bg-mist"
+                      className="inline-flex h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-xl border border-line bg-white px-1 text-[12px] font-semibold text-ink transition-colors hover:border-[var(--theme-primary)] hover:bg-mist sm:h-10 sm:flex-row sm:gap-1.5 sm:px-3 sm:text-[13px]"
                       style={active ? activeToolStyle : undefined}
                       aria-pressed={active}
                     >
@@ -547,7 +547,7 @@ function TacticsWorkspace() {
                   );
                 })}
               </div>
-              <p className="mt-2.5 text-[12.5px] leading-relaxed text-muted">
+              <p className="mt-2.5 text-[12px] leading-snug text-muted sm:text-[12.5px] sm:leading-relaxed">
                 {tool === 'select'
                   ? '选择工具下：拖动棋子会在当前时间插入或更新关键帧；在球场空白处拖动可旋转视角。'
                   : tool === 'add-ball'
@@ -557,8 +557,8 @@ function TacticsWorkspace() {
             </div>
           </div>
 
-          <aside className="min-w-0 space-y-4">
-            <section className="card p-4">
+          <aside className="flex min-w-0 flex-col gap-4 md:grid md:grid-cols-2 md:items-start md:gap-4 lg:flex lg:flex-col">
+            <section className="card order-3 p-4">
               <div className="flex items-center justify-between gap-3">
                 <p className="eyebrow text-grass">SCENARIO · 场景</p>
                 <BackendBadge />
@@ -599,7 +599,7 @@ function TacticsWorkspace() {
               </p>
             </section>
 
-            <section className="card p-4">
+            <section className="card order-2 p-4">
               <div className="flex items-center justify-between gap-3">
                 <p className="eyebrow text-grass">OBJECTS &amp; PATHS · 对象与轨迹</p>
                 <span className="chip chip-outline">{scenario.actors.length} 个对象</span>
@@ -714,21 +714,21 @@ function TacticsWorkspace() {
               </div>
             </section>
 
-            <section className="card p-4">
+            <section className="card order-1 p-4">
               <div className="flex items-center justify-between gap-3">
                 <p className="eyebrow text-grass">TIMELINE · 时间轴</p>
                 <span className="font-display text-[15px] font-semibold tabular-nums text-ink">
                   {formatTacticTime(currentTime)} / {formatTacticTime(scenario.duration)}
                 </span>
               </div>
-              <div className="mt-3 flex items-center gap-2">
+              <div className="mt-3 flex flex-wrap items-center gap-2">
                 <button type="button" className={playbackButtonClass} onClick={togglePlay}>
                   {playing ? <Pause size={15} /> : <Play size={15} />}
                   {playing ? '暂停' : '播放'}
                 </button>
                 <button
                   type="button"
-                  className={secondaryButtonClass}
+                  className={`${secondaryButtonClass} !h-10 shrink-0 px-2 sm:px-2.5`}
                   onClick={() => {
                     setPlaying(false);
                     setCurrentTime(0);
@@ -737,10 +737,10 @@ function TacticsWorkspace() {
                   <SkipBack size={14} />
                   回到开头
                 </button>
-                <label className="ml-auto inline-flex items-center gap-1.5 text-[12px] text-muted">
+                <label className="ml-auto inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[12px] text-muted">
                   速度
                   <select
-                    className="select !h-9 !w-[72px] !px-2 !pr-7 text-[12.5px]"
+                    className="select !h-9 !w-[68px] !px-2 !pr-7 text-[12.5px] sm:!w-[72px]"
                     value={speed}
                     onChange={(event) => setSpeed(Number(event.target.value))}
                     aria-label="播放速度"
@@ -761,9 +761,9 @@ function TacticsWorkspace() {
                 onChange={(event) => handleScrub(Number(event.target.value))}
                 aria-label="演示时间轴"
               />
-              <div className="flex items-center justify-between text-[11px] text-muted">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-muted">
                 <span>0.0s</span>
-                <label className="inline-flex items-center gap-1.5">
+                <label className="inline-flex items-center gap-1.5 whitespace-nowrap">
                   <input
                     type="checkbox"
                     checked={loop}
@@ -774,8 +774,8 @@ function TacticsWorkspace() {
                 </label>
                 <span>{scenario.duration.toFixed(1)}s</span>
               </div>
-              <div className="mt-3 flex items-center justify-between gap-3">
-                <label className="inline-flex items-center gap-2 text-[12px] text-muted" htmlFor="tactic-duration">
+              <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                <label className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-[12px] text-muted" htmlFor="tactic-duration">
                   演示时长
                   <input
                     id="tactic-duration"
@@ -789,11 +789,11 @@ function TacticsWorkspace() {
                   />
                   秒
                 </label>
-                <span className="text-[11.5px] text-muted">拖动时间轴后可继续调整站位</span>
+                <span className="text-[11.5px] leading-snug text-muted">拖动时间轴后可继续调整站位</span>
               </div>
             </section>
 
-            <section className="card p-4">
+            <section className="card order-4 p-4">
               <div className="flex items-center justify-between gap-3">
                 <p className="eyebrow text-grass">CLOUD &amp; FILE · 保存与导入</p>
                 {user && <span className="chip chip-forest">{user.displayName}</span>}
