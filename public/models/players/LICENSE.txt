@@ -101,9 +101,13 @@ Website runtime notes
 =====================
 
 The distributed base GLB was resized and recompressed for this website.
-Football kit meshes (fixed shared jersey cut for every player including
-goalkeepers; goalkeepers use distinct kit colours, gloves and team-coloured
-collar), team colours, skin/hair variants, and runtime distance-driven phase
-mixing of the baked CC0 clips (with speed-dependent hip swing scaling and subtle
-turn bank) are applied by the website. No sleeve-length field or UI exists.
+Kit rendering uses a single-surface vertex-colour material on the shared
+M_Human_Body skinned mesh (no overlay clothing shells, fixed shared jersey cut
+and sleeve length for every player including goalkeepers; goalkeepers use fixed
+purple shirt/shorts/socks and fluorescent gloves, no team-coloured collar panels).
+Runtime locomotion blends the four baked CC0 mocap clips directly using pure
+distance-driven phase integration and smooth speed weights, without post-layer
+hip swing scaling, pelvis bounce compression or turn-bank overlays. Player
+orientation supports explicit fixed facing plus world-space dive target vectors.
+No sleeve-length field or UI exists.
 Goal frames, nets and football textures are procedurally generated.

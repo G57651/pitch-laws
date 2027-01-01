@@ -204,9 +204,10 @@ test('goal and ball dimensions follow IFAB 2026/27 and FIFA Futsal 2026-27 speci
 
   assert.ok(Math.abs(eleven.ballOfficialRadiusM - 0.69 / (2 * Math.PI)) < 1e-9);
   assert.ok(Math.abs(futsal.ballOfficialRadiusM - 0.63 / (2 * Math.PI)) < 1e-9);
-  assert.ok(eleven.ballVisualRadius > eleven.ballOfficialRadiusM * 2, '十一人制球视觉放大以保持可读');
-  assert.ok(futsal.ballVisualRadius > futsal.ballOfficialRadiusM * 1.5, '五人制球视觉放大以保持可读');
-  assert.ok(futsal.ballVisualRadius < eleven.ballVisualRadius * 1.5);
+  assert.equal(eleven.ballVisualRadius, eleven.ballOfficialRadiusM, '十一人制球渲染半径必须等于真实官方半径，不做整体放大');
+  assert.equal(futsal.ballVisualRadius, futsal.ballOfficialRadiusM, '五人制球渲染半径必须等于真实官方半径');
+  assert.ok(Math.abs(eleven.ballVisualRadius - 0.11) < 0.005 && eleven.ballVisualRadius > 0.1, '十一人制球半径约 0.11m');
+  assert.ok(Math.abs(futsal.ballVisualRadius - 0.1) < 0.005 && futsal.ballVisualRadius < eleven.ballVisualRadius, '五人制球半径约 0.10m 且略小于十一人制');
 });
 
 test('goalkeeper role is backward compatible, normalized and preserved across JSON and mode switches', async () => {

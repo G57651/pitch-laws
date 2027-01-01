@@ -41,21 +41,26 @@ import {
   ballGroundRollBlockReason,
   computeActionMarkerLayout,
   describeDraftSaveError,
+  editActionCueTimeByDrag,
   placeBallAt,
   previewDurationChangeCues,
   previewRemoveActorCues,
   removeActionCue,
   removeActor,
   removeWaypoint,
+  resolveDiveDirection,
   rescaleScenario,
   resetActorPath,
   serializeTacticScenario,
+  setActorFacing,
+  setActionCueDiveTarget,
   setActorGoalkeeper,
   setBallSegmentFlight,
   setBallWaypointHeight,
   setScenarioDuration,
   summarizeAffectedCues,
   tacticTeamColor,
+  facingRelativeLabel,
   updateActorAtTime,
   upsertActionCue,
   upsertWaypoint,
@@ -225,6 +230,11 @@ function InlineDestructiveConfirm({
   );
 }
 
+function toucherNameOf(cue: TacticActionCue, scenario: TacticScenario): string {
+  const a = scenario.actors.find((item) => item.id === (cue.headerTouchId || cue.actorId));
+  return a ? actorName(a) : '主球员';
+}
+
 function contactPointSemanticLabel(cue: TacticActionCue): string {
   if (cue.kind === 'slide-tackle') return cue.foot === 'left' ? '左脚背中点' : '右脚背中点';
   if (cue.kind === 'header-contest') return '指定触球者前额';
@@ -242,7 +252,37 @@ const DIVE_BUTTONS: Array<{ label: string; side: TacticDiveSide; heightLevel: Ta
 
 function TacticsWorkspace() {
   const { user, loading: authLoading } = useAuth();
-  const [scenario, setScenario] = useState<TacticScenario>(() => createSampleScenario('11'));
+  const [scenario, setScenarioRaw] = useState<TacticScenario>(() => createSampleScenario('11'));
+  const scenarioRef = useRef(scenario);
+  const [undoStack, setUndoStack] = useState<TacticScenario[]>([]);
+  const lastCoalesceRef = useRef<{ key: string; at: number } | null>(null);
+  useEffect(() => {
+    scenarioRef.current = scenario;
+  }, [scenario]);
+  const setScenario = (
+    action: TacticScenario | ((prev: TacticScenario) => TacticScenario),
+    options?: { recordHistory?: boolean; coalesceKey?: string },
+  ) => {
+    const prev = scenarioRef.current;
+    const next = typeof action === 'function' ? action(prev) : action;
+    if (Object.is(next, prev)) return;
+    scenarioRef.current = next;
+    if (options?.recordHistory === false) {
+      lastCoalesceRef.current = null;
+    } else {
+      const now = Date.now();
+      const key = options?.coalesceKey;
+      const coalesce = Boolean(key && lastCoalesceRef.current?.key === key && now - lastCoalesceRef.current.at < 1000);
+      if (coalesce) {
+        // 合并连续拖拽帧时保持栈顶“本次手势开始前的原始快照”不变，只刷新时间戳
+        lastCoalesceRef.current = { key: key!, at: now };
+      } else {
+        setUndoStack((stack) => [...stack, prev].slice(-50));
+        lastCoalesceRef.current = key ? { key, at: now } : null;
+      }
+    }
+    setScenarioRaw(next);
+  };
   const [hydrated, setHydrated] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -250,6 +290,11 @@ function TacticsWorkspace() {
   const [loop, setLoop] = useState(true);
   const [tool, setTool] = useState<TacticsTool>('select');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedCueId, setSelectedCueId] = useState<string | null>(null);
+  const [expandedCueId, setExpandedCueId] = useState<string | null>(null);
+  const [cueInlineNotice, setCueInlineNotice] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
+  const [arcInlineNote, setArcInlineNote] = useState<string | null>(null);
+  const [diveTargetNotice, setDiveTargetNotice] = useState<{ cueId: string; text: string } | null>(null);
   const [selectedBallSegmentIndex, setSelectedBallSegmentIndex] = useState(0);
   const [selectedBallWaypointIndex, setSelectedBallWaypointIndex] = useState(0);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -281,7 +326,7 @@ function TacticsWorkspace() {
     } catch {
       setNotice({ type: 'info', text: '本机草稿无法读取，已载入示例场景。' });
     }
-    setScenario(initial);
+    setScenario(initial, { recordHistory: false });
     setSelectedId(initial.actors[0]?.id ?? null);
     setCurrentSavedId(initial.id ?? null);
     setHydrated(true);
@@ -460,6 +505,12 @@ function TacticsWorkspace() {
     if (id) setTool('select');
   };
 
+  const handleSelectActorFromList = (actor: TacticActor) => {
+    handleSelectActor(actor.id);
+    const pt = actorPointAt(actor, currentTime);
+    if (pt) triggerFocusRegion([{ x: pt.x, y: pt.y }], actor.kind === 'ball' ? 4.2 : 4.6);
+  };
+
   const applyPositionScenarioIfValid = (nextScenario: TacticScenario, successText?: string): boolean => {
     const issue = validateScenarioInvariants(nextScenario);
     if (issue) {
@@ -551,14 +602,14 @@ function TacticsWorkspace() {
     applyToggle();
   };
 
-  const commitCue = (cue: TacticActionCue, replaceId: string, successText?: string): TacticActionCue | null => {
-    const result = upsertActionCue(scenario, cue, replaceId);
+  const commitCue = (cue: TacticActionCue, replaceId: string, coalesceKey?: string): TacticActionCue | null => {
+    const result = upsertActionCue(scenarioRef.current, cue, replaceId);
     if (result.error || !result.scenario.actionCues) {
-      showNotice('error', result.error ?? '动作参数不合法');
+      setCueInlineNotice({ kind: 'error', text: result.error ?? '动作参数与其他动作冲突，未修改。' });
       return null;
     }
-    setScenario(result.scenario);
-    if (successText) showNotice('success', successText);
+    setCueInlineNotice(null);
+    setScenario(result.scenario, coalesceKey ? { coalesceKey } : undefined);
     return result.scenario.actionCues.find((c) => c.id === replaceId || c.id === cue.id) ?? result.scenario.actionCues[result.scenario.actionCues.length - 1] ?? null;
   };
 
@@ -567,7 +618,7 @@ function TacticsWorkspace() {
     const defaultSpan = kind === 'slide-tackle' ? 2.4 : kind === 'header-contest' ? 2.2 : 2.3;
     const duration = Math.min(defaultSpan, scenario.duration - 0.4);
     if (duration < TACTIC_LIMITS.minActionDuration) {
-      showNotice('error', '当前演示时长不足以容纳新动作，请先增加演示时长。');
+      setCueInlineNotice({ kind: 'error', text: '当前演示时长不足以容纳新动作，请先在时间轴下方增加演示时长。' });
       return;
     }
     const start = Math.min(Math.max(0, currentTime), Math.max(0, scenario.duration - duration));
@@ -586,14 +637,56 @@ function TacticsWorkspace() {
       cue.heightLevel = 'mid';
     }
     if (kind === 'header-contest') cue.headerTouchId = selectedActor.id;
-    const result = upsertActionCue(scenario, cue);
+    const result = upsertActionCue(scenarioRef.current, cue);
     if (result.error) {
-      showNotice('error', `${result.error}。请先在时间轴或动作列表中调整开始时间后再添加。`);
+      setCueInlineNotice({ kind: 'error', text: `${result.error}。请先在时间轴上拖动已有动作错开时间，或撤销上一次添加。` });
       return;
     }
+    setCueInlineNotice(null);
+    setPlaying(false);
+    setTool('select');
     setScenario(result.scenario);
-    showNotice('success', `已为${actorName(selectedActor)}添加「${actionCueKindLabel(cue)}」；接触时刻与方向可在下方继续编辑。`);
+    const added = (result.scenario.actionCues ?? []).find(
+      (c) => c.actorId === cue.actorId && c.kind === cue.kind && Math.abs(c.startTime - cue.startTime) < 0.05,
+    );
+    setSelectedCueId(added?.id ?? null);
+    const actorPt = actorPointAt(selectedActor, currentTime);
+    if (actorPt) triggerFocusRegion([{ x: actorPt.x, y: actorPt.y }], kind === 'goalkeeper-dive' ? 5.4 : 4.4);
+    // 新动作默认只显示为简洁摘要芯片（不展开大编辑卡），球场上立即可拖方向手柄、时间轴可拖时间滑块
+    setExpandedCueId(null);
   };
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1];
+    setUndoStack((stack) => stack.slice(0, -1));
+    lastCoalesceRef.current = null;
+    scenarioRef.current = previous;
+    setScenarioRaw(previous);
+    setCueInlineNotice(null);
+    setArcInlineNote(null);
+    if (!previous.actors.some((a) => a.id === selectedId)) {
+      setSelectedId(previous.actors[0]?.id ?? null);
+    }
+    if (selectedCueId && !(previous.actionCues ?? []).some((c) => c.id === selectedCueId)) {
+      setSelectedCueId(null);
+      setExpandedCueId(null);
+    } else if (expandedCueId && !(previous.actionCues ?? []).some((c) => c.id === expandedCueId)) {
+      setExpandedCueId(null);
+    }
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== 'z') return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
+      event.preventDefault();
+      handleUndo();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const handleEditCueTiming = (cue: TacticActionCue, field: 'start' | 'duration' | 'contact', nextValue: number): boolean | number => {
     const span = cue.endTime - cue.startTime;
@@ -607,13 +700,14 @@ function TacticsWorkspace() {
       endTime = nextValue + span;
     } else if (field === 'duration') {
       endTime = startTime + nextValue;
-      // 保持接触点位于段内合理比例：若原接触比例超出新时长则收回段内。
       const ratio = span > 0 ? (cue.contactTime - cue.startTime) / span : 0.45;
       contactTime = startTime + nextValue * Math.min(0.88, Math.max(0.12, ratio));
       contactTime = Number(contactTime.toFixed(2));
       endTime = Number(endTime.toFixed(2));
     } else {
-      contactTime = nextValue;
+      const minC = cue.startTime + 0.08;
+      const maxC = cue.endTime - 0.08;
+      contactTime = Number(Math.min(maxC, Math.max(minC, nextValue)).toFixed(2));
     }
     const edited: TacticActionCue = {
       ...cue,
@@ -629,21 +723,36 @@ function TacticsWorkspace() {
         ? Number((saved.endTime - saved.startTime).toFixed(2))
         : saved.contactTime;
     if (Math.abs(canonical - Number(nextValue.toFixed(2))) > 0.005) {
-      showNotice('info', `该时间参数已自动规范为 ${canonical.toFixed(2)}s（需满足 0 ≤ 开始 < 接触 < 结束 ≤ 总时长，且动作时长在 ${TACTIC_LIMITS.minActionDuration}–${TACTIC_LIMITS.maxActionDuration}s 内）。`);
+      setCueInlineNotice({
+        kind: 'info',
+        text: `已自动收拢为 ${canonical.toFixed(2)}s（需满足 ${TACTIC_LIMITS.minActionDuration}–${TACTIC_LIMITS.maxActionDuration}s 时长且不与其他动作重叠）。`,
+      });
     }
     return canonical;
   };
 
-  const handleEditCueVariant = (cue: TacticActionCue, patch: Partial<TacticActionCue>, labelText?: string): boolean => {
+  const handleCueTimelineRange = (cue: TacticActionCue, part: 'start' | 'contact' | 'end', value: number) => {
+    const res = editActionCueTimeByDrag(scenarioRef.current, cue.id, part, value);
+    if (res.error) {
+      setCueInlineNotice({ kind: 'error', text: res.error });
+      return;
+    }
+    setCueInlineNotice(null);
+    setPlaying(false);
+    setScenario(res.scenario, { coalesceKey: `timeline-range-${part}-${cue.id}` });
+  };
+
+  const handleEditCueVariant = (cue: TacticActionCue, patch: Partial<TacticActionCue>, _labelText?: string): boolean => {
     const next: TacticActionCue = { ...cue, ...patch };
     if (patch.partnerId === undefined && 'partnerId' in patch) delete next.partnerId;
     if (!next.partnerId && next.kind === 'header-contest') next.headerTouchId = next.actorId;
-    return commitCue(next, cue.id, labelText) !== null;
+    return commitCue(next, cue.id) !== null;
   };
 
   const handleDeleteCue = (cue: TacticActionCue) => {
     setScenario((previous) => removeActionCue(previous, cue.id));
-    showNotice('success', `已删除动作片段「${actionCueKindLabel(cue)}」（${cue.startTime.toFixed(2)}–${cue.endTime.toFixed(2)}s）。`);
+    setCueInlineNotice(null);
+    if (expandedCueId === cue.id) setExpandedCueId(null);
   };
 
   const handleBallSegmentFlight = (segmentIndex: number, flight: boolean) => {
@@ -665,10 +774,28 @@ function TacticsWorkspace() {
     );
   };
 
+  const handleFlightArcHeightLive = (segmentIndex: number, arcHeight: number) => {
+    if (!selectedActor || selectedActor.kind !== 'ball') return;
+    const ballId = selectedActor.id;
+    setPlaying(false);
+    const next = setBallSegmentFlight(scenarioRef.current, ballId, segmentIndex, true, arcHeight);
+    setScenario(next, { coalesceKey: `arc-height-${ballId}-${segmentIndex}` });
+    const ballAfter = next.actors.find((a) => a.id === ballId && a.kind === 'ball');
+    const sortedWps = ballAfter ? [...ballAfter.waypoints].sort((a, b) => a.t - b.t) : [];
+    const savedArc = sortedWps[segmentIndex]?.arcHeight ?? arcHeight;
+    if (Math.abs(savedArc - arcHeight) > 0.004) {
+      const from = sortedWps[segmentIndex];
+      const to = sortedWps[segmentIndex + 1];
+      setArcInlineNote(`弧顶已规范为 ${savedArc.toFixed(2)} m（不低于较高一端离地高度 ${Math.max(from ? waypointHeight(from) : 0, to ? waypointHeight(to) : 0).toFixed(2)} m 加 0.2 m）。`);
+    } else {
+      setArcInlineNote(null);
+    }
+  };
+
   const handleBallSegmentArcHeight = (segmentIndex: number, arcHeight: number): number => {
     if (!selectedActor || selectedActor.kind !== 'ball') return arcHeight;
     const ballId = selectedActor.id;
-    const next = setBallSegmentFlight(scenario, ballId, segmentIndex, true, arcHeight);
+    const next = setBallSegmentFlight(scenarioRef.current, ballId, segmentIndex, true, arcHeight);
     setScenario(next);
     const ballAfter = next.actors.find((a) => a.id === ballId && a.kind === 'ball');
     const sortedWps = ballAfter ? [...ballAfter.waypoints].sort((a, b) => a.t - b.t) : [];
@@ -676,11 +803,9 @@ function TacticsWorkspace() {
     if (Math.abs(savedArc - arcHeight) > 0.004) {
       const from = sortedWps[segmentIndex];
       const to = sortedWps[segmentIndex + 1];
-      const minAllowed = from && to ? Math.max(waypointHeight(from), waypointHeight(to)) + 0.2 : 0.2;
-      showNotice(
-        'info',
-        `弧顶高度已自动调整为 ${savedArc.toFixed(2)} m：该段两端离地高度为 ${(from ? waypointHeight(from) : 0).toFixed(2)} / ${(to ? waypointHeight(to) : 0).toFixed(2)} m，弧顶至少需达到 ${minAllowed.toFixed(2)} m（输入 ${arcHeight.toFixed(2)} m 过低，已当场回显规范值）。`,
-      );
+      setArcInlineNote(`弧顶已规范为 ${savedArc.toFixed(2)} m（不低于较高一端离地高度 ${Math.max(from ? waypointHeight(from) : 0, to ? waypointHeight(to) : 0).toFixed(2)} m 加 0.2 m）。`);
+    } else {
+      setArcInlineNote(null);
     }
     return savedArc;
   };
@@ -816,6 +941,40 @@ function TacticsWorkspace() {
     setCurrentTime(Math.min(scenario.duration, Math.max(0, value)));
   };
 
+  const handleSetActorFacingLive = (actorId: string, facingRad: number) => {
+    setPlaying(false);
+    setScenario((previous) => setActorFacing(previous, actorId, facingRad), { coalesceKey: `facing-${actorId}` });
+  };
+
+  const handleResetActorFacing = (actorId: string) => {
+    setScenario((previous) => setActorFacing(previous, actorId, null));
+  };
+
+  const handleSetDiveTargetLive = (cueId: string, target: { dx: number; dz: number }) => {
+    const res = setActionCueDiveTarget(scenarioRef.current, cueId, target);
+    if (res.error) {
+      setCueInlineNotice({ kind: 'error', text: res.error });
+      return;
+    }
+    setCueInlineNotice(null);
+    setPlaying(false);
+    setScenario(res.scenario, { coalesceKey: `dive-${cueId}` });
+    setDiveTargetNotice((prev) => {
+      if (res.clamped) {
+        const text = '目标落在身体背后扇区，已收拢到同侧自然极限方向（不向背后折腰）；可拖动黄色朝向环转身后再拖，或点“朝向对准扑救”。';
+        return prev?.cueId === cueId && prev.text === text ? prev : { cueId, text };
+      }
+      return prev && prev.cueId === cueId ? null : prev;
+    });
+  };
+
+  const handleAlignFacingToDive = (cue: TacticActionCue) => {
+    if (!cue.diveTarget) return;
+    const yaw = Math.atan2(cue.diveTarget.dx, cue.diveTarget.dz);
+    setScenario((previous) => setActorFacing(previous, cue.actorId, yaw));
+    setDiveTargetNotice(null);
+  };
+
   const togglePlay = () => {
     if (currentTime >= scenario.duration - 0.001) setCurrentTime(0);
     setPlaying((value) => !value);
@@ -869,6 +1028,8 @@ function TacticsWorkspace() {
     clearDestructiveConfirm();
     setScenario(next);
     setSelectedId(next.actors[0]?.id ?? null);
+    setSelectedCueId(null);
+    setExpandedCueId(null);
     setCurrentSavedId(null);
     setTool('select');
     if (kind === 'actions') {
@@ -914,7 +1075,7 @@ function TacticsWorkspace() {
       const saved = currentSavedId
         ? await updateCloudTactic(currentSavedId, strictValidated, user.id)
         : await createCloudTactic(strictValidated, user.id);
-      setScenario(saved);
+      setScenario(saved, { recordHistory: false });
       setCurrentSavedId(saved.id);
       setCloudList((items) => [saved, ...items.filter((item) => item.id !== saved.id)]);
       showNotice('success', saved.mode === 'futsal' ? '已保存到云端（五人制）。' : '已保存到云端（十一人制）。');
@@ -944,6 +1105,8 @@ function TacticsWorkspace() {
     setCurrentTime(0);
     setScenario(loaded);
     setSelectedId(loaded.actors[0]?.id ?? null);
+    setSelectedCueId(null);
+    setExpandedCueId(null);
     setCurrentSavedId(item.id);
     setTool('select');
     showNotice('success', `已载入「${loaded.title}」。`);
@@ -993,6 +1156,8 @@ function TacticsWorkspace() {
       setFocusRequest(null);
       setScenario({ ...imported, id: undefined });
       setSelectedId(imported.actors[0]?.id ?? null);
+      setSelectedCueId(null);
+      setExpandedCueId(null);
       setCurrentSavedId(null);
       setTool('select');
       showNotice('success', `已导入「${imported.title}」。确认无误后可保存到云端。`);
@@ -1016,6 +1181,11 @@ function TacticsWorkspace() {
   const relatedPlayerCues = selectedActor?.kind === 'player'
     ? (scenario.actionCues ?? []).filter((cue) => cue.actorId === selectedActor.id || cue.partnerId === selectedActor.id)
     : [];
+  const selectedCueForTimeline = selectedCueId ? (scenario.actionCues ?? []).find((c) => c.id === selectedCueId) : undefined;
+  const selectedCueForPanel = selectedActor?.kind === 'player' && selectedCueForTimeline
+    && (selectedCueForTimeline.actorId === selectedActor.id || selectedCueForTimeline.partnerId === selectedActor.id)
+    ? selectedCueForTimeline
+    : undefined;
   const contactReportMap = useMemo(() => new Map(contactReports.map((r) => [r.cueId, r])), [contactReports]);
   const markerLayout = useMemo(
     () => computeActionMarkerLayout(scenario.actionCues ?? [], scenario.duration, markerTrackWidth),
@@ -1080,7 +1250,7 @@ function TacticsWorkspace() {
       <section className="shell py-4 sm:py-8">
         {backendMode === 'demo' && <DemoStrip className="mb-4" />}
         {notice && (
-          <div className={`notice ${noticeClass(notice.type)} mb-4`} role="status">
+          <div data-testid="app-toast" className={`notice ${noticeClass(notice.type)} mb-4`} role="status">
             <div className="min-w-0 flex-1">{notice.text}</div>
             <button
               type="button"
@@ -1108,6 +1278,12 @@ function TacticsWorkspace() {
                   onAddAt={handleAddAt}
                   focusRequest={focusRequest}
                   onContactReportsChange={setContactReports}
+                  selectedCueId={selectedCueId}
+                  onSetActorFacing={handleSetActorFacingLive}
+                  onSetDiveTarget={handleSetDiveTargetLive}
+                  onPreviewTime={handleScrub}
+                  selectedBallSegmentIndex={activeSegIndex}
+                  onSetFlightArcHeight={handleFlightArcHeightLive}
                 />
               </div>
             </div>
@@ -1157,7 +1333,7 @@ function TacticsWorkspace() {
                 className="input"
                 value={scenario.title}
                 maxLength={TACTIC_LIMITS.maxTitleLength}
-                onChange={(event) => setScenario((previous) => ({ ...previous, title: event.target.value }))}
+                onChange={(event) => setScenario((previous) => ({ ...previous, title: event.target.value }), { coalesceKey: 'scenario-title' })}
                 placeholder="例如：越位瞬间的跑位"
               />
               <label className="label mt-3" htmlFor="tactic-note">场景说明</label>
@@ -1167,7 +1343,7 @@ function TacticsWorkspace() {
                 rows={2}
                 value={scenario.note}
                 maxLength={TACTIC_LIMITS.maxNoteLength}
-                onChange={(event) => setScenario((previous) => ({ ...previous, note: event.target.value }))}
+                onChange={(event) => setScenario((previous) => ({ ...previous, note: event.target.value }), { coalesceKey: 'scenario-note' })}
                 placeholder="记录这次战术发生的背景、要讨论的规则问题等（可选）"
               />
               <div className="mt-3 flex flex-wrap gap-2">
@@ -1251,6 +1427,25 @@ function TacticsWorkspace() {
                       )}
                     </div>
                   )}
+                  {selectedActor.kind === 'player' && (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted" data-testid="actor-facing-row" data-facing-explicit={selectedActor.facing !== undefined ? 'true' : 'false'}>
+                      <span>
+                        身体朝向：<strong className="text-ink">{selectedActor.facing !== undefined ? '固定朝向' : '跟随移动方向'}</strong>
+                        <span className="ml-1 text-[11px]">（拖球场圆环改朝向）</span>
+                      </span>
+                      {selectedActor.facing !== undefined && (
+                        <button
+                          type="button"
+                          data-testid="reset-facing-auto"
+                          className="inline-flex min-h-[36px] items-center rounded-md border border-line bg-white px-2.5 text-[11.5px] font-medium text-ink transition-colors hover:bg-mist"
+                          onClick={() => handleResetActorFacing(selectedActor.id)}
+                        >
+                          重置为跟随移动
+                        </button>
+                      )}
+                    </div>
+                    
+                  )}
                   <p className="mt-2 text-[12px] leading-relaxed text-muted">
                     当前有 {selectedActor.waypoints.length} 个关键帧。点击时间标签可跳到该时刻；拖动球场上带光环的轨迹圆点可直接改路径，也可以停好时间后拖动球员或足球记录新位置。
                   </p>
@@ -1314,171 +1509,180 @@ function TacticsWorkspace() {
 
                   {selectedActor.kind === 'player' && (
                     <div className="mt-3 border-t border-line pt-3" data-testid="action-cue-panel">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-[13px] font-semibold text-ink">
-                          动作片段 <span className="text-muted">· {relatedPlayerCues.length}</span>
-                        </p>
-                        <span className="text-[11px] text-muted">只复现表演，不改轨迹与判罚</span>
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <p className="text-[13px] font-semibold text-ink">动作片段 <span className="text-muted">· {relatedPlayerCues.length}</span></p>
+                        <span className="text-[11px] text-muted">只复现表演，不改判罚</span>
                       </div>
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
                         {selectedActor.isGoalkeeper ? (
-                          <button type="button" className={secondaryButtonClass} onClick={() => handleAddActionCue('goalkeeper-dive')}>
-                            <ListPlus size={13} />
-                            添加扑救动作
+                          <button type="button" className="inline-flex h-11 items-center justify-center gap-1.5 rounded-lg border border-line bg-white px-3 text-[12.5px] font-medium text-ink transition-colors hover:bg-mist" onClick={() => handleAddActionCue('goalkeeper-dive')}>
+                            <ListPlus size={14} />
+                            添加扑救
                           </button>
                         ) : (
                           <>
-                            <button type="button" className={secondaryButtonClass} onClick={() => handleAddActionCue('slide-tackle')}>
-                              <ListPlus size={13} />
+                            <button type="button" className="inline-flex h-11 items-center justify-center gap-1.5 rounded-lg border border-line bg-white px-3 text-[12.5px] font-medium text-ink transition-colors hover:bg-mist" onClick={() => handleAddActionCue('slide-tackle')}>
+                              <ListPlus size={14} />
                               添加铲球
                             </button>
-                            <button type="button" className={secondaryButtonClass} onClick={() => handleAddActionCue('header-contest')}>
-                              <ListPlus size={13} />
-                              添加争顶头球
+                            <button type="button" className="inline-flex h-11 items-center justify-center gap-1.5 rounded-lg border border-line bg-white px-3 text-[12.5px] font-medium text-ink transition-colors hover:bg-mist" onClick={() => handleAddActionCue('header-contest')}>
+                              <ListPlus size={14} />
+                              添加争顶
                             </button>
                           </>
                         )}
                       </div>
-                      <p className="mt-1.5 text-[11.5px] leading-relaxed text-muted">
-                        {selectedActor.isGoalkeeper
-                          ? '守门员仅可执行扑救（左右 × 上/中/下共六类方向与高度）；铲球与争顶只用于非守门员场上球员。'
-                          : '默认添加在开始时刻=当前时间附近；左右方向相对球员面朝方向。同一球员同一时刻只能执行一个动作，冲突会被阻止并提示。'}
-                      </p>
+                      <p className="mt-2 text-[11px] leading-snug text-muted">① 点球员 → ② 球场拖圆环/箭头 → ③ 时间轴拖开始/接触/结束</p>
+                      {cueInlineNotice && (
+                        <div
+                          role={cueInlineNotice.kind === 'error' ? 'alert' : 'status'}
+                          data-testid="cue-inline-notice"
+                          className={`mt-1.5 flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-[11.5px] leading-snug ${
+                            cueInlineNotice.kind === 'error' ? 'bg-[#fff3ee] text-[#9a2d22]' : 'bg-sky-50 text-sky-950'
+                          }`}
+                        >
+                          <span className="min-w-0 flex-1">{cueInlineNotice.text}</span>
+                          <button type="button" className="shrink-0 px-1 text-xs" aria-label="关闭动作提示" onClick={() => setCueInlineNotice(null)}>×</button>
+                        </div>
+                      )}
 
-                      {relatedPlayerCues.length === 0 ? (
-                        <p className="mt-2 rounded-lg border border-dashed border-line px-2.5 py-2.5 text-[12px] text-muted">
-                          暂无动作片段。把左侧时间轴拖到想要的开始时刻，再点击上方添加按钮。
-                        </p>
-                      ) : (
-                        <div className="mt-2.5 space-y-2.5">
+                      {relatedPlayerCues.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1.5" data-testid="cue-chips-list" role="group" aria-label="该球员的动作摘要芯片">
                           {relatedPlayerCues.map((cue) => {
-                            const mainActor = scenario.actors.find((a) => a.id === cue.actorId) ?? selectedActor;
-                            const partnerActor = cue.partnerId ? scenario.actors.find((a) => a.id === cue.partnerId) : undefined;
-                            const opponentCandidates = scenario.actors.filter(
-                              (a) =>
-                                a.kind === 'player' &&
-                                !a.isGoalkeeper &&
-                                a.id !== mainActor.id &&
-                                a.team !== mainActor.team,
-                            );
-                            const span = Number((cue.endTime - cue.startTime).toFixed(2));
-                            const isTouchId = cue.headerTouchId || cue.actorId;
-                            const toucherName = (scenario.actors.find((a) => a.id === isTouchId) && actorName(scenario.actors.find((a) => a.id === isTouchId)!)) || '主执行球员';
-                            const contactReport = contactReportMap.get(cue.id);
+                            const isSel = selectedCueId === cue.id;
+                            const isExp = expandedCueId === cue.id;
+                            const cr = contactReportMap.get(cue.id);
+                            const needAttention = Boolean(cr && !cr.ok) || (cue.kind === 'goalkeeper-dive' && Boolean(resolveDiveDirection(scenario.actors.find((a) => a.id === cue.actorId) ?? selectedActor, cue).clamped));
+                            const dotColor = cue.kind === 'slide-tackle' ? '#C49A15' : cue.kind === 'header-contest' ? '#2FB8A6' : '#6D3DF5';
                             return (
-                              <div key={cue.id} className="rounded-xl border border-line bg-white p-2.5">
-                                <div className="flex flex-wrap items-center justify-between gap-1.5">
-                                  <strong className="text-[12.5px] font-semibold text-ink">{actionCueKindLabel(cue)}</strong>
-                                  <span className="text-[11px] text-muted">
-                                    {cue.actorId !== selectedActor.id ? '本球员为争顶第二参与者' : `结束 ${cue.endTime.toFixed(2)}s`}
-                                  </span>
-                                </div>
-                                {contactReport && (
-                                  contactReport.ok ? (
-                                    <div
-                                      className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-emerald-50 px-2 py-1 text-[11px] text-emerald-900"
-                                      data-testid={`cue-contact-status-${cue.id}`}
-                                      data-contact-ok="true"
-                                    >
-                                      <span>接触对位正常 · 球面间隙 {contactReport.surfaceGapM.toFixed(2)}m</span>
-                                      <span className="text-emerald-800/80">（{contactPointSemanticLabel(cue)} · 球底 {contactReport.ballBottomHeightM.toFixed(2)}m）</span>
-                                    </div>
-                                  ) : (
-                                    <div
-                                      className="mt-1.5 rounded-md border border-[#efc4b8] bg-[#fff3ee] px-2 py-1.5 text-[11.5px] leading-snug text-[#9a2d22]"
-                                      data-testid={`cue-contact-status-${cue.id}`}
-                                      data-contact-ok="false"
-                                    >
-                                      <strong>接触严重错位提示（对位阈值：球面间隙 &gt;0.40m 或方向异常）</strong>
-                                      <ul className="mt-0.5 list-disc pl-4">
-                                        {contactReport.warnings.map((w) => <li key={w}>{w}</li>)}
-                                      </ul>
-                                      <span className="mt-0.5 block text-[10.5px] text-[#9a2d22]/80">
-                                        调整接触时刻附近的足球关键帧位置、飞行段弧顶高度或动作接触时刻后，本提示会自动重新测量。
-                                      </span>
-                                    </div>
-                                  )
+                              <button
+                                key={cue.id}
+                                type="button"
+                                data-testid={`cue-chip-${cue.id}`}
+                                data-cue-id={cue.id}
+                                aria-pressed={isSel}
+                                aria-expanded={isExp}
+                                title="点击选中并展开/收起该动作简要设置"
+                                onClick={() => {
+                                  if (isSel) {
+                                    setExpandedCueId(isExp ? null : cue.id);
+                                  } else {
+                                    setSelectedId(cue.actorId);
+                                    setSelectedCueId(cue.id);
+                                    setExpandedCueId(cue.id);
+                                  }
+                                }}
+                                className={`inline-flex h-11 items-center gap-1.5 rounded-full border px-3 text-[12px] font-semibold transition-colors ${
+                                  isSel ? 'border-[var(--theme-primary)] bg-[var(--theme-accent-soft)] text-ink ring-1 ring-[var(--theme-primary)]/40' : 'border-line bg-white text-ink hover:bg-mist'
+                                }`}
+                              >
+                                <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: dotColor }} aria-hidden="true" />
+                                <span>{cue.kind === 'slide-tackle' ? '铲球' : cue.kind === 'header-contest' ? (cue.partnerId ? '双人争顶' : '争顶') : '扑救'} {cue.startTime.toFixed(1)}–{cue.endTime.toFixed(1)}s</span>
+                                {needAttention && (
+                                  <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-amber-500 text-[10px] font-bold text-white" title="需要调整" aria-label="该动作需调整">!</span>
                                 )}
+                                <span className="text-[10px] text-muted" aria-hidden="true">{isExp ? '▾' : '▸'}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
 
-                                <div className="mt-2 grid grid-cols-3 gap-1.5">
-                                  <ActionNumberField
-                                    value={cue.startTime}
-                                    min={0}
-                                    max={scenario.duration}
-                                    label="开始 (s)"
-                                    ariaLabel={`动作开始时间 ${cue.id}`}
-                                    onCommit={(v) => handleEditCueTiming(cue, 'start', v)}
-                                  />
-                                  <ActionNumberField
-                                    value={span}
-                                    min={TACTIC_LIMITS.minActionDuration}
-                                    max={TACTIC_LIMITS.maxActionDuration}
-                                    label="持续 (s)"
-                                    ariaLabel={`动作持续时间 ${cue.id}`}
-                                    onCommit={(v) => handleEditCueTiming(cue, 'duration', v)}
-                                  />
-                                  <ActionNumberField
-                                    value={cue.contactTime}
-                                    min={cue.startTime}
-                                    max={cue.endTime}
-                                    label="接触 (s)"
-                                    ariaLabel={`动作接触时刻 ${cue.id}`}
-                                    onCommit={(v) => handleEditCueTiming(cue, 'contact', v)}
-                                  />
+                      {selectedCueForPanel && (
+                        <div className="mt-2 rounded-xl border border-[var(--theme-primary)]/35 bg-white p-2.5" data-testid="selected-cue-compact">
+                          {(() => {
+                            const cue = selectedCueForPanel;
+                            const ownerActor = scenario.actors.find((a) => a.id === cue.actorId) ?? selectedActor;
+                            const opponentCandidates = scenario.actors.filter(
+                              (a) => a.kind === 'player' && !a.isGoalkeeper && a.id !== ownerActor.id && a.team !== ownerActor.team,
+                            );
+                            const partnerActor = cue.partnerId ? scenario.actors.find((a) => a.id === cue.partnerId) : undefined;
+                            const isTouchId = cue.headerTouchId || cue.actorId;
+                            const contactReport = contactReportMap.get(cue.id);
+                            const diveInfo = cue.kind === 'goalkeeper-dive' ? resolveDiveDirection(ownerActor, cue) : null;
+                            const showDiveSectorHint = cue.kind === 'goalkeeper-dive' && (Boolean(diveInfo?.clamped) || diveTargetNotice?.cueId === cue.id);
+
+                            return (
+                              <div>
+                                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                  <strong className="text-[12.5px] text-ink">
+                                    {actionCueKindLabel(cue)}
+                                    <span className="ml-1.5 font-normal text-muted">
+                                      {cue.kind === 'slide-tackle'
+                                        ? (cue.foot === 'left' ? '左脚' : '右脚')
+                                        : cue.kind === 'goalkeeper-dive' && diveInfo
+                                          ? `相对身体${facingRelativeLabel(diveInfo.relativeAngleRad)}`
+                                          : partnerActor
+                                            ? `双人（${toucherNameOf(cue, scenario)}触球）`
+                                            : '单人'}
+                                    </span>
+                                  </strong>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      className="inline-flex h-11 items-center rounded-lg px-2.5 text-[12px] font-semibold text-[var(--theme-primary)] hover:bg-mist"
+                                      onClick={() => { handleJumpToWaypoint(cue.contactTime); focusCueRegion(cue, cue.contactTime); }}
+                                    >
+                                      看接触帧
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="inline-flex h-11 items-center rounded-lg px-2 text-[12px] text-muted hover:bg-mist hover:text-ink"
+                                      aria-expanded={expandedCueId === cue.id}
+                                      onClick={() => setExpandedCueId(expandedCueId === cue.id ? null : cue.id)}
+                                    >
+                                      {expandedCueId === cue.id ? '收起' : '详情'}
+                                    </button>
+                                  </div>
                                 </div>
 
-                                {cue.kind === 'slide-tackle' && (
-                                  <div className="mt-2 flex items-center gap-2 text-[12px] text-muted">
-                                    <span>铲球脚</span>
-                                    <select
-                                      className="select !h-8 flex-1 text-[12.5px]"
-                                      aria-label={`铲球脚变体 ${cue.id}`}
-                                      value={cue.foot ?? 'right'}
-                                      onChange={(e) =>
-                                        handleEditCueVariant(cue, { foot: e.target.value as TacticSlideFoot }, `已切换为${e.target.value === 'left' ? '左脚' : '右脚'}铲球。`)
-                                      }
-                                    >
-                                      <option value="right">右脚铲球</option>
-                                      <option value="left">左脚铲球</option>
-                                    </select>
+                                {cue.kind === 'goalkeeper-dive' && (
+                                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5" data-testid={`dive-target-box-${cue.id}`}>
+                                    <span className="text-[11.5px] text-muted">高度：</span>
+                                    {([['low', '低'], ['mid', '中'], ['high', '高']] as const).map(([lv, label]) => (
+                                      <button
+                                        key={lv}
+                                        type="button"
+                                        data-testid={`dive-height-${cue.id}-${lv}`}
+                                        aria-pressed={(cue.heightLevel ?? 'mid') === lv}
+                                        className={`h-11 min-w-[48px] rounded-lg px-3 text-[12.5px] font-semibold transition-colors ${
+                                          (cue.heightLevel ?? 'mid') === lv ? 'bg-[#6D3DF5] text-white' : 'border border-line bg-white text-ink hover:bg-mist'
+                                        }`}
+                                        onClick={() => handleEditCueVariant(cue, { heightLevel: lv })}
+                                      >
+                                        {label}
+                                      </button>
+                                    ))}
+                                    <span className="ml-1 text-[11px] text-muted">拖球场蓝色箭头定扑救方向</span>
                                   </div>
                                 )}
 
-                                {cue.kind === 'goalkeeper-dive' && (
-                                  <div className="mt-2">
-                                    <p className="mb-1 text-[11.5px] text-muted">扑救方向与高度（相对门将面朝方向）</p>
-                                    <div className="grid grid-cols-3 gap-1" role="group" aria-label={`扑救六向选择 ${cue.id}`}>
-                                      {DIVE_BUTTONS.map((opt) => {
-                                        const active = (cue.side ?? 'left') === opt.side && (cue.heightLevel ?? 'mid') === opt.heightLevel;
-                                        return (
-                                          <button
-                                            key={opt.label}
-                                            type="button"
-                                            aria-pressed={active}
-                                            aria-label={`扑救方向 ${opt.label} ${cue.id}`}
-                                            onClick={() =>
-                                              handleEditCueVariant(cue, { side: opt.side, heightLevel: opt.heightLevel }, `扑救已设为「${opt.label}」。`)
-                                            }
-                                            className={`h-8 rounded-md text-[12px] font-semibold transition-colors ${
-                                              active
-                                                ? 'bg-[#6D3DF5] text-white'
-                                                : 'border border-line bg-mist/50 text-ink hover:bg-mist'
-                                            }`}
-                                          >
-                                            {opt.label}
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
+                                {cue.kind === 'slide-tackle' && (
+                                  <div className="mt-1.5 flex items-center gap-1.5" role="group" aria-label={`铲球脚选择 ${cue.id}`}>
+                                    <span className="text-[11.5px] text-muted">铲球脚：</span>
+                                    {(['left', 'right'] as const).map((foot) => (
+                                      <button
+                                        key={foot}
+                                        type="button"
+                                        data-testid={`slide-foot-${foot}-${cue.id}`}
+                                        aria-pressed={(cue.foot ?? 'right') === foot}
+                                        className={`h-11 rounded-lg px-3 text-[12.5px] font-semibold ${
+                                          (cue.foot ?? 'right') === foot ? 'bg-[#C49A15] text-white' : 'border border-line bg-white text-ink hover:bg-mist'
+                                        }`}
+                                        onClick={() => handleEditCueVariant(cue, { foot: foot as TacticSlideFoot })}
+                                      >
+                                        {foot === 'left' ? '左脚' : '右脚'}
+                                      </button>
+                                    ))}
                                   </div>
                                 )}
 
                                 {cue.kind === 'header-contest' && (
-                                  <div className="mt-2 space-y-1.5 text-[12px] text-muted">
-                                    <label className="flex items-center justify-between gap-2">
-                                      <span className="shrink-0">争顶搭档</span>
+                                  <div className="mt-1.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                                    <label className="flex items-center gap-1.5 text-[11.5px] text-muted">
+                                      <span className="shrink-0">搭档</span>
                                       <select
-                                        className="select !h-8 min-w-0 flex-1 text-[12px]"
+                                        className="select !h-11 min-w-0 flex-1 text-[12px]"
                                         aria-label={`双人争顶搭档 ${cue.id}`}
                                         value={cue.partnerId ?? ''}
                                         onChange={(e) =>
@@ -1486,55 +1690,157 @@ function TacticsWorkspace() {
                                             cue,
                                             e.target.value
                                               ? { partnerId: e.target.value, headerTouchId: cue.headerTouchId || cue.actorId }
-                                              : { partnerId: undefined, headerTouchId: mainActor.id },
-                                            e.target.value ? '已加入第二名对方场上球员共同争顶。' : '已改为单人争顶头球。',
+                                              : { partnerId: undefined, headerTouchId: ownerActor.id },
                                           )
                                         }
                                       >
-                                        <option value="">单人争顶（不加搭档）</option>
+                                        <option value="">单人争顶</option>
                                         {opponentCandidates.map((opp) => (
                                           <option key={opp.id} value={opp.id}>{actorName(opp)}</option>
                                         ))}
                                       </select>
                                     </label>
-                                    <label className="flex items-center justify-between gap-2">
-                                      <span className="shrink-0">头球触球者</span>
+                                    <label className="flex items-center gap-1.5 text-[11.5px] text-muted">
+                                      <span className="shrink-0">触球者</span>
                                       <select
-                                        className="select !h-8 min-w-0 flex-1 text-[12px]"
+                                        className="select !h-11 min-w-0 flex-1 text-[12px]"
                                         aria-label={`头球触球者选择 ${cue.id}`}
                                         value={isTouchId}
-                                        onChange={(e) => handleEditCueVariant(cue, { headerTouchId: e.target.value }, `已指定「${actorName(scenario.actors.find((a) => a.id === e.target.value) ?? mainActor)}」为头球触球者。`)}
+                                        onChange={(e) => handleEditCueVariant(cue, { headerTouchId: e.target.value })}
                                       >
-                                        <option value={mainActor.id}>{actorName(mainActor)}</option>
+                                        <option value={ownerActor.id}>{actorName(ownerActor)}</option>
                                         {partnerActor && <option value={partnerActor.id}>{actorName(partnerActor)}（搭档）</option>}
                                       </select>
                                     </label>
-                                    <p className="text-[11px] leading-snug text-muted">
-                                      当前触球者：{toucherName}。足球飞行弧顶与接触时刻是否重合由你自行用球路关键帧安排，系统不锁死球路。
-                                    </p>
                                   </div>
                                 )}
 
-                                <div className="mt-2 flex flex-wrap gap-1.5">
-                                  <button type="button" className={secondaryButtonClass + ' !h-8 !text-[12px]'} onClick={() => { handleJumpToWaypoint(cue.startTime); focusCueRegion(cue, cue.startTime); }}>
-                                    跳至开始
-                                  </button>
-                                  <button type="button" className={secondaryButtonClass + ' !h-8 !text-[12px]'} title="跳到接触时刻并把镜头对准动作区域" onClick={() => { handleJumpToWaypoint(cue.contactTime); focusCueRegion(cue, cue.contactTime); }}>
-                                    跳至接触
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="ml-auto inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12px] font-medium text-[#a52f27] transition-colors hover:bg-[#fceeed]"
-                                    aria-label={`删除动作 ${cue.id}`}
-                                    onClick={() => handleDeleteCue(cue)}
+                                {/* 情境提示：接触正常完全不占空间；只有错位/收拢/冲突时才显示一条可操作指引 */}
+                                {contactReport && !contactReport.ok && (
+                                  <div
+                                    className="mt-1.5 flex items-center justify-between gap-2 rounded-md border border-[#efc4b8] bg-[#fff3ee] px-2 py-1.5 text-[11.5px] leading-snug text-[#9a2d22]"
+                                    data-testid={`cue-contact-status-${cue.id}`}
+                                    data-contact-ok="false"
+                                    title={`${contactPointSemanticLabel(cue)}到球面的间隙`}
                                   >
-                                    <Trash2 size={13} />
-                                    删除
-                                  </button>
-                                </div>
+                                    <span className="min-w-0 flex-1">
+                                      {cue.kind === 'slide-tackle' ? '脚尖' : cue.kind === 'header-contest' ? '前额' : '手套'}离球 {contactReport.surfaceGapM.toFixed(2)}m：把球调到落点或改接触时刻。
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="shrink-0 rounded border border-[#d99a8f] bg-white px-2 py-1 font-semibold text-[#9a2d22]"
+                                      onClick={() => { handleJumpToWaypoint(cue.contactTime); focusCueRegion(cue, cue.contactTime); }}
+                                    >
+                                      跳到接触
+                                    </button>
+                                  </div>
+                                )}
+
+                                {showDiveSectorHint && (
+                                  <div className="mt-1.5 flex flex-wrap items-center gap-2 rounded bg-amber-100/90 px-2 py-1.5 text-[11.5px] text-amber-950" data-testid={`dive-sector-hint-${cue.id}`}>
+                                    <span className="min-w-0 flex-1">
+                                      {diveTargetNotice?.cueId === cue.id ? diveTargetNotice.text : '目标落在身体背后，已收拢到自然侧前极限方向。'}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      data-testid={`align-facing-dive-${cue.id}`}
+                                      className="min-h-[40px] shrink-0 rounded border border-amber-800/40 bg-white px-2 font-semibold text-amber-950"
+                                      onClick={() => handleAlignFacingToDive(cue)}
+                                    >
+                                      朝向对准
+                                    </button>
+                                  </div>
+                                )}
+
+                                {expandedCueId === cue.id && (
+                                  <div className="mt-2 border-t border-line pt-2" data-testid={`cue-card-${cue.id}`}>
+                                    <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted">
+                                      <span>时段 {cue.startTime.toFixed(2)}–{cue.endTime.toFixed(2)}s，接触 {cue.contactTime.toFixed(2)}s</span>
+                                    </div>
+                                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                      <button type="button" className="h-11 rounded-lg border border-line bg-white px-2.5 text-[12px] font-medium text-ink hover:bg-mist" onClick={() => { handleJumpToWaypoint(cue.startTime); focusCueRegion(cue, cue.startTime); }}>
+                                        跳至开始
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="ml-auto inline-flex h-11 items-center gap-1 rounded-lg px-2.5 text-[12px] font-medium text-[#a52f27] hover:bg-[#fceeed]"
+                                        aria-label={`删除动作 ${cue.id}`}
+                                        onClick={() => handleDeleteCue(cue)}
+                                      >
+                                        <Trash2 size={13} />
+                                        删除
+                                      </button>
+                                    </div>
+
+                                    <details className="mt-2 rounded-lg border border-line bg-mist/40 px-2.5 py-1.5">
+                                      <summary className="min-h-[36px] cursor-pointer py-1.5 text-[12px] font-semibold text-ink">高级设置（精确秒数、方向预设）</summary>
+                                      <div className="mt-1 grid grid-cols-3 gap-1.5">
+                                        <ActionNumberField
+                                          value={cue.startTime}
+                                          min={0}
+                                          max={scenario.duration}
+                                          label="开始(整体平移)"
+                                          ariaLabel={`动作开始时间 ${cue.id}`}
+                                          onCommit={(v) => handleEditCueTiming(cue, 'start', v)}
+                                        />
+                                        <ActionNumberField
+                                          value={Number((cue.endTime - cue.startTime).toFixed(2))}
+                                          min={TACTIC_LIMITS.minActionDuration}
+                                          max={TACTIC_LIMITS.maxActionDuration}
+                                          label="持续 (s)"
+                                          ariaLabel={`动作持续时间 ${cue.id}`}
+                                          onCommit={(v) => handleEditCueTiming(cue, 'duration', v)}
+                                        />
+                                        <ActionNumberField
+                                          value={cue.contactTime}
+                                          min={cue.startTime}
+                                          max={cue.endTime}
+                                          label="接触 (s)"
+                                          ariaLabel={`动作接触时刻 ${cue.id}`}
+                                          onCommit={(v) => handleEditCueTiming(cue, 'contact', v)}
+                                        />
+                                      </div>
+                                      {cue.kind === 'goalkeeper-dive' && (
+                                        <div className="mt-2">
+                                          <p className="mb-1 text-[11px] text-muted">方向预设（也可直接拖球场蓝色箭头）：</p>
+                                          <div className="grid grid-cols-3 gap-1" role="group" aria-label={`扑救六向预设 ${cue.id}`}>
+                                            {DIVE_BUTTONS.map((opt) => {
+                                              const active = (cue.side ?? 'left') === opt.side && (cue.heightLevel ?? 'mid') === opt.heightLevel;
+                                              return (
+                                                <button
+                                                  key={opt.label}
+                                                  type="button"
+                                                  aria-pressed={active}
+                                                  aria-label={`扑救方向 ${opt.label} ${cue.id}`}
+                                                  onClick={() => handleEditCueVariant(cue, { side: opt.side, heightLevel: opt.heightLevel })}
+                                                  className={`h-11 rounded-md text-[12px] font-semibold transition-colors ${active ? 'bg-[#6D3DF5] text-white' : 'border border-line bg-white text-ink hover:bg-mist'}`}
+                                                >
+                                                  {opt.label}
+                                                </button>
+                                              );
+                                            })}
+                                          </div>
+                                          {cue.diveTarget && (
+                                            <button
+                                              type="button"
+                                              data-testid={`clear-dive-target-${cue.id}`}
+                                              className="mt-1.5 min-h-[40px] rounded-md border border-line bg-white px-2 text-[11.5px] text-muted hover:text-ink"
+                                              onClick={() => {
+                                                const res = setActionCueDiveTarget(scenarioRef.current, cue.id, null);
+                                                if (!res.error) setScenario(res.scenario);
+                                              }}
+                                            >
+                                              清除世界方向向量（改回相对身体朝向）
+                                            </button>
+                                          )}
+                                        </div>
+                                      )}
+                                    </details>
+                                  </div>
+                                )}
                               </div>
                             );
-                          })}
+                          })()}
                         </div>
                       )}
                     </div>
@@ -1543,14 +1849,11 @@ function TacticsWorkspace() {
                   {selectedActor.kind === 'ball' && activeSegFrom && activeSegTo && activeHeightWp && (
                     <div className="mt-3 border-t border-line pt-3" data-testid="ball-flight-panel">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-[13px] font-semibold text-ink">球路段与离地高度</p>
-                        <span className="text-[11px] text-muted">高度为球底离草皮米数</span>
+                        <p className="text-[13px] font-semibold text-ink">球路段与空中传球</p>
+                        <span className="text-[11px] text-muted">单位：物理米（球底离地）</span>
                       </div>
-                      <p className="mt-1.5 text-[11.5px] leading-relaxed text-muted">
-                        高度单位均为物理米（与球门 2.44m / 2.0m 同尺度）。地面滚动段必须两端离地 0m 全程贴地；端点抬高会自动转为飞行过渡段，切回地面需先将两端高度归零。
-                      </p>
                       {ballSegmentCount > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-1">
+                        <div className="mt-2 flex flex-wrap gap-1.5">
                           {Array.from({ length: ballSegmentCount }, (_, i) => {
                             const from = ballWaypoints[i];
                             const to = ballWaypoints[i + 1];
@@ -1565,11 +1868,11 @@ function TacticsWorkspace() {
                                   setSelectedBallSegmentIndex(i);
                                   handleJumpToWaypoint(Number(((from.t + to.t) / 2).toFixed(2)));
                                 }}
-                                className={`h-7 rounded-md px-2 text-[11.5px] font-medium transition-colors ${
+                                className={`h-11 rounded-lg px-3 text-[12px] font-medium transition-colors ${
                                   active ? 'bg-[var(--theme-primary)] text-cream' : 'border border-line bg-white text-ink hover:bg-mist'
                                 }`}
                               >
-                                段 {i + 1} {from.t.toFixed(1)}–{to.t.toFixed(1)}s{from.flight ? ' · 飞' : ''}
+                                段 {i + 1}{from.flight ? ' · 飞' : ''}
                               </button>
                             );
                           })}
@@ -1577,74 +1880,93 @@ function TacticsWorkspace() {
                       )}
 
                       <div className="mt-2 rounded-xl border border-line bg-white p-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-1.5 text-[12px] text-ink">
-                          <strong>第 {activeSegIndex + 1} 段：{formatTacticTime(activeSegFrom.t)} → {formatTacticTime(activeSegTo.t)}</strong>
-                          <span className="text-[11px] text-muted">两端高度 {waypointHeight(activeSegFrom).toFixed(1)} / {waypointHeight(activeSegTo).toFixed(1)}m</span>
-                        </div>
-                        <div className="mt-2 flex rounded-lg bg-mist p-0.5" role="group" aria-label={`球路段滚动或飞行 ${activeSegIndex + 1}`}>
+                        <div className="flex rounded-lg bg-mist p-0.5" role="group" aria-label={`球路段滚动或飞行 ${activeSegIndex + 1}`}>
                           <button
                             type="button"
                             aria-pressed={!activeSegFrom.flight}
                             onClick={() => handleBallSegmentFlight(activeSegIndex, false)}
-                            className={`h-8 flex-1 rounded-md text-[12.5px] font-semibold transition-colors ${
+                            className={`h-11 flex-1 rounded-md text-[12.5px] font-semibold transition-colors ${
                               !activeSegFrom.flight ? 'bg-[var(--theme-primary)] text-cream' : 'text-muted hover:text-ink'
                             }`}
                           >
-                            地面滚动段
+                            地面滚动
                           </button>
                           <button
                             type="button"
                             aria-pressed={activeSegFrom.flight === true}
                             onClick={() => handleBallSegmentFlight(activeSegIndex, true)}
-                            className={`h-8 flex-1 rounded-md text-[12.5px] font-semibold transition-colors ${
+                            className={`h-11 flex-1 rounded-md text-[12.5px] font-semibold transition-colors ${
                               activeSegFrom.flight ? 'bg-[var(--theme-primary)] text-cream' : 'text-muted hover:text-ink'
                             }`}
                           >
-                            空中飞行段
+                            空中传球
                           </button>
                         </div>
-                        {activeSegFrom.flight && (
-                          <div className="mt-2">
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-mist/50 px-2.5 py-1.5 text-[12px] text-ink">
+                          <span>
+                            第 {activeSegIndex + 1} 段弧顶：
+                            <strong data-testid="arc-live-value" className="tabular-nums text-[#7c5b00]">
+                              {(activeSegFrom.flight
+                                ? (activeSegFrom.arcHeight ?? defaultFlightArcHeight(scenario.mode, activeSegFrom, activeSegTo))
+                                : defaultFlightArcHeight(scenario.mode, activeSegFrom, activeSegTo)).toFixed(2)} m
+                            </strong>
+                          </span>
+                          <span className="text-[11px] text-muted">两端 {waypointHeight(activeSegFrom).toFixed(1)} / {waypointHeight(activeSegTo).toFixed(1)}m</span>
+                        </div>
+                        <p className="mt-1.5 text-[11.5px] leading-snug text-muted">
+                          {activeSegFrom.flight
+                            ? '直接上下拖动球场上的金色高度球调弧顶，标签实时回显高度。'
+                            : '直接向上拖动球场上的金色高度球，即可把这一段拉成空中传球弧线。'}
+                        </p>
+                        {arcInlineNote && (
+                          <p className="mt-1.5 rounded bg-sky-50 px-2 py-1 text-[11px] leading-snug text-sky-950" data-testid="arc-inline-note">{arcInlineNote}</p>
+                        )}
+
+                        <details className="mt-2 rounded-lg border border-line bg-mist/40 px-2.5 py-1.5">
+                          <summary className="min-h-[36px] cursor-pointer py-1.5 text-[12px] font-semibold text-ink">高级设置（精确高度数值）</summary>
+                          <div className="mt-1 space-y-2">
                             <ActionNumberField
-                              value={activeSegFrom.arcHeight ?? defaultFlightArcHeight(scenario.mode, activeSegFrom, activeSegTo)}
+                              value={activeSegFrom.flight
+                                ? (activeSegFrom.arcHeight ?? defaultFlightArcHeight(scenario.mode, activeSegFrom, activeSegTo))
+                                : defaultFlightArcHeight(scenario.mode, activeSegFrom, activeSegTo)}
                               min={0.2}
                               max={TACTIC_LIMITS.maxBallHeight}
                               step={0.2}
-                              label={`第 ${activeSegIndex + 1} 段弧顶高度（m）`}
+                              label={`第 ${activeSegIndex + 1} 段弧顶高度 (m)`}
                               ariaLabel={`第 ${activeSegIndex + 1} 段弧顶高度`}
                               onCommit={(v) => handleBallSegmentArcHeight(activeSegIndex, v)}
                             />
+                            <div className="flex flex-wrap items-end gap-2">
+                              <label className="min-w-0 flex-1 text-[11px] text-muted">
+                                <span className="mb-1 block">选择足球关键帧</span>
+                                <select
+                                  className="select !h-11 w-full text-[12px]"
+                                  aria-label="选择足球关键帧设置离地高度"
+                                  value={activeWpIndex}
+                                  onChange={(e) => setSelectedBallWaypointIndex(Number(e.target.value))}
+                                >
+                                  {ballWaypoints.map((wp, i) => (
+                                    <option key={wp.t} value={i}>
+                                      {formatTacticTime(wp.t)} 处关键帧
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              <div className="w-[130px] shrink-0">
+                                <ActionNumberField
+                                  value={waypointHeight(activeHeightWp)}
+                                  min={0}
+                                  max={TACTIC_LIMITS.maxBallHeight}
+                                  step={0.2}
+                                  label="关键帧离地 (m)"
+                                  ariaLabel="足球关键帧离地高度"
+                                  onCommit={(v) => handleBallWaypointHeight(activeHeightWp.t, v)}
+                                />
+                              </div>
+                            </div>
+                            <p className="text-[10.5px] leading-snug text-muted">地面滚动要求两端离地 0m；切回地面需先将两端离地高度归零。</p>
                           </div>
-                        )}
-                      </div>
-
-                      <div className="mt-2 flex flex-wrap items-end gap-2 rounded-xl border border-line bg-white p-2.5">
-                        <label className="min-w-0 flex-1 text-[11px] text-muted">
-                          <span className="mb-1 block">选择足球关键帧</span>
-                          <select
-                            className="select !h-8 w-full text-[12px]"
-                            aria-label="选择足球关键帧设置离地高度"
-                            value={activeWpIndex}
-                            onChange={(e) => setSelectedBallWaypointIndex(Number(e.target.value))}
-                          >
-                            {ballWaypoints.map((wp, i) => (
-                              <option key={wp.t} value={i}>
-                                {formatTacticTime(wp.t)} 处关键帧
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <div className="w-[118px] shrink-0">
-                          <ActionNumberField
-                            value={waypointHeight(activeHeightWp)}
-                            min={0}
-                            max={TACTIC_LIMITS.maxBallHeight}
-                            step={0.2}
-                            label="关键帧离地高度 (m)"
-                            ariaLabel="足球关键帧离地高度"
-                            onCommit={(v) => handleBallWaypointHeight(activeHeightWp.t, v)}
-                          />
-                        </div>
+                        </details>
                       </div>
                     </div>
                   )}
@@ -1669,7 +1991,7 @@ function TacticsWorkspace() {
                         <button
                           key={actor.id}
                           type="button"
-                          onClick={() => handleSelectActor(actor.id)}
+                          onClick={() => handleSelectActorFromList(actor)}
                           className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[12.5px] transition-colors ${
                             active
                               ? 'border-[var(--theme-primary)] bg-[var(--theme-accent-soft)] font-semibold text-ink'
@@ -1716,6 +2038,18 @@ function TacticsWorkspace() {
                 >
                   <SkipBack size={14} />
                   回到开头
+                </button>
+                <button
+                  type="button"
+                  data-testid="undo-button"
+                  aria-label="撤销上一次操作"
+                  title="撤销上一次操作（快捷键 Ctrl/⌘+Z）"
+                  disabled={undoStack.length === 0}
+                  onClick={handleUndo}
+                  className="inline-flex h-11 shrink-0 items-center gap-1 rounded-xl border border-line bg-white px-2.5 text-[12.5px] font-medium text-ink transition-colors hover:bg-mist disabled:cursor-not-allowed disabled:opacity-40 sm:h-10"
+                >
+                  <RotateCcw size={14} />
+                  撤销
                 </button>
                 <label className="ml-auto inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[12px] text-muted">
                   速度
@@ -1805,12 +2139,14 @@ function TacticsWorkspace() {
                         type="button"
                         data-lane={item.lane}
                         data-cue-id={cue.id}
-                        className={`absolute overflow-hidden rounded-md border text-[11px] font-semibold text-ink shadow-sm transition-transform hover:brightness-105 ${bg}`}
+                        aria-pressed={selectedCueId === cue.id}
+                        className={`absolute overflow-hidden rounded-md border text-[11px] font-semibold text-ink shadow-sm transition-transform hover:brightness-105 ${selectedCueId === cue.id ? 'ring-2 ring-[#0d2b22]' : ''} ${bg}`}
                         style={{ left: item.leftPx, width: item.widthPx, top: item.topPx, height: item.heightPx }}
                         title={`${actionCueKindLabel(cue)}（第 ${item.lane + 1} 轨）：${cue.startTime.toFixed(2)}s 开始，${cue.contactTime.toFixed(2)}s 接触，${cue.endTime.toFixed(2)}s 结束；点击跳到接触时刻并聚焦镜头`}
                         aria-label={`时间轴动作标记 ${actionCueKindLabel(cue)} 接触时刻 ${cue.contactTime}s`}
                         onClick={() => {
                           setSelectedId(cue.actorId);
+                          setSelectedCueId(cue.id);
                           setTool('select');
                           handleJumpToWaypoint(cue.contactTime);
                           focusCueRegion(cue, cue.contactTime);
@@ -1831,6 +2167,38 @@ function TacticsWorkspace() {
                     <span className="flex h-full items-center px-2 text-[11px] text-muted/80">当前场景暂无动作片段</span>
                   )}
                 </div>
+                {selectedCueForTimeline && (
+                  <div className="mt-2.5 rounded-xl border border-line bg-white px-2.5 pb-1.5 pt-2" data-testid="timeline-cue-time-sliders">
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-[11.5px] text-muted">
+                      <span>已选动作：<strong className="text-ink">{actionCueKindLabel(selectedCueForTimeline)}</strong>（拖动滑块改时间）</span>
+                      <span className="tabular-nums font-semibold text-ink">{selectedCueForTimeline.startTime.toFixed(2)}–{selectedCueForTimeline.endTime.toFixed(2)}s</span>
+                    </div>
+                    <div className="mt-1 grid grid-cols-3 gap-2">
+                      {([
+                        { part: 'start', label: '开始', val: selectedCueForTimeline.startTime, min: 0, max: scenario.duration, aria: `拖动调整开始时间 ${selectedCueForTimeline.id}` },
+                        { part: 'contact', label: '接触', val: selectedCueForTimeline.contactTime, min: 0, max: scenario.duration, aria: `拖动调整接触时间 ${selectedCueForTimeline.id}` },
+                        { part: 'end', label: '结束', val: selectedCueForTimeline.endTime, min: 0, max: scenario.duration, aria: `拖动调整结束时间 ${selectedCueForTimeline.id}` },
+                      ] as const).map((item) => (
+                        <label key={item.part} className="flex min-w-0 flex-col rounded-md bg-mist/40 px-1.5 text-[11px] font-medium text-muted">
+                          <span className="flex items-baseline justify-between gap-0.5 pt-0.5 text-[10.5px]">
+                            <span>{item.label}</span>
+                          </span>
+                          <strong className="-mt-0.5 tabular-nums text-[11.5px] text-ink">{item.val.toFixed(2)}s</strong>
+                          <input
+                            type="range"
+                            min={item.min}
+                            max={item.max}
+                            step={0.01}
+                            value={item.val}
+                            aria-label={item.aria}
+                            className="h-11 w-full cursor-pointer accent-[var(--theme-primary)]"
+                            onChange={(event) => handleCueTimelineRange(selectedCueForTimeline, item.part, Number(event.target.value))}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </section>
 

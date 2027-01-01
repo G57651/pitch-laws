@@ -199,7 +199,8 @@ test('slide tackle left and right variants: extended touch leg, folded other leg
     if (prev) maxStepDeg = Math.max(maxStepDeg, maxPoseDelta(prev, cur).maxAngle);
     prev = cur;
   }
-  assert.ok(minFootY >= 0.04, `slide ankles above turf across blended cycle (min ${minFootY.toFixed(3)}m)`);
+  // 纯动捕取消骨盆贴地抬升后，混合段踝骨关节自然贴近地面（鞋底贴草而非埋入），要求踝骨中心保持 ≥2.5cm 余量
+  assert.ok(minFootY >= 0.025, `slide ankles above turf across blended cycle (min ${minFootY.toFixed(3)}m)`);
   assert.ok(minActionToeY >= -0.005, `slide toe joints never sink below ground plane while action active (min ${minActionToeY.toFixed(4)}m)`);
   assert.ok(minHandY > 0.07, `slide hands above turf (min ${minHandY.toFixed(3)}m)`);
   assert.ok(maxStepDeg < 40, `no bone snapping during slide (max 0.04s step ${maxStepDeg.toFixed(1)} deg)`);

@@ -47,6 +47,11 @@ export interface TacticActor {
   waypoints: TacticWaypoint[];
   /** 可选增量字段：旧场景、JSON 与云端数据缺省为非守门员；足球始终为 false。 */
   isGoalkeeper?: boolean;
+  /**
+   * 可选显式身体朝向（世界偏航角，弧度；0 表示面朝三维 +Z，数值等于 atan2(dx, dz)）。
+   * 缺省/undefined 表示跟随移动方向（自动航向）；一旦显式设置，移动轨迹不会覆盖它。
+   */
+  facing?: number;
 }
 
 /**
@@ -71,6 +76,11 @@ export interface TacticActionCue {
   side?: TacticDiveSide;
   /** 扑救高度：high / mid / low，与 side 组合出左上、左中、左下、右上、右中、右下六类。 */
   heightLevel?: TacticDiveHeightLevel;
+  /**
+   * 可选扑救目标世界空间水平向量（米，dx 沿三维 X，dz 沿三维 Z，即 TacticPoint.y 方向）。
+   * 与身体朝向彼此解耦；存在时扑救侧向、目标方向与模型偏航由它解析，side 仅作派生/兼容回退。
+   */
+  diveTarget?: { dx: number; dz: number };
 }
 
 export interface TacticScenario {
@@ -109,7 +119,7 @@ export interface TacticPitch {
   ballCircumferenceMinCm: number;
   ballCircumferenceMaxCm: number;
   ballOfficialRadiusM: number;
-  /** 战术沙盘中兼顾可读性的渲染半径，滚动计算与其一致以保证贴地无滑移。 */
+  /** 真实物理球半径（与官方名义半径一致），渲染与滚动计算均使用该值以保证贴地无滑移与真实比例。 */
   ballVisualRadius: number;
   centerCircle: number;
   cornerArc: number;
@@ -125,10 +135,10 @@ export interface TacticPitch {
 const REFERENCE_11_BALL_RADIUS_M = 0.69 / (2 * Math.PI);
 
 function ballVisualRadius(officialRadius: number, _tokenScale: number): number {
-  // 物理米制视觉半径：官方半径放大 2.05 倍，既保留十一人制/五人制官方周长比例，
-  // 又与真实 2.44m/2.0m 球门、约 1.86m 球员身高保持同一真实米制尺度（不随 tokenScale 放大成巨人道具）。
+  // 真实物理球半径（等于官方名义半径，十一人制约 0.1098m、五人制约 0.1003m），渲染与滚动一致。
+  // 可读性只通过地面细环、选中环与轨迹线覆盖层提供，绝不改变模型物理尺寸。
   void _tokenScale;
-  return Number((officialRadius * 2.05).toFixed(3));
+  return officialRadius;
 }
 
 export const TACTIC_PITCHES: Record<LawMode, TacticPitch> = {
@@ -463,18 +473,31 @@ export function rescaleScenario(scenario: TacticScenario, mode: LawMode): Tactic
   const to = TACTIC_PITCHES[mode];
   const scaleX = to.length / from.length;
   const scaleY = to.width / from.width;
-  const actors = scenario.actors.map((actor) => ({
-    ...actor,
-    waypoints: actor.waypoints.map((waypoint) => {
-      const point = clampTacticPoint({ x: waypoint.x * scaleX, y: waypoint.y * scaleY }, mode);
-      if (actor.kind !== 'ball') return { t: waypoint.t, x: point.x, y: point.y };
-      return { ...waypoint, x: point.x, y: point.y };
-    }),
-  }));
+  const actors = scenario.actors.map((actor) => {
+    const base: TacticActor = {
+      ...actor,
+      waypoints: actor.waypoints.map((waypoint) => {
+        const point = clampTacticPoint({ x: waypoint.x * scaleX, y: waypoint.y * scaleY }, mode);
+        if (actor.kind !== 'ball') return { t: waypoint.t, x: point.x, y: point.y };
+        return { ...waypoint, x: point.x, y: point.y };
+      }),
+    };
+    if (Number.isFinite(actor.facing)) {
+      const f = actor.facing as number;
+      base.facing = Number(normalizeAngleRadians(Math.atan2(Math.sin(f) * scaleX, Math.cos(f) * scaleY)).toFixed(4));
+    }
+    return base;
+  });
   const normalizedActors = actors.map((actor) =>
     actor.kind === 'ball' ? { ...actor, waypoints: sanitizeBallWaypoints(actor.waypoints, mode) } : actor,
   );
-  return { ...scenario, mode, actors: normalizedActors };
+  const nextCues = scenario.actionCues?.map((cue) => {
+    if (!cue.diveTarget) return cue;
+    const dx = cue.diveTarget.dx * scaleX;
+    const dz = cue.diveTarget.dz * scaleY;
+    return { ...cue, diveTarget: { dx: Number(dx.toFixed(3)), dz: Number(dz.toFixed(3)) } };
+  });
+  return { ...scenario, mode, actors: normalizedActors, ...(nextCues ? { actionCues: nextCues } : {}) };
 }
 
 export function waypointHeight(waypoint: TacticWaypoint | undefined): number {
@@ -486,6 +509,189 @@ export function waypointHeight(waypoint: TacticWaypoint | undefined): number {
 
 export function minContestSeparationForMode(mode: LawMode): number {
   return TACTIC_PITCHES[mode].tokenScale * 0.8;
+}
+
+/** 把任意弧度角归一到 (-π, π]。 */
+export function normalizeAngleRadians(angle: number): number {
+  if (!Number.isFinite(angle)) return 0;
+  const twoPi = Math.PI * 2;
+  let a = (angle + Math.PI) % twoPi;
+  if (a < 0) a += twoPi;
+  a -= Math.PI;
+  return a <= -Math.PI ? Math.PI : a;
+}
+
+/**
+ * 移动航向（纯函数）：按前后 ±0.3s 位移方向计算，拐角平滑过渡；与球员“身体朝向 facing”是不同领域概念。
+ */
+export function actorMovementHeadingAt(actor: TacticActor, time: number, fallback = 0): number {
+  const waypoints = actor.waypoints;
+  if (!waypoints.length) return fallback;
+  const firstTime = waypoints[0].t;
+  const lastTime = waypoints[waypoints.length - 1].t;
+  const from = actorPointAt(actor, Math.max(firstTime, time - 0.3));
+  const to = actorPointAt(actor, Math.min(lastTime, time + 0.3));
+  if (from && to) {
+    const dx = to.x - from.x;
+    const dz = to.y - from.y;
+    if (dx * dx + dz * dz > 1e-6) return Math.atan2(dx, dz);
+  }
+  for (let index = 0; index < waypoints.length - 1; index += 1) {
+    const a = waypoints[index];
+    const b = waypoints[index + 1];
+    const dx = b.x - a.x;
+    const dz = b.y - a.y;
+    if (dx * dx + dz * dz > 1e-6) return Math.atan2(dx, dz);
+  }
+  return fallback;
+}
+
+/** 向后兼容别名：移动航向。 */
+export { actorMovementHeadingAt as actorHeadingAt };
+
+/** 解析球员在指定时刻的身体朝向：有显式 facing 固定用它（不被轨迹覆盖），否则回退到移动航向。 */
+export function actorBodyFacingAt(actor: TacticActor, time: number, fallback = 0): number {
+  if (Number.isFinite(actor.facing)) return actor.facing as number;
+  return actorMovementHeadingAt(actor, time, fallback);
+}
+
+/** 身体朝向相对“跟随移动方向”的标签用：正角度对应左手侧。 */
+export function facingRelativeLabel(angleRad: number): string {
+  const deg = Math.round((normalizeAngleRadians(angleRad) * 180) / Math.PI);
+  if (Math.abs(deg) <= 12) return '正前方';
+  if (Math.abs(deg) >= 168) return '正后方（超出自然扑救扇区）';
+  if (deg > 0) return deg >= 60 ? '左正侧' : '左前方';
+  return deg <= -60 ? '右正侧' : '右前方';
+}
+
+export const TACTIC_DIVE_SECTOR_LIMIT_RAD = (100 * Math.PI) / 180;
+/** 六向扑救片段原生触球点相对模型面朝方向的水平方位角均值（实测左 83.8°–85.3°，右对称）。 */
+export const DIVE_NATURAL_AZIMUTH_RAD = 1.475;
+/** 扑救高度对应的物理触球手套中心离地高度参考（米，用于场地高度提示标记，不改骨骼）。 */
+export const DIVE_CONTACT_HEIGHT_M = { low: 0.38, mid: 1.09, high: 1.7 } as const;
+/** 扑救高度对应的模型水平触球距离参考（物理米，用于把方向箭头画到自然触球半径处）。 */
+export const DIVE_NATURAL_REACH_M = { low: 1.2, mid: 1.14, high: 0.83 } as const;
+
+export interface ResolvedDiveDirection {
+  bodyFacingRad: number;
+  rawRelativeAngleRad: number;
+  /** 实际播放使用的相对身体前向角度（收拢在 ±100° 自然扇区内，绝不向背后折腰）。 */
+  relativeAngleRad: number;
+  /** 实际有效扑救世界方位角（弧度）。 */
+  effectiveWorldYawRad: number;
+  clamped: boolean;
+  side: TacticDiveSide;
+  /** 叠加在 visual.rotation.y 上的偏航修正（乘以动作权重 w 后平滑进出），使手套朝目标方向伸出。 */
+  yawOffsetRad: number;
+}
+
+/**
+ * 解析扑救方向（纯函数）：
+ * - 有 diveTarget：相对当前身体朝向求方位角；落在 ±100° 自然前向/侧前扇区内直接精确对齐，超出扇区则收拢到同侧边界并标记 clamped；
+ * - 无 diveTarget（旧数据）：沿用 cue.side 相对身体朝向解释，yawOffset 为 0。
+ */
+export function resolveDiveDirection(actor: TacticActor, cue: TacticActionCue): ResolvedDiveDirection {
+  const bodyFacingRad = actorBodyFacingAt(actor, cue.contactTime, 0);
+  if (cue.diveTarget && Number.isFinite(cue.diveTarget.dx) && Number.isFinite(cue.diveTarget.dz)) {
+    const worldYaw = Math.atan2(cue.diveTarget.dx, cue.diveTarget.dz);
+    const rawRel = normalizeAngleRadians(worldYaw - bodyFacingRad);
+    const rel = Math.max(-TACTIC_DIVE_SECTOR_LIMIT_RAD, Math.min(TACTIC_DIVE_SECTOR_LIMIT_RAD, rawRel));
+    const side: TacticDiveSide = rel >= 0 ? 'left' : 'right';
+    const naturalAz = side === 'left' ? DIVE_NATURAL_AZIMUTH_RAD : -DIVE_NATURAL_AZIMUTH_RAD;
+    return {
+      bodyFacingRad,
+      rawRelativeAngleRad: rawRel,
+      relativeAngleRad: rel,
+      effectiveWorldYawRad: normalizeAngleRadians(bodyFacingRad + rel),
+      clamped: Math.abs(rawRel) > TACTIC_DIVE_SECTOR_LIMIT_RAD + 1e-4,
+      side,
+      yawOffsetRad: normalizeAngleRadians(rel - naturalAz),
+    };
+  }
+  const side: TacticDiveSide = cue.side === 'right' ? 'right' : 'left';
+  return {
+    bodyFacingRad,
+    rawRelativeAngleRad: side === 'left' ? Math.PI / 2 : -Math.PI / 2,
+    relativeAngleRad: side === 'left' ? Math.PI / 2 : -Math.PI / 2,
+    effectiveWorldYawRad: normalizeAngleRadians(bodyFacingRad + (side === 'left' ? DIVE_NATURAL_AZIMUTH_RAD : -DIVE_NATURAL_AZIMUTH_RAD)),
+    clamped: false,
+    side,
+    yawOffsetRad: 0,
+  };
+}
+
+/** 设置或清除球员显式身体朝向（facingRad 为 null/undefined 时恢复“跟随移动方向”）。纯函数不可变更新。 */
+export function setActorFacing(
+  scenario: TacticScenario,
+  actorId: string,
+  facingRad: number | null | undefined,
+): TacticScenario {
+  const nextActors = scenario.actors.map((actor) => {
+    if (actor.id !== actorId || actor.kind !== 'player') return actor;
+    const rest = { ...actor };
+    delete rest.facing;
+    if (facingRad !== null && facingRad !== undefined && Number.isFinite(facingRad)) {
+      rest.facing = Number(normalizeAngleRadians(facingRad).toFixed(4));
+    }
+    return rest;
+  });
+  return { ...scenario, actors: nextActors };
+}
+
+function sanitizeDiveVector(raw: unknown): { dx: number; dz: number } | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const dx = Number(obj.dx);
+  const dz = Number(obj.dz);
+  if (!Number.isFinite(dx) || !Number.isFinite(dz)) return null;
+  const len = Math.hypot(dx, dz);
+  if (len < 0.05 || len > 30) return null;
+  return { dx: Number(dx.toFixed(3)), dz: Number(dz.toFixed(3)) };
+}
+
+/**
+ * 更新扑救动作的世界目标向量（null 清除 diveTarget 回到相对朝向 side 模式）。
+ * 相对当前身体朝向超出 ±100° 自然扇区的拖拽方向会当场收拢到同侧极限并返回 clamped=true，供 UI 即时说明。
+ */
+export function setActionCueDiveTarget(
+  scenario: TacticScenario,
+  cueId: string,
+  target: { dx: number; dz: number } | null,
+  options: { heightLevel?: TacticDiveHeightLevel } = {},
+): { scenario: TacticScenario; error: string | null; clamped?: boolean } {
+  const cue = (scenario.actionCues ?? []).find((item) => item.id === cueId);
+  if (!cue || cue.kind !== 'goalkeeper-dive') return { scenario, error: '未找到对应的扑救动作片段。' };
+  const actor = scenario.actors.find((item) => item.id === cue.actorId);
+  if (!actor || actor.kind !== 'player') return { scenario, error: '扑救执行球员不存在。' };
+
+  if (target === null) {
+    const nextCue = { ...cue };
+    delete nextCue.diveTarget;
+    const res = upsertActionCue(scenario, nextCue, cueId);
+    return { scenario: res.scenario, error: res.error, clamped: false };
+  }
+  const vec = sanitizeDiveVector(target);
+  if (!vec) {
+    return { scenario, error: '扑救目标向量 diveTarget 无效：请提供长度在 0.05–30m 之间的有限 dx、dz 向量。' };
+  }
+  const bodyFacing = actorBodyFacingAt(actor, cue.contactTime, 0);
+  const rawRel = normalizeAngleRadians(Math.atan2(vec.dx, vec.dz) - bodyFacing);
+  const rel = Math.max(-TACTIC_DIVE_SECTOR_LIMIT_RAD, Math.min(TACTIC_DIVE_SECTOR_LIMIT_RAD, rawRel));
+  const clamped = Math.abs(rawRel) > TACTIC_DIVE_SECTOR_LIMIT_RAD + 1e-4;
+  const effectiveYaw = bodyFacing + rel;
+  const length = Math.max(0.8, Math.min(3.2, Math.hypot(vec.dx, vec.dz)));
+  const nextCue: TacticActionCue = {
+    ...cue,
+    side: rel >= 0 ? 'left' : 'right',
+    ...(options.heightLevel ? { heightLevel: options.heightLevel } : {}),
+    diveTarget: {
+      dx: Number((Math.sin(effectiveYaw) * length).toFixed(3)),
+      dz: Number((Math.cos(effectiveYaw) * length).toFixed(3)),
+    },
+  };
+  const res = upsertActionCue(scenario, nextCue, cueId);
+  if (res.error) return { scenario, error: res.error };
+  return { scenario: res.scenario, error: null, clamped };
 }
 
 export function defaultFlightArcHeight(mode: LawMode, from: TacticWaypoint, to: TacticWaypoint): number {
@@ -621,6 +827,9 @@ export function validateActionCue(
     ) {
       return '扑救高度只能选择 high（高/上）、mid（中/平）或 low（低/下）';
     }
+    if (cue.diveTarget !== undefined && !sanitizeDiveVector(cue.diveTarget)) {
+      return '扑救目标向量 diveTarget 必须是长度在 0.05–30m 之间的有效水平向量（dx、dz 为有限数值）';
+    }
   }
 
   if (cue.kind === 'header-contest') {
@@ -689,6 +898,10 @@ export function upsertActionCue(
   if (kind === 'goalkeeper-dive') {
     clean.side = input.side === 'right' ? 'right' : 'left';
     clean.heightLevel = ['high', 'mid', 'low'].includes(String(input.heightLevel)) ? input.heightLevel : 'mid';
+    if (input.diveTarget !== undefined && input.diveTarget !== null) {
+      const dt = sanitizeDiveVector(input.diveTarget);
+      if (dt) clean.diveTarget = dt;
+    }
   }
   if (kind === 'header-contest') {
     if (input.partnerId) {
@@ -711,6 +924,69 @@ export function upsertActionCue(
   return {
     scenario: { ...scenario, actionCues: next },
     error: null,
+  };
+}
+
+/**
+ * 时间轴拖拽修改动作时间（纯函数、原子拒绝冲突）：
+ * - part='start'：仅拖开始时刻（contact、end 不动）；
+ * - part='contact'：仅拖接触时刻（夹在 start 与 end 之间）；
+ * - part='end'：仅拖结束时刻（start、contact 不动）；
+ * - part='move'：整体平移动作（targetSeconds 为新 startTime，contact/end 同步平移）。
+ * 结果经 upsertActionCue 完整校验（时长范围、0≤start<contact<end≤总时长、同球员不重叠）；冲突或非法时保持原场景不变并返回中文原因。
+ */
+export function editActionCueTimeByDrag(
+  scenario: TacticScenario,
+  cueId: string,
+  part: 'start' | 'contact' | 'end' | 'move',
+  targetSeconds: number,
+): {
+  scenario: TacticScenario;
+  error: string | null;
+  normalized?: { startTime: number; contactTime: number; endTime: number };
+} {
+  const cue = (scenario.actionCues ?? []).find((item) => item.id === cueId);
+  if (!cue) return { scenario, error: '未找到要调整的动作片段。' };
+  if (!Number.isFinite(targetSeconds)) return { scenario, error: '拖动时间必须是有效数字。' };
+  const minDur = TACTIC_LIMITS.minActionDuration;
+  const maxDur = TACTIC_LIMITS.maxActionDuration;
+  const duration = scenario.duration;
+  let startTime = cue.startTime;
+  let contactTime = cue.contactTime;
+  let endTime = cue.endTime;
+
+  if (part === 'move') {
+    const span = cue.endTime - cue.startTime;
+    const maxStart = Math.max(0, duration - span);
+    const nextStart = Math.round(Math.min(maxStart, Math.max(0, targetSeconds)) * 100) / 100;
+    const delta = nextStart - cue.startTime;
+    startTime = Number(nextStart.toFixed(2));
+    contactTime = Number((cue.contactTime + delta).toFixed(2));
+    endTime = Number((cue.endTime + delta).toFixed(2));
+  } else if (part === 'start') {
+    const minStart = Math.max(0, cue.endTime - maxDur);
+    const maxStart = Math.min(cue.contactTime - 0.08, cue.endTime - minDur);
+    startTime = Number(Math.min(maxStart, Math.max(minStart, targetSeconds)).toFixed(2));
+  } else if (part === 'contact') {
+    const minContact = cue.startTime + 0.08;
+    const maxContact = cue.endTime - 0.08;
+    contactTime = Number(Math.min(maxContact, Math.max(minContact, targetSeconds)).toFixed(2));
+  } else {
+    const minEnd = Math.max(cue.contactTime + 0.08, cue.startTime + minDur);
+    const maxEnd = Math.min(duration, cue.startTime + maxDur);
+    endTime = Number(Math.min(maxEnd, Math.max(minEnd, targetSeconds)).toFixed(2));
+  }
+
+  const candidate: TacticActionCue = { ...cue, startTime, contactTime, endTime };
+  const res = upsertActionCue(scenario, candidate, cueId);
+  if (res.error || !res.scenario.actionCues) {
+    return { scenario, error: res.error ?? '动作时间调整与其他动作冲突，未应用。' };
+  }
+  const saved = res.scenario.actionCues.find((c) => c.id === cueId);
+  return {
+    scenario: res.scenario,
+    error: null,
+    ...(saved ? { normalized: { startTime: saved.startTime, contactTime: saved.contactTime, endTime: saved.endTime } } : {}),
   };
 }
 
@@ -775,6 +1051,14 @@ function sanitizeActionCues(
       ) {
         fail(`动作 ${rawId} 的扑救方向 side 或高度 heightLevel 参数不合法`);
         continue;
+      }
+      if (item.diveTarget !== undefined && item.diveTarget !== null) {
+        const dt = sanitizeDiveVector(item.diveTarget);
+        if (!dt) {
+          fail(`动作 ${rawId} 的扑救目标向量 diveTarget 不合法：需要长度在 0.05–30m 之间的有限 dx、dz`);
+          continue;
+        }
+        candidate.diveTarget = dt;
       }
     }
     if (kind === 'header-contest') {
@@ -1198,56 +1482,56 @@ const ACTION_DEMO_LAYOUT = {
     "ballWaypoints": [
       {
         "t": 0,
-        "x": -7.234,
-        "y": 1.948
+        "x": -7.306,
+        "y": 2.04
       },
       {
         "t": 0.7,
-        "x": -6.136,
-        "y": 0.522,
+        "x": -6.192,
+        "y": 0.626,
         "flight": true,
         "arcHeight": 2.5
       },
       {
         "t": 2,
-        "x": -3.33,
-        "y": -3.123,
+        "x": -3.343,
+        "y": -2.986,
         "flight": true,
-        "arcHeight": 2.24
+        "arcHeight": 2.41
       },
       {
         "t": 3,
-        "x": 2.84,
-        "y": -0.327,
-        "height": 1.79,
+        "x": 2.928,
+        "y": -0.287,
+        "height": 1.86,
         "flight": true,
-        "arcHeight": 2.44
+        "arcHeight": 2.51
       },
       {
         "t": 5,
-        "x": -1.436,
-        "y": 2.484,
+        "x": -1.488,
+        "y": 2.579,
         "height": 0.22,
         "flight": true,
-        "arcHeight": 2.6
+        "arcHeight": 2.57
       },
       {
         "t": 7.6,
-        "x": -6.844,
-        "y": 1.413,
-        "height": 1.75,
+        "x": -6.909,
+        "y": 1.378,
+        "height": 1.72,
         "flight": true,
-        "arcHeight": 2.1
+        "arcHeight": 2.07
       },
       {
         "t": 8.8,
-        "x": -5.744,
-        "y": 1.813
+        "x": -5.809,
+        "y": 1.778
       },
       {
         "t": 12,
-        "x": -3.444,
-        "y": 2.313
+        "x": -3.509,
+        "y": 2.278
       }
     ],
     "actionCues": [
@@ -1493,56 +1777,56 @@ const ACTION_DEMO_LAYOUT = {
     "ballWaypoints": [
       {
         "t": 0,
-        "x": -7.247,
-        "y": 1.965
+        "x": -7.314,
+        "y": 2.05
       },
       {
         "t": 0.7,
-        "x": -6.149,
-        "y": 0.539,
+        "x": -6.2,
+        "y": 0.635,
         "flight": true,
         "arcHeight": 2.5
       },
       {
         "t": 2,
-        "x": -3.343,
-        "y": -3.106,
+        "x": -3.355,
+        "y": -2.979,
         "flight": true,
-        "arcHeight": 2.26
+        "arcHeight": 2.42
       },
       {
         "t": 3,
-        "x": 2.853,
-        "y": -0.321,
-        "height": 1.81,
+        "x": 2.933,
+        "y": -0.285,
+        "height": 1.87,
         "flight": true,
-        "arcHeight": 2.46
+        "arcHeight": 2.52
       },
       {
         "t": 5,
-        "x": -1.441,
-        "y": 2.512,
+        "x": -1.489,
+        "y": 2.603,
         "height": 0.22,
         "flight": true,
-        "arcHeight": 2.61
+        "arcHeight": 2.57
       },
       {
         "t": 7.6,
-        "x": -6.861,
-        "y": 1.433,
-        "height": 1.76,
+        "x": -6.912,
+        "y": 1.405,
+        "height": 1.72,
         "flight": true,
-        "arcHeight": 2.11
+        "arcHeight": 2.07
       },
       {
         "t": 8.8,
-        "x": -5.761,
-        "y": 1.833
+        "x": -5.812,
+        "y": 1.805
       },
       {
         "t": 12,
-        "x": -3.461,
-        "y": 2.333
+        "x": -3.512,
+        "y": 2.305
       }
     ],
     "actionCues": [
@@ -1636,7 +1920,7 @@ function normalizeNumber(value: unknown, fallback: number): number {
   return Math.min(99, Math.max(1, Math.round(number)));
 }
 
-function normalizeActor(raw: unknown, mode: LawMode, duration: number, index: number): TacticActor | null {
+function normalizeActor(raw: unknown, mode: LawMode, duration: number, index: number, strict = false): TacticActor | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const value = raw as Record<string, unknown>;
   const kind: TacticActorKind = value.kind === 'ball' ? 'ball' : 'player';
@@ -1674,7 +1958,16 @@ function normalizeActor(raw: unknown, mode: LawMode, duration: number, index: nu
   }
   const sortedWaypoints = kind === 'ball' ? sanitizeBallWaypoints(waypoints, mode) : sortWaypoints(waypoints);
   if (sortedWaypoints.length === 0) return null;
-  return { id, kind, team, number, isGoalkeeper, waypoints: sortedWaypoints };
+  const result: TacticActor = { id, kind, team, number, isGoalkeeper, waypoints: sortedWaypoints };
+  if (kind === 'player' && value.facing !== undefined && value.facing !== null) {
+    const f = Number(value.facing);
+    if (Number.isFinite(f)) {
+      result.facing = Number(normalizeAngleRadians(f).toFixed(4));
+    } else if (strict) {
+      throw new Error(`球员 ${id} 的身体朝向 facing 必须是有限数值（弧度）`);
+    }
+  }
+  return result;
 }
 
 export function normalizeTacticScenario(
@@ -1699,7 +1992,7 @@ export function normalizeTacticScenario(
   const usedIds = new Set<string>();
   let hasBall = false;
   for (const rawActor of rawActors.slice(0, TACTIC_LIMITS.maxActors)) {
-    const actor = normalizeActor(rawActor, mode, duration, actors.length);
+    const actor = normalizeActor(rawActor, mode, duration, actors.length, Boolean(options.strictActionCues));
     if (!actor) continue;
     if (actor.kind === 'ball') {
       if (hasBall) continue;

@@ -11,15 +11,21 @@ import {
 } from '@/lib/player-model';
 import { createGoal, createGoalNetMaterial } from '@/lib/goal-model';
 import { BALL_GROUND_Y, ballFlightArcPreviewPoints, updateBallRolling } from '@/lib/ball-motion';
-import { PHYSICAL_PLAYER_HEIGHT_M, actorHeadingAt } from '@/lib/player-motion';
+import { PHYSICAL_PLAYER_HEIGHT_M } from '@/lib/player-motion';
 import { createContactEvaluator, measureCueContactWithGroups, type CueContactReport } from '@/lib/action-contact';
 import {
+  DIVE_CONTACT_HEIGHT_M,
+  actorBodyFacingAt,
   actorPointAt,
   clampTacticPoint,
+  defaultFlightArcHeight,
+  resolveDiveDirection,
   TACTIC_PITCHES,
   tacticTeamColor,
   waypointHeight,
+  type TacticActionCue,
   type TacticActor,
+  type TacticDiveHeightLevel,
   type TacticPoint,
   type TacticScenario,
 } from '@/lib/tactics';
@@ -37,6 +43,13 @@ interface TacticsCanvasProps {
   onAddAt: (tool: Exclude<TacticsTool, 'select'>, point: TacticPoint) => void;
   focusRequest?: TacticsFocusRequest | null;
   onContactReportsChange?: (reports: CueContactReport[]) => void;
+  /** 当前在面板中选中的动作片段（决定扑救方向手柄显示哪一条）。 */
+  selectedCueId?: string | null;
+  onSetActorFacing?: (actorId: string, facingRad: number) => void;
+  onSetDiveTarget?: (cueId: string, target: { dx: number; dz: number }) => void;
+  onPreviewTime?: (time: number) => void;
+  selectedBallSegmentIndex?: number;
+  onSetFlightArcHeight?: (segmentIndex: number, arcHeight: number) => void;
 }
 
 export interface TacticsFocusRequest {
@@ -63,13 +76,39 @@ interface WaypointDragState {
   offsetZ: number;
 }
 
-type DragState = ActorDragState | WaypointDragState;
+interface FacingDragState {
+  kind: 'facing';
+  actorId: string;
+  pointerId: number;
+}
+
+interface DiveTargetDragState {
+  kind: 'dive-target';
+  cueId: string;
+  actorId: string;
+  pointerId: number;
+}
+
+interface FlightArcDragState {
+  kind: 'flight-arc';
+  ballId: string;
+  segmentIndex: number;
+  pointerId: number;
+  startArcHeight: number;
+  startPlaneY: number;
+}
+
+type DragState = ActorDragState | WaypointDragState | FacingDragState | DiveTargetDragState | FlightArcDragState;
 
 interface CanvasHandlers {
   onSelectActor: (id: string | null) => void;
   onMoveActor: (id: string, point: TacticPoint) => void;
   onMoveWaypoint: (id: string, time: number, point: TacticPoint) => void;
   onAddAt: (tool: Exclude<TacticsTool, 'select'>, point: TacticPoint) => void;
+  onSetActorFacing?: (actorId: string, facingRad: number) => void;
+  onSetDiveTarget?: (cueId: string, target: { dx: number; dz: number }) => void;
+  onPreviewTime?: (time: number) => void;
+  onSetFlightArcHeight?: (segmentIndex: number, arcHeight: number) => void;
 }
 
 interface WaypointHandle {
@@ -79,7 +118,8 @@ interface WaypointHandle {
 }
 
 const FIELD_LINE_Y = 0.075;
-const PLAYER_Y = 0.09;
+/** 草地条带顶面高度为 0.015，球员外组基准直接贴草，鞋底不悬空。 */
+const PLAYER_Y = 0.015;
 
 function disposeMaterial(material: THREE.Material | THREE.Material[] | undefined) {
   if (!material) return;
@@ -191,11 +231,22 @@ function buildPitch(mode: TacticScenario['mode']): THREE.Group {
     group.add(stripe);
   }
 
-  const surround = new THREE.Mesh(
-    new THREE.BoxGeometry(length + 6, 0.55, width + 6),
-    new THREE.MeshStandardMaterial({ color: isFutsal ? '#071D30' : '#061F17', roughness: 0.98 }),
+  // 连续草地裙边：向球门后方延伸草坪，球门底网与支撑落在同一片草地上（不再露出深色底座台阶）。
+  const apron = new THREE.Mesh(
+    new THREE.PlaneGeometry(length + 12, width + 12),
+    new THREE.MeshStandardMaterial({ color: isFutsal ? '#0D3F63' : '#155B42', roughness: 0.95, metalness: 0 }),
   );
-  surround.position.y = -0.3;
+  apron.rotation.x = -Math.PI / 2;
+  apron.position.y = 0.008;
+  apron.receiveShadow = true;
+  group.add(apron);
+
+  const surround = new THREE.Mesh(
+    new THREE.PlaneGeometry(length + 320, width + 300),
+    new THREE.MeshBasicMaterial({ color: '#0d2b22' }),
+  );
+  surround.rotation.x = -Math.PI / 2;
+  surround.position.y = -0.02;
   surround.receiveShadow = true;
   group.add(surround);
 
@@ -429,7 +480,7 @@ function addPlayerOverlay(
   const overlayScale = PHYSICAL_PLAYER_HEIGHT_M / 1.86;
   const teamColor = tacticTeamColor(actor.team);
   const hitProxy = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.46 * overlayScale, 0.46 * overlayScale, 2.0 * overlayScale, 8),
+    new THREE.CylinderGeometry(0.36, 0.36, 1.9, 8),
     new THREE.MeshBasicMaterial({
       transparent: true,
       opacity: 0,
@@ -442,7 +493,7 @@ function addPlayerOverlay(
   group.add(hitProxy);
 
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(0.48 * overlayScale, 0.6 * overlayScale, 48),
+    new THREE.RingGeometry(0.38, 0.48, 48),
     new THREE.MeshBasicMaterial({
       color: accent,
       transparent: true,
@@ -466,8 +517,8 @@ function addPlayerOverlay(
     depthWrite: false,
   });
   const label = new THREE.Sprite(labelMaterial);
-  label.scale.set(0.6 * overlayScale, 0.6 * overlayScale, 1);
-  label.position.y = PHYSICAL_PLAYER_HEIGHT_M + 0.38;
+  label.scale.set(0.5 * overlayScale, 0.5 * overlayScale, 1);
+  label.position.y = PHYSICAL_PLAYER_HEIGHT_M + 0.34;
   label.renderOrder = 8;
   group.add(label);
 }
@@ -698,14 +749,15 @@ function createBallShadowTexture(): THREE.CanvasTexture {
 }
 
 function createBallToken(actor: TacticActor, radius: number, scale: number, accent: string): THREE.Group {
+  void scale;
   const group = new THREE.Group();
   group.userData.actorId = actor.id;
   group.userData.kind = actor.kind;
   group.userData.ballRadius = radius;
 
-  // 地面柔和投影（每帧抵消球抬升高度使其贴地），帮助辨认球在空中的高度，不添加 HUD。
+  // 地面柔和投影（每帧抵消球抬升高度使其贴地），半径按真实球半径计算。
   const shadow = new THREE.Mesh(
-    new THREE.CircleGeometry(radius * 1.6, 32),
+    new THREE.CircleGeometry(radius * 1.45, 32),
     new THREE.MeshBasicMaterial({
       map: createBallShadowTexture(),
       transparent: true,
@@ -747,8 +799,26 @@ function createBallToken(actor: TacticActor, radius: number, scale: number, acce
   group.add(ball);
   group.userData.ballMesh = ball;
 
+  // 细地面识别环（覆盖层而非放大球体本身）：常显低透明度细环帮助在草地上辨认真实尺寸足球。
+  const halo = new THREE.Mesh(
+    new THREE.RingGeometry(radius * 1.45, radius * 1.82, 40),
+    new THREE.MeshBasicMaterial({
+      color: '#F7F4EA',
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  halo.rotation.x = -Math.PI / 2;
+  halo.position.y = 0.066 - BALL_GROUND_Y;
+  halo.renderOrder = 3;
+  halo.raycast = () => {};
+  group.add(halo);
+  group.userData.ballGroundHalo = halo;
+
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(radius * 1.35, radius * 1.68, 40),
+    new THREE.RingGeometry(radius * 2.1, radius * 2.75, 40),
     new THREE.MeshBasicMaterial({
       color: accent,
       transparent: true,
@@ -763,9 +833,10 @@ function createBallToken(actor: TacticActor, radius: number, scale: number, acce
   ring.renderOrder = 3;
   group.add(ring);
   group.userData.selectionRing = ring;
-  const hitRadius = Math.max(radius * 1.8, scale * 0.5);
+  // 拾取代理按真实球半径贴近取值（不做数米宽的隐形大胶囊抢点击），触屏仍可稳定点中。
+  const hitRadius = Math.max(radius * 2.2, 0.24);
   const hitProxy = new THREE.Mesh(
-    new THREE.CylinderGeometry(hitRadius, hitRadius, radius * 3.2, 12),
+    new THREE.CylinderGeometry(hitRadius, hitRadius, Math.max(0.36, radius * 3), 12),
     new THREE.MeshBasicMaterial({
       transparent: true,
       opacity: 0,
@@ -777,6 +848,205 @@ function createBallToken(actor: TacticActor, radius: number, scale: number, acce
   hitProxy.userData.hitProxy = true;
   group.add(hitProxy);
   return group;
+}
+
+
+/** 在选中球员脚下构建身体朝向拖动环（透明放大环带作 ≥44px 触控热区，外圈细环+箭头清楚指示朝向）。 */
+function createFacingGizmo(): {
+  group: THREE.Group;
+  ringMaterial: THREE.MeshBasicMaterial;
+  arrowMaterial: THREE.MeshBasicMaterial;
+} {
+  const group = new THREE.Group();
+  group.visible = false;
+  group.name = 'facing-gizmo';
+  const ringMaterial = new THREE.MeshBasicMaterial({ color: '#F2C230', transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false });
+  const arrowMaterial = new THREE.MeshBasicMaterial({ color: '#F2C230', transparent: true, opacity: 0.95, depthWrite: false });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.14, 1.24, 64), ringMaterial);
+  ring.rotation.x = -Math.PI / 2;
+  ring.renderOrder = 6;
+  group.add(ring);
+
+  // 方向箭杆与箭头：本地 +Z 为面朝方向（与 rotation.y = facing 完全一致）
+  const bar = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.78), arrowMaterial);
+  bar.rotation.x = -Math.PI / 2;
+  bar.position.set(0, 0.004, 0.95);
+  bar.renderOrder = 6;
+  group.add(bar);
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.36, 3), arrowMaterial);
+  head.rotation.x = Math.PI / 2; // 圆锥尖朝 +Z? ConeGeometry 尖朝 +Y；rotation.x=+π/2 把 +Y 转到 +Z
+  head.position.set(0, 0.008, 1.42);
+  head.renderOrder = 6;
+  group.add(head);
+
+  // 正面大旋钮方便一眼识别可拖点
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 12), arrowMaterial);
+  knob.position.set(0, 0.09, 1.58);
+  knob.renderOrder = 7;
+  group.add(knob);
+
+  // 不可见热区：宽环带（覆盖整圈任意角度）+ 旋钮外放大球（触控 ≥44px）
+  const hitMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, colorWrite: false, depthWrite: false });
+  const band = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.15, 8, 48), hitMat);
+  band.rotation.x = Math.PI / 2;
+  band.userData.facingHandle = true;
+  group.add(band);
+  const frontHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.36, 16), hitMat);
+  frontHandle.position.set(0, 0.1, 1.58);
+  frontHandle.userData.facingHandle = true;
+  group.add(frontHandle);
+  return { group, ringMaterial, arrowMaterial };
+}
+
+/** 在扑救起点构建可拖拽的世界空间目标箭头与高度指示球。 */
+function createDiveTargetGizmo(): {
+  group: THREE.Group;
+  shaft: THREE.Mesh;
+  head: THREE.Mesh;
+  stem: THREE.Mesh;
+  ball: THREE.Mesh;
+  material: THREE.MeshBasicMaterial;
+  groundTipAnchor: THREE.Object3D;
+  heightTipAnchor: THREE.Object3D;
+} {
+  const group = new THREE.Group();
+  group.visible = false;
+  group.name = 'dive-target-gizmo';
+  const material = new THREE.MeshBasicMaterial({ color: '#38BDF8', transparent: true, opacity: 0.92, depthWrite: false });
+
+  // 单位长度 1 沿 +Z 的地面箭杆，通过 scale.z 拉伸
+  const shaftFixed = new THREE.PlaneGeometry(0.16, 1);
+  shaftFixed.rotateX(-Math.PI / 2); // 面躺平在 XZ 平面，长度沿 Z，范围 z∈[-0.5,0.5]
+  shaftFixed.translate(0, 0, 0.5); // 平移到 z∈[0,1]
+  const shaft = new THREE.Mesh(shaftFixed, material);
+  shaft.renderOrder = 6;
+  group.add(shaft);
+
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.4, 4), material);
+  head.rotation.x = Math.PI / 2;
+  head.renderOrder = 6;
+  group.add(head);
+
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1, 8), material);
+  group.add(stem);
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.14, 18, 14), material);
+  ball.renderOrder = 7;
+  group.add(ball);
+
+  const hitMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, colorWrite: false, depthWrite: false });
+  // 触控热区 1：高度指示球附近的大球（约 1.3m 直径，手机上极易点中且 ≥44px）
+  const heightHit = new THREE.Mesh(new THREE.SphereGeometry(0.48, 12, 10), hitMat);
+  heightHit.name = 'dive-height-hit';
+  heightHit.userData.diveTargetHandle = true;
+  group.add(heightHit);
+  // 触控热区 2：地面箭头尖端附近的放大圆柱（方便在平视/俯视下拖地面点）
+  const groundHit = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.34, 16), hitMat);
+  groundHit.name = 'dive-ground-hit';
+  groundHit.userData.diveTargetHandle = true;
+  group.add(groundHit);
+
+  const groundTipAnchor = new THREE.Object3D();
+  groundTipAnchor.name = 'dive-ground-anchor';
+  group.add(groundTipAnchor);
+  const heightTipAnchor = new THREE.Object3D();
+  heightTipAnchor.name = 'dive-height-anchor';
+  group.add(heightTipAnchor);
+
+  return { group, shaft, head, stem, ball, material, groundTipAnchor, heightTipAnchor };
+}
+
+function pickCueForDiveGizmo(
+  scenario: TacticScenario,
+  selectedId: string | null,
+  selectedCueId: string | null,
+  time: number,
+): { cue: TacticActionCue; actor: TacticActor } | null {
+  const cues = scenario.actionCues ?? [];
+  if (selectedCueId) {
+    const explicitCue = cues.find((c) => c.id === selectedCueId && c.kind === 'goalkeeper-dive');
+    if (explicitCue) {
+      const actor = scenario.actors.find((a) => a.id === explicitCue.actorId && a.kind === 'player' && a.isGoalkeeper);
+      if (actor) return { cue: explicitCue, actor };
+    }
+  }
+  if (!selectedId) return null;
+  const selectedActor = scenario.actors.find((a) => a.id === selectedId && a.kind === 'player' && a.isGoalkeeper);
+  if (!selectedActor) return null;
+  const ownDives = cues.filter((c) => c.kind === 'goalkeeper-dive' && c.actorId === selectedId);
+  if (!ownDives.length) return null;
+  const active = ownDives.find((c) => time >= c.startTime && time <= c.endTime);
+  if (active) return { cue: active, actor: selectedActor };
+  if (ownDives.length === 1) return { cue: ownDives[0], actor: selectedActor };
+  // 多个扑救且当前不在片段内：优先最近接触时刻的一条，避免满屏多组手柄
+  const nearest = [...ownDives].sort((a, b) => Math.abs(a.contactTime - time) - Math.abs(b.contactTime - time))[0];
+  return nearest ? { cue: nearest, actor: selectedActor } : null;
+}
+
+/** 足球选中球路段的弧顶高度拖拽手柄：金色高度球 + 地面参考立杆 + 实时米数标签，向上/下拖动改弧顶。 */
+function createFlightArcGizmo() {
+  const group = new THREE.Group();
+  group.visible = false;
+  group.name = 'flight-arc-gizmo';
+  const material = new THREE.MeshBasicMaterial({ color: '#F2C230', transparent: true, opacity: 0.95, depthWrite: false });
+
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 1, 8), material);
+  group.add(stem);
+
+  const leaderGeo = new THREE.CylinderGeometry(0.014, 0.014, 1, 8);
+  leaderGeo.rotateX(Math.PI / 2);
+  leaderGeo.translate(0, 0, 0.5);
+  const leader = new THREE.Mesh(leaderGeo, material);
+  group.add(leader);
+
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.16, 18, 14), material);
+  ball.renderOrder = 12;
+  group.add(ball);
+
+  const groundRing = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.31, 32), material);
+  groundRing.rotation.x = -Math.PI / 2;
+  group.add(groundRing);
+
+  // 实时高度标签 Sprite（CanvasTexture 缓存文本，仅数值变化时重绘）
+  const cv = document.createElement('canvas');
+  cv.width = 320; cv.height = 96;
+  const tex = new THREE.CanvasTexture(cv);
+  tex.minFilter = THREE.LinearFilter;
+  const spriteMat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false });
+  const labelSprite = new THREE.Sprite(spriteMat);
+  labelSprite.scale.set(1.4, 0.42, 1);
+  labelSprite.renderOrder = 30;
+  group.add(labelSprite);
+
+  let lastText = '';
+  const setLabel = (text: string) => {
+    if (text === lastText) return;
+    lastText = text;
+    const ctx = cv.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, cv.width, cv.height);
+      ctx.fillStyle = 'rgba(13, 43, 34, 0.92)';
+      ctx.beginPath();
+      ctx.roundRect(8, 10, cv.width - 16, cv.height - 20, 24);
+      ctx.fill();
+      ctx.strokeStyle = '#F2C230';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.fillStyle = '#F8FAFC';
+      ctx.font = 'bold 34px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, cv.width / 2, cv.height / 2 + 1);
+      tex.needsUpdate = true;
+    }
+  };
+
+  const hitMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, colorWrite: false, depthWrite: false });
+  const hitBall = new THREE.Mesh(new THREE.SphereGeometry(0.64, 12, 10), hitMat);
+  hitBall.name = 'flight-arc-hit';
+  hitBall.userData.flightArcHandle = true;
+  group.add(hitBall);
+
+  return { group, stem, leader, ball, groundRing, labelSprite, hitBall, setLabel };
 }
 
 function syncActorPositions(
@@ -793,7 +1063,7 @@ function syncActorPositions(
     if (!point) continue;
     if (actor.kind === 'player') {
       group.position.set(point.x, PLAYER_Y, point.y);
-      group.rotation.y = actorHeadingAt(actor, time, group.rotation.y);
+      group.rotation.y = actorBodyFacingAt(actor, time, group.rotation.y);
     }
     // 足球位置与四元数由 updateBallRolling 统一按时间同步，避免重置朝向。
   }
@@ -806,8 +1076,6 @@ function syncPathLines(
   mode: TacticScenario['mode'],
 ): WaypointHandle[] {
   disposeTree(group);
-  const pitch = TACTIC_PITCHES[mode];
-  const scale = pitch.tokenScale;
   const accent = mode === 'futsal' ? '#2FB8A6' : '#F2C230';
   const handles: WaypointHandle[] = [];
   for (const actor of actors) {
@@ -824,8 +1092,8 @@ function syncPathLines(
             color,
             transparent: true,
             opacity: actor.team === 'ball' ? 0.55 : 0.42,
-            dashSize: scale * 0.55,
-            gapSize: scale * 0.42,
+            dashSize: 1.15,
+            gapSize: 0.85,
           });
       const line = new THREE.Line(geometry, material);
       if (material instanceof THREE.LineDashedMaterial) line.computeLineDistances();
@@ -837,15 +1105,15 @@ function syncPathLines(
         for (let segIndex = 0; segIndex < actor.waypoints.length - 1; segIndex += 1) {
           const from = actor.waypoints[segIndex];
           if (!from.flight) continue;
-          const arcPoints = ballFlightArcPreviewPoints(actor, segIndex, pitch.ballVisualRadius, 32);
+          const arcPoints = ballFlightArcPreviewPoints(actor, segIndex, TACTIC_PITCHES[mode].ballVisualRadius, 32);
           if (arcPoints.length < 2) continue;
           const arcGeo = new THREE.BufferGeometry().setFromPoints(arcPoints);
           const arcLine = new THREE.Line(
             arcGeo,
             new THREE.LineBasicMaterial({
-              color: accent,
+              color: selected ? '#67E8F9' : '#2DD4BF',
               transparent: true,
-              opacity: selected ? 0.96 : 0.62,
+              opacity: selected ? 0.98 : 0.7,
               depthWrite: false,
             }),
           );
@@ -871,7 +1139,7 @@ function syncPathLines(
     }
 
     if (selected) {
-      const coreGeometry = new THREE.SphereGeometry(scale * 0.21, 18, 12);
+      const coreGeometry = new THREE.SphereGeometry(0.085, 16, 12);
       const coreMaterial = new THREE.MeshBasicMaterial({
         color,
         transparent: true,
@@ -879,7 +1147,7 @@ function syncPathLines(
         depthTest: false,
         depthWrite: false,
       });
-      const haloGeometry = new THREE.TorusGeometry(scale * 0.31, scale * 0.045, 8, 32);
+      const haloGeometry = new THREE.TorusGeometry(0.16, 0.018, 8, 32);
       const haloMaterial = new THREE.MeshBasicMaterial({
         color: actor.team === 'ball' ? accent : '#F4F7F2',
         transparent: true,
@@ -887,7 +1155,7 @@ function syncPathLines(
         depthTest: false,
         depthWrite: false,
       });
-      const hitGeometry = new THREE.CylinderGeometry(scale * 0.85, scale * 0.85, scale * 0.24, 20);
+      const hitGeometry = new THREE.CylinderGeometry(0.5, 0.5, 0.3, 16);
       const hitMaterial = new THREE.MeshBasicMaterial({
         transparent: true,
         opacity: 0,
@@ -896,7 +1164,7 @@ function syncPathLines(
       });
       for (const waypoint of actor.waypoints) {
         const handleGroup = new THREE.Group();
-        handleGroup.position.set(waypoint.x, 0.16, waypoint.y);
+        handleGroup.position.set(waypoint.x, 0.11, waypoint.y);
         handleGroup.userData.waypointHandle = true;
         handleGroup.userData.actorId = actor.id;
         handleGroup.userData.waypointTime = waypoint.t;
@@ -918,7 +1186,7 @@ function syncPathLines(
         handles.push({ actorId: actor.id, time: waypoint.t, group: handleGroup });
       }
     } else {
-      const markerGeometry = new THREE.SphereGeometry(scale * 0.12, 12, 8);
+      const markerGeometry = new THREE.SphereGeometry(0.05, 10, 8);
       const markerMaterial = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.62 });
       for (const waypoint of actor.waypoints) {
         const marker = new THREE.Mesh(markerGeometry, markerMaterial);
@@ -945,18 +1213,19 @@ function framePitch(
   const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
   const visibleWidth = portrait ? pitch.width : pitch.length;
   const visibleDepth = portrait ? pitch.length : pitch.width;
+  const elevation = THREE.MathUtils.degToRad(portrait ? 38 : 35);
+  // 让整块球场完整落在画面里且留出适度边距，避免透视畸变与大片虚空背景。
+  const projectedDepth = visibleDepth * Math.sin(elevation) + 5 * Math.cos(elevation);
   const distance = Math.max(
     (visibleWidth * 0.62) / Math.max(0.05, Math.tan(hFov / 2)),
-    (visibleDepth * 0.6) / Math.max(0.05, Math.tan(vFov / 2)),
-    pitch.length * 0.8,
+    (projectedDepth * 0.64) / Math.max(0.05, Math.tan(vFov / 2)),
   );
-  const elevation = THREE.MathUtils.degToRad(55);
   const horizontal = Math.cos(elevation) * distance;
   const vertical = Math.sin(elevation) * distance;
   if (portrait) camera.position.set(horizontal, vertical, 0);
   else camera.position.set(0, vertical, horizontal);
   controls.target.set(0, 0, 0);
-  controls.minDistance = Math.max(5, pitch.length * 0.08);
+  controls.minDistance = 2;
   controls.maxDistance = Math.max(160, pitch.length * 2.4);
   controls.update();
 }
@@ -972,6 +1241,12 @@ export default function TacticsCanvas({
   onAddAt,
   focusRequest,
   onContactReportsChange,
+  selectedCueId = null,
+  onSetActorFacing,
+  onSetDiveTarget,
+  onPreviewTime,
+  selectedBallSegmentIndex = 0,
+  onSetFlightArcHeight,
 }: TacticsCanvasProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -983,8 +1258,13 @@ export default function TacticsCanvas({
   const pathsGroupRef = useRef<THREE.Group | null>(null);
   const actorObjectsRef = useRef<Map<string, THREE.Group>>(new Map());
   const waypointHandlesRef = useRef<WaypointHandle[]>([]);
+  const facingGizmoRef = useRef<ReturnType<typeof createFacingGizmo> | null>(null);
+  const diveGizmoRef = useRef<ReturnType<typeof createDiveTargetGizmo> | null>(null);
+  const flightArcGizmoRef = useRef<ReturnType<typeof createFlightArcGizmo> | null>(null);
+  const syncGizmosRef = useRef<((time: number) => void) | null>(null);
   const playerTemplateRef = useRef<PlayerTemplate | null>(null);
   const resetCameraRef = useRef<(() => void) | null>(null);
+  const goalScaleCameraRef = useRef<(() => void) | null>(null);
   const focusRegionRef = useRef<((req: TacticsFocusRequest) => void) | null>(null);
   const contactEvaluatorRef = useRef<ReturnType<typeof createContactEvaluator> | null>(null);
   const contactReportsKeyRef = useRef('');
@@ -993,13 +1273,13 @@ export default function TacticsCanvas({
   const draggingRef = useRef<DragState | null>(null);
   const dragPointRef = useRef<TacticPoint | null>(null);
   const handlersRef = useRef<CanvasHandlers>({ onSelectActor, onMoveActor, onMoveWaypoint, onAddAt });
-  const stateRef = useRef({ scenario, currentTime, selectedId, tool });
+  const stateRef = useRef({ scenario, currentTime, selectedId, selectedCueId, selectedBallSegmentIndex, tool });
   const [ready, setReady] = useState(false);
   const [sceneError, setSceneError] = useState<string | null>(null);
   const [playerTemplateStatus, setPlayerTemplateStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
 
-  handlersRef.current = { onSelectActor, onMoveActor, onMoveWaypoint, onAddAt };
-  stateRef.current = { scenario, currentTime, selectedId, tool };
+  handlersRef.current = { onSelectActor, onMoveActor, onMoveWaypoint, onAddAt, onSetActorFacing, onSetDiveTarget, onPreviewTime, onSetFlightArcHeight };
+  stateRef.current = { scenario, currentTime, selectedId, selectedCueId, selectedBallSegmentIndex, tool };
 
   const actorSignature = useMemo(
     () =>
@@ -1051,7 +1331,9 @@ export default function TacticsCanvas({
       return;
     }
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 1200);
+    const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 1200);
+    scene.background = new THREE.Color('#0d2b22');
+    scene.fog = new THREE.Fog('#0d2b22', 95, 285);
     const isCompact = window.innerWidth < 768;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCompact ? 1.5 : 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1123,6 +1405,17 @@ export default function TacticsCanvas({
     resetCameraRef.current = () => {
       framePitch(camera, controls, stateRef.current.scenario.mode, host.clientWidth, host.clientHeight);
     };
+    goalScaleCameraRef.current = () => {
+      // 从场内球门斜前方平视（非球网背后）看球门与禁区，直观展示球门、球员和足球的真实尺度关系。
+      const pitch = TACTIC_PITCHES[stateRef.current.scenario.mode];
+      const side = controls.target.x > 2 ? 1 : -1;
+      const goalX = side * (pitch.length / 2);
+      controls.target.set(goalX - side * 2.2, 1.25, 0);
+      camera.position.set(goalX - side * 16.5, 3.9, 7.8);
+      controls.minDistance = 1.5;
+      controls.update();
+      camera.updateMatrixWorld(true);
+    };
     focusRegionRef.current = (req) => {
       const width = Math.max(1, host.clientWidth);
       const height = Math.max(1, host.clientHeight);
@@ -1146,6 +1439,134 @@ export default function TacticsCanvas({
       controls.update();
       camera.updateMatrixWorld(true);
     };
+
+    const facingGizmo = createFacingGizmo();
+    scene.add(facingGizmo.group);
+    facingGizmoRef.current = facingGizmo;
+    const diveGizmo = createDiveTargetGizmo();
+    scene.add(diveGizmo.group);
+    diveGizmoRef.current = diveGizmo;
+    const flightArcGizmo = createFlightArcGizmo();
+    scene.add(flightArcGizmo.group);
+    flightArcGizmoRef.current = flightArcGizmo;
+    const flightDragPlane = new THREE.Plane();
+    let lastFacingKey = '';
+    let lastDiveKey = '';
+
+    const syncDirectionGizmos = (time: number) => {
+      const st = stateRef.current;
+      const sc = st.scenario;
+      const isSelect = st.tool === 'select';
+      const selectedActor = isSelect
+        ? sc.actors.find((a) => a.id === st.selectedId && a.kind === 'player')
+        : undefined;
+
+      // 1. 身体朝向拖动环
+      const pSel = selectedActor ? actorPointAt(selectedActor, time) : null;
+      if (selectedActor && pSel) {
+        const f = actorBodyFacingAt(selectedActor, time, facingGizmo.group.rotation.y);
+        facingGizmo.group.visible = true;
+        facingGizmo.group.position.set(pSel.x, 0.055, pSel.y);
+        facingGizmo.group.rotation.y = f;
+        const col = Number.isFinite(selectedActor.facing) ? '#F2C230' : '#7DD3FC';
+        if (lastFacingKey !== col) {
+          lastFacingKey = col;
+          facingGizmo.ringMaterial.color.set(col);
+          facingGizmo.arrowMaterial.color.set(col);
+        }
+      } else {
+        facingGizmo.group.visible = false;
+      }
+
+      // 2. 扑救目标世界方向箭头 + 高度指示球
+      const diveInfoPair = isSelect ? pickCueForDiveGizmo(sc, st.selectedId, st.selectedCueId, time) : null;
+      if (diveInfoPair) {
+        const { cue, actor: gk } = diveInfoPair;
+        // 若选中的动作不属于当前选中球员（例如从时间轴点选后切了选中态），仍然展示该动作门将的目标手柄
+        const gp = actorPointAt(gk, time);
+        if (gp) {
+          const info = resolveDiveDirection(gk, cue);
+          const level: TacticDiveHeightLevel = cue.heightLevel === 'high' || cue.heightLevel === 'low' ? cue.heightLevel : 'mid';
+          // 视觉箭头固定伸到朝向环（r=1.2m）之外（至少 2.35m），方向严格取自目标向量；避免手柄与朝向环重叠误抓。
+          const reach = cue.diveTarget
+            ? Math.max(2.35, Math.min(4.5, Math.hypot(cue.diveTarget.dx, cue.diveTarget.dz)))
+            : 2.35;
+          const hY = DIVE_CONTACT_HEIGHT_M[level];
+          diveGizmo.group.visible = true;
+          diveGizmo.group.position.set(gp.x, 0.06, gp.y);
+          diveGizmo.group.rotation.y = info.effectiveWorldYawRad;
+          diveGizmo.shaft.scale.z = Math.max(0.2, reach - 0.2);
+          diveGizmo.head.position.set(0, 0.012, reach);
+          diveGizmo.stem.scale.y = hY;
+          diveGizmo.stem.position.set(0, hY / 2, reach);
+          diveGizmo.ball.position.set(0, hY, reach);
+          diveGizmo.groundTipAnchor.position.set(0, 0.05, reach);
+          diveGizmo.heightTipAnchor.position.set(0, hY, reach);
+          const hitH = diveGizmo.group.getObjectByName('dive-height-hit');
+          if (hitH) hitH.position.set(0, hY, reach);
+          const hitG = diveGizmo.group.getObjectByName('dive-ground-hit');
+          if (hitG) hitG.position.set(0, 0.1, reach);
+          const color = info.clamped ? '#F59E0B' : '#38BDF8';
+          if (lastDiveKey !== color + ':' + (cue.diveTarget ? '1' : '0')) {
+            lastDiveKey = color + ':' + (cue.diveTarget ? '1' : '0');
+            diveGizmo.material.color.set(color);
+            diveGizmo.material.opacity = cue.diveTarget ? 0.95 : 0.78;
+          }
+          diveGizmo.group.userData.cueId = cue.id;
+          diveGizmo.group.userData.actorId = gk.id;
+        } else {
+          diveGizmo.group.visible = false;
+        }
+      } else {
+        diveGizmo.group.visible = false;
+      }
+      // 3. 足球选中球路段的弧顶高度拖拽手柄（选中飞行段或地面段均可直接拖起空中传球）
+      const selBall = isSelect ? sc.actors.find((a) => a.id === st.selectedId && a.kind === 'ball') : undefined;
+      if (selBall && selBall.waypoints.length >= 2) {
+        const segCount = selBall.waypoints.length - 1;
+        const segIdx = Math.min(Math.max(0, Math.trunc(st.selectedBallSegmentIndex ?? 0)), segCount - 1);
+        const sortedBall: TacticActor = { ...selBall, waypoints: [...selBall.waypoints].sort((a, b) => a.t - b.t) };
+        const from = sortedBall.waypoints[segIdx];
+        const to = sortedBall.waypoints[segIdx + 1];
+        const radius = TACTIC_PITCHES[sc.mode].ballVisualRadius;
+        let hx: number, hy: number, hz: number;
+        if (from.flight) {
+          const pts = ballFlightArcPreviewPoints(sortedBall, segIdx, radius, 32);
+          const mid = pts[Math.floor(pts.length / 2)] ?? pts[0];
+          hx = mid.x; hy = mid.y; hz = mid.z;
+        } else {
+          const previewArc = defaultFlightArcHeight(sc.mode, from, to);
+          hx = (from.x + to.x) / 2;
+          hy = BALL_GROUND_Y + previewArc + radius;
+          hz = (from.y + to.y) / 2;
+        }
+        // 侧移到弧线旁 1.8m 处（垂直于水平飞行方向），通过水平引线指向真正弧顶，绝不遮挡足球本体与弧线
+        const LATERAL = 1.8;
+        const sdx = to.x - from.x, sdz = to.y - from.y;
+        const slen = Math.hypot(sdx, sdz) || 1;
+        const px = -sdz / slen, pz = sdx / slen;
+        const bx = hx + px * LATERAL, bz = hz + pz * LATERAL;
+        // 手柄组本地 +Z 指向真正弧顶方向 (-px, -pz)
+        flightArcGizmo.group.visible = true;
+        flightArcGizmo.group.position.set(bx, 0.06, bz);
+        flightArcGizmo.group.rotation.y = Math.atan2(-px, -pz);
+        const hAbove = Math.max(0.05, hy - 0.06);
+        flightArcGizmo.stem.scale.y = hAbove;
+        flightArcGizmo.stem.position.y = hAbove / 2;
+        flightArcGizmo.leader.scale.z = LATERAL;
+        flightArcGizmo.leader.position.y = hAbove;
+        flightArcGizmo.ball.position.y = hAbove;
+        flightArcGizmo.hitBall.position.y = hAbove;
+        flightArcGizmo.labelSprite.position.y = hAbove + 0.36;
+        const arcVal = from.flight ? (from.arcHeight ?? defaultFlightArcHeight(sc.mode, from, to)) : defaultFlightArcHeight(sc.mode, from, to);
+        flightArcGizmo.setLabel(`弧顶 ${arcVal.toFixed(2)}m`);
+        flightArcGizmo.group.userData.segmentIndex = segIdx;
+        flightArcGizmo.group.userData.ballId = selBall.id;
+      } else {
+        flightArcGizmo.group.visible = false;
+      }
+    };
+    syncGizmosRef.current = syncDirectionGizmos;
 
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
@@ -1201,6 +1622,24 @@ export default function TacticsCanvas({
       return null;
     };
     const pickWaypoint = (): WaypointHandle | null => pickWaypointHit()?.handle ?? null;
+    const pickFacingHandle = (): boolean => {
+      const g = facingGizmoRef.current;
+      if (!g || !g.group.visible) return false;
+      const hits = raycaster.intersectObject(g.group, true);
+      return hits.some((hit) => hit.object.userData.facingHandle === true);
+    };
+    const pickFlightArcHandle = (): boolean => {
+      const g = flightArcGizmoRef.current;
+      if (!g || !g.group.visible) return false;
+      const hits = raycaster.intersectObject(g.group, true);
+      return hits.some((hit) => hit.object.userData.flightArcHandle === true);
+    };
+    const pickDiveTargetHandle = (): boolean => {
+      const g = diveGizmoRef.current;
+      if (!g || !g.group.visible) return false;
+      const hits = raycaster.intersectObject(g.group, true);
+      return hits.some((hit) => hit.object.userData.diveTargetHandle === true);
+    };
     const pickPoint = (): TacticPoint | null => {
       if (!raycaster.ray.intersectPlane(groundPlane, planeHit)) return null;
       const mode = stateRef.current.scenario.mode;
@@ -1221,6 +1660,67 @@ export default function TacticsCanvas({
           handlersRef.current.onAddAt(currentTool, point);
         }
         return;
+      }
+      // 优先拾取方向类 3D 手柄（避免被球员蒙皮网格或轨迹点挡住）
+      if (pickFlightArcHandle() && flightArcGizmoRef.current) {
+        const ballId = String(flightArcGizmoRef.current.group.userData.ballId ?? '');
+        const segIdx = Number(flightArcGizmoRef.current.group.userData.segmentIndex ?? 0);
+        const ball = stateRef.current.scenario.actors.find((a) => a.id === ballId && a.kind === 'ball');
+        if (ball) {
+          const sorted = [...ball.waypoints].sort((a, b) => a.t - b.t);
+          const from = sorted[segIdx];
+          const to = sorted[segIdx + 1];
+          const curArc = from && from.flight ? (from.arcHeight ?? defaultFlightArcHeight(stateRef.current.scenario.mode, from, to)) : (from && to ? defaultFlightArcHeight(stateRef.current.scenario.mode, from, to) : 1);
+          // 构建垂直于视线水平方向的立面作为拖动平面：手在屏幕上上下移 1m 对应物理弧顶改 1m
+          const center = flightArcGizmoRef.current.ball.getWorldPosition(new THREE.Vector3());
+          const normal = camera.position.clone().sub(center);
+          normal.y = 0;
+          if (normal.lengthSq() < 1e-6) normal.set(0, 0, 1);
+          normal.normalize();
+          flightDragPlane.setFromNormalAndCoplanarPoint(normal, center);
+          updatePointer(event);
+          const hitPt = raycaster.ray.intersectPlane(flightDragPlane, new THREE.Vector3());
+          if (hitPt) {
+            event.preventDefault();
+            event.stopPropagation();
+            controls.enabled = false;
+            try { renderer.domElement.setPointerCapture(event.pointerId); } catch { /* noop */ }
+            draggingRef.current = { kind: 'flight-arc', ballId, segmentIndex: segIdx, pointerId: event.pointerId, startArcHeight: curArc, startPlaneY: hitPt.y };
+            dragPointRef.current = null;
+            renderer.domElement.style.cursor = 'ns-resize';
+            return;
+          }
+        }
+      }
+      if (pickDiveTargetHandle() && diveGizmoRef.current) {
+        const cueId = String(diveGizmoRef.current.group.userData.cueId ?? '');
+        const actorId = String(diveGizmoRef.current.group.userData.actorId ?? '');
+        const cue = stateRef.current.scenario.actionCues?.find((c) => c.id === cueId);
+        event.preventDefault();
+        event.stopPropagation();
+        controls.enabled = false;
+        try { renderer.domElement.setPointerCapture(event.pointerId); } catch { /* noop */ }
+        draggingRef.current = { kind: 'dive-target', cueId, actorId, pointerId: event.pointerId };
+        dragPointRef.current = null;
+        renderer.domElement.style.cursor = 'grabbing';
+        handlersRef.current.onSelectActor(actorId);
+        if (cue) handlersRef.current.onPreviewTime?.(cue.contactTime);
+        return;
+      }
+      if (pickFacingHandle() && facingGizmoRef.current) {
+        const actorId = stateRef.current.selectedId;
+        const actor = actorId ? stateRef.current.scenario.actors.find((a) => a.id === actorId && a.kind === 'player') : null;
+        const gp = actor ? actorPointAt(actor, stateRef.current.currentTime) : null;
+        if (actor && gp) {
+          event.preventDefault();
+          event.stopPropagation();
+          controls.enabled = false;
+          try { renderer.domElement.setPointerCapture(event.pointerId); } catch { /* noop */ }
+          draggingRef.current = { kind: 'facing', actorId: actor.id, pointerId: event.pointerId };
+          dragPointRef.current = null;
+          renderer.domElement.style.cursor = 'grabbing';
+          return;
+        }
       }
       const waypointHit = pickWaypointHit();
       const actorHit = pickActorHit();
@@ -1287,7 +1787,38 @@ export default function TacticsCanvas({
       if (drag) {
         event.preventDefault();
         event.stopPropagation();
+        if (drag.kind === 'flight-arc') {
+          const hitV = raycaster.ray.intersectPlane(flightDragPlane, new THREE.Vector3());
+          if (!hitV) return;
+          const dy = hitV.y - drag.startPlaneY;
+          const nextArc = drag.startArcHeight + dy;
+          handlersRef.current.onSetFlightArcHeight?.(drag.segmentIndex, Number(nextArc.toFixed(2)));
+          return;
+        }
         if (!raycaster.ray.intersectPlane(groundPlane, planeHit)) return;
+        if (drag.kind === 'facing') {
+          const actor = stateRef.current.scenario.actors.find((a) => a.id === drag.actorId && a.kind === 'player');
+          const gp = actor ? actorPointAt(actor, stateRef.current.currentTime) : null;
+          if (!actor || !gp) return;
+          const dx = planeHit.x - gp.x;
+          const dz = planeHit.z - gp.y;
+          if (dx * dx + dz * dz < 0.06) return;
+          const angle = Math.atan2(dx, dz);
+          const group = actorObjectsRef.current.get(drag.actorId);
+          if (group) group.rotation.y = angle;
+          handlersRef.current.onSetActorFacing?.(drag.actorId, angle);
+          return;
+        }
+        if (drag.kind === 'dive-target') {
+          const actor = stateRef.current.scenario.actors.find((a) => a.id === drag.actorId && a.kind === 'player');
+          const gp = actor ? actorPointAt(actor, stateRef.current.currentTime) : null;
+          if (!actor || !gp) return;
+          const dx = planeHit.x - gp.x;
+          const dz = planeHit.z - gp.y;
+          if (dx * dx + dz * dz < 0.08) return;
+          handlersRef.current.onSetDiveTarget?.(drag.cueId, { dx, dz });
+          return;
+        }
         const mode = stateRef.current.scenario.mode;
         const next = clampTacticPoint(
           { x: planeHit.x + drag.offsetX, y: planeHit.z + drag.offsetZ },
@@ -1309,9 +1840,10 @@ export default function TacticsCanvas({
         return;
       }
       if (event.pointerType !== 'mouse') return;
+      const overGizmo = stateRef.current.tool === 'select' && (pickFlightArcHandle() || pickDiveTargetHandle() || pickFacingHandle());
       renderer.domElement.style.cursor =
         stateRef.current.tool === 'select'
-          ? pickWaypoint() || pickActor()
+          ? overGizmo || pickWaypoint() || pickActor()
             ? 'grab'
             : 'default'
           : 'crosshair';
@@ -1331,7 +1863,7 @@ export default function TacticsCanvas({
       }
       const point = dragPointRef.current;
       dragPointRef.current = null;
-      if (point) {
+      if (point && (drag.kind === 'waypoint' || drag.kind === 'actor')) {
         if (drag.kind === 'waypoint') {
           handlersRef.current.onMoveWaypoint(drag.actorId, drag.time, point);
         } else {
@@ -1374,6 +1906,7 @@ export default function TacticsCanvas({
         TACTIC_PITCHES[stateRef.current.scenario.mode].ballVisualRadius,
         draggingRef.current?.kind === 'actor' ? draggingRef.current.actorId : null,
       );
+      syncDirectionGizmos(stateRef.current.currentTime);
       renderer.render(scene, camera);
     };
     render();
@@ -1391,6 +1924,8 @@ export default function TacticsCanvas({
         cameraView?: () => unknown;
         actorScreenMetrics?: (id: string) => unknown;
         setPathHelpersVisible?: (visible: boolean) => void;
+        scaleCalibration?: (playerId: string, goalSide?: -1 | 1) => unknown;
+        directionHandles?: () => unknown;
         projectActor: (id: string) => { x: number; y: number } | null;
         projectPoint: (x: number, z: number) => { x: number; y: number } | null;
       };
@@ -1432,8 +1967,21 @@ export default function TacticsCanvas({
               const kits: string[] = [];
               const kitColors: Record<string, string> = {};
               const kitGeometryIds: Record<string, string> = {};
+              let skinnedMeshCount = 0;
+              let bodyBoxWorld: { minY: number; maxY: number } | null = null;
               const boneLocal: Record<string, number[]> = {};
               group?.traverse((object) => {
+                const m = object as THREE.SkinnedMesh;
+                if (m.isSkinnedMesh) {
+                  skinnedMeshCount += 1;
+                  if (object.userData.kitPart === 'body-kit') {
+                    m.computeBoundingBox();
+                    if (m.boundingBox) {
+                      const wb = m.boundingBox.clone().applyMatrix4(m.matrixWorld);
+                      bodyBoxWorld = { minY: wb.min.y, maxY: wb.max.y };
+                    }
+                  }
+                }
                 if (object.name.startsWith('Kit_')) {
                   kits.push(object.name);
                   const mesh = object as THREE.Mesh;
@@ -1443,6 +1991,14 @@ export default function TacticsCanvas({
                 }
               });
               const modelRoot = group?.userData.modelRoot as THREE.Object3D | undefined;
+              const palette = modelRoot?.userData.kitPalette as Record<string, string> | undefined;
+              if (palette) {
+                kitColors.shirt = palette.shirt;
+                kitColors.shorts = palette.shorts;
+                kitColors.socks = palette.socks;
+                kitColors.boots = palette.boots;
+                kitColors.gloves = palette.gloves || 'none';
+              }
               if (group && modelRoot) {
                 modelRoot.updateMatrixWorld(true);
                 for (const name of ['pelvis', 'neck_01', 'Head', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r', 'foot_l', 'foot_r', 'ball_l', 'ball_r', 'hand_l', 'hand_r', 'lowerarm_l', 'lowerarm_r', 'spine_03']) {
@@ -1462,8 +2018,13 @@ export default function TacticsCanvas({
                 kits,
                 kitColors,
                 kitGeometryIds,
+                singleSurfaceKit: Boolean(modelRoot?.userData.singleSurfaceKit),
+                skinnedMeshCount,
+                bodyBoxWorld,
                 position: group?.position.toArray() ?? null,
                 rotationY: group?.rotation.y ?? null,
+                facing: actor.facing ?? null,
+                visualYaw: (group?.userData.animator as { visual?: THREE.Object3D } | undefined)?.visual?.rotation.y ?? 0,
                 runBlend: group?.userData.runBlend ?? 0,
                 motionSpeed: group?.userData.motionSpeed ?? 0,
                 activeActionId: group?.userData.activeActionId ?? null,
@@ -1588,6 +2149,66 @@ export default function TacticsCanvas({
         setPathHelpersVisible: (visible) => {
           if (pathsGroupRef.current) pathsGroupRef.current.visible = visible;
         },
+        scaleCalibration: (playerId, goalSide = -1) => {
+          const pitch = TACTIC_PITCHES[stateRef.current.scenario.mode];
+          const group = actorObjectsRef.current.get(playerId);
+          const ballActor = stateRef.current.scenario.actors.find((a) => a.kind === 'ball');
+          const ballGroup = ballActor ? actorObjectsRef.current.get(ballActor.id) : undefined;
+          if (!group) return null;
+          let bodyMesh: THREE.SkinnedMesh | null = null;
+          group.traverse((o) => {
+            if ((o as THREE.SkinnedMesh).isSkinnedMesh && o.userData.kitPart === 'body-kit') bodyMesh = o as THREE.SkinnedMesh;
+          });
+          if (!bodyMesh) return null;
+          const body = bodyMesh as THREE.SkinnedMesh;
+          body.computeBoundingBox();
+          const worldBox = body.boundingBox!.clone().applyMatrix4(body.matrixWorld);
+          const goalLineX = goalSide * (pitch.length / 2);
+          const groundY = 0.015;
+          const innerHalfW = pitch.goalWidth / 2;
+          const innerL = new THREE.Vector3(goalLineX, pitch.goalHeight, -innerHalfW);
+          const innerR = new THREE.Vector3(goalLineX, pitch.goalHeight, innerHalfW);
+          const cbCenter = new THREE.Vector3(goalLineX, pitch.goalHeight, 0);
+          const proj = (v: THREE.Vector3) => {
+            const p = v.clone().project(camera);
+            const r = renderer.domElement.getBoundingClientRect();
+            return { x: r.left + (p.x + 1) * 0.5 * r.width, y: r.top + (1 - p.y) * 0.5 * r.height };
+          };
+          const playerHead = new THREE.Vector3(group.position.x, worldBox.max.y, group.position.z);
+          const playerFoot = new THREE.Vector3(group.position.x, groundY, group.position.z);
+          const ballR = pitch.ballVisualRadius;
+          const ballCenter = ballGroup
+            ? new THREE.Vector3(ballGroup.position.x, ballGroup.position.y + ballR, ballGroup.position.z)
+            : new THREE.Vector3(goalLineX, ballR + groundY, 0);
+          const goalGroundPt = new THREE.Vector3(goalLineX, groundY, 0);
+          const scrInnerL = proj(innerL), scrInnerR = proj(innerR), scrCb = proj(cbCenter), scrGoalGround = proj(goalGroundPt);
+          const scrHead = proj(playerHead), scrFoot = proj(playerFoot);
+          // 沿屏幕水平主方向（Z 轴）投影球直径，不受相机沿 X 轴视线影响
+          const scrBallL = proj(ballCenter.clone().add(new THREE.Vector3(0, 0, ballR)));
+          const scrBallR = proj(ballCenter.clone().add(new THREE.Vector3(0, 0, -ballR)));
+          return {
+            world: {
+              goalInsideWidth: pitch.goalWidth,
+              goalClearHeight: pitch.goalHeight,
+              postWidth: pitch.goalPostSize,
+              playerHeightAboveGround: worldBox.max.y - groundY,
+              playerHeadTopWorldY: worldBox.max.y,
+              playerBottomWorldY: worldBox.min.y,
+              ballRadius: ballR,
+              ballDiameter: ballR * 2,
+              goalToCrossbarRatioVsPlayer: pitch.goalHeight / (worldBox.max.y - groundY),
+            },
+            screenPx: {
+              goalWidthPx: Math.abs(scrInnerR.x - scrInnerL.x),
+              goalHeightPx: Math.abs(scrGoalGround.y - scrCb.y),
+              crossbarY: scrCb.y,
+              playerHeightPx: Math.abs(scrFoot.y - scrHead.y),
+              ballDiameterPx: Math.hypot(scrBallR.x - scrBallL.x, scrBallR.y - scrBallL.y),
+              goalHeightOverPlayerPxRatio: Math.abs(scrGoalGround.y - scrCb.y) / Math.max(1, Math.abs(scrFoot.y - scrHead.y)),
+              ballDiameterOverPlayerHeightRatio: Math.hypot(scrBallR.x - scrBallL.x, scrBallR.y - scrBallL.y) / Math.max(1, Math.abs(scrFoot.y - scrHead.y)),
+            },
+          };
+        },
         setLabelsVisible: (visible) => {
           for (const group of actorObjectsRef.current.values()) {
             group.traverse((object) => {
@@ -1596,9 +2217,55 @@ export default function TacticsCanvas({
           }
         },
         renderNow: () => {
+          syncDirectionGizmos(stateRef.current.currentTime);
           controls.update();
           camera.updateMatrixWorld(true);
           renderer.render(scene, camera);
+        },
+        directionHandles: () => {
+          syncDirectionGizmos(stateRef.current.currentTime);
+          camera.updateMatrixWorld(true);
+          scene.updateMatrixWorld(true);
+          const toScreen = (v: THREE.Vector3) => {
+            const p = v.clone().project(camera);
+            const r = renderer.domElement.getBoundingClientRect();
+            return { x: r.left + (p.x * 0.5 + 0.5) * r.width, y: r.top + (-p.y * 0.5 + 0.5) * r.height };
+          };
+          const fg = facingGizmoRef.current;
+          let facing = null;
+          if (fg) {
+            const c = fg.group.getWorldPosition(new THREE.Vector3());
+            const knobLocal = new THREE.Vector3(0, 0.09, 1.58).applyMatrix4(fg.group.matrixWorld);
+            const rightBandLocal = new THREE.Vector3(1.2, 0.02, 0).applyMatrix4(fg.group.matrixWorld);
+            facing = {
+              visible: fg.group.visible,
+              centerScreen: toScreen(c),
+              knobScreen: toScreen(knobLocal),
+              rightBandScreen: toScreen(rightBandLocal),
+            };
+          }
+          const dg = diveGizmoRef.current;
+          let dive = null;
+          if (dg) {
+            dive = {
+              visible: dg.group.visible,
+              cueId: dg.group.userData.cueId ?? null,
+              groundTipScreen: dg.groundTipAnchor ? toScreen(dg.groundTipAnchor.getWorldPosition(new THREE.Vector3())) : null,
+              heightTipScreen: dg.heightTipAnchor ? toScreen(dg.heightTipAnchor.getWorldPosition(new THREE.Vector3())) : null,
+              effectiveWorldYaw: dg.group.rotation.y,
+            };
+          }
+          const ag = flightArcGizmoRef.current;
+          const flightArc = ag ? {
+            visible: ag.group.visible,
+            segmentIndex: Number(ag.group.userData.segmentIndex ?? 0),
+            handleScreen: toScreen(ag.ball.getWorldPosition(new THREE.Vector3())),
+          } : null;
+          return {
+            flightArc,
+            facing: facing ? { visible: facing.visible, centerScreen: facing.centerScreen, knobScreen: facing.knobScreen, rightBandScreen: (facing as unknown as { rightBandScreen: unknown }).rightBandScreen } : null,
+            dive,
+          };
         },
         projectPoint: (x, z) => {
           const rect = renderer.domElement.getBoundingClientRect();
@@ -1620,7 +2287,15 @@ export default function TacticsCanvas({
     return () => {
       if (import.meta.env.DEV && debugWindow.__tacticsDebug) delete debugWindow.__tacticsDebug;
       cancelAnimationFrame(frameId);
-      intersectionObserver?.disconnect();
+            facingGizmo.group.removeFromParent();
+      diveGizmo.group.removeFromParent();
+      flightArcGizmo.group.removeFromParent();
+      disposeTree(flightArcGizmo.group);
+      flightArcGizmoRef.current = null;
+      facingGizmoRef.current = null;
+      diveGizmoRef.current = null;
+      syncGizmosRef.current = null;
+intersectionObserver?.disconnect();
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown, true);
       renderer.domElement.removeEventListener('pointermove', onPointerMove, true);
@@ -1711,7 +2386,8 @@ export default function TacticsCanvas({
       currentTime,
       scenario.actionCues,
     );
-  }, [ready, scenario.actors, scenario.actionCues, scenario.mode, currentTime]);
+    syncGizmosRef.current?.(currentTime);
+  }, [ready, scenario.actors, scenario.actionCues, scenario.mode, currentTime, selectedId, selectedCueId, selectedBallSegmentIndex, tool]);
 
   useEffect(() => {
     if (!ready) return;
@@ -1776,18 +2452,29 @@ export default function TacticsCanvas({
               正在加载球员模型…
             </div>
           )}
-          <button
-            type="button"
-            onClick={() => resetCameraRef.current?.()}
-            className="absolute right-3 top-3 inline-flex h-9 items-center gap-1.5 rounded-full border border-cream/20 bg-black/25 px-3 text-[12px] font-medium text-cream/85 backdrop-blur transition-colors hover:border-cream/45 hover:bg-black/45 hover:text-cream"
-            aria-label="重置球场视角"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M3 12a9 9 0 1 0 3-6.7" />
-              <path d="M3 4v5h5" />
-            </svg>
-            重置视角
-          </button>
+          <div className="absolute right-3 top-3 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => goalScaleCameraRef.current?.()}
+              className="inline-flex h-10 items-center rounded-full border border-cream/20 bg-black/30 px-3 text-[12px] font-medium text-cream/90 backdrop-blur transition-colors hover:border-cream/45 hover:bg-black/45"
+              aria-label="球门比例视角"
+              title="从球门斜前方平视球门、球员与足球的真实尺度"
+            >
+              球门比例
+            </button>
+            <button
+              type="button"
+              onClick={() => resetCameraRef.current?.()}
+              className="inline-flex h-10 items-center gap-1.5 rounded-full border border-cream/20 bg-black/30 px-3 text-[12px] font-medium text-cream/90 backdrop-blur transition-colors hover:border-cream/45 hover:bg-black/45"
+              aria-label="重置球场视角"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 0 3-6.7" />
+                <path d="M3 4v5h5" />
+              </svg>
+              重置视角
+            </button>
+          </div>
           <div className="pointer-events-none absolute bottom-3 left-3 hidden rounded-full border border-cream/15 bg-black/25 px-3 py-1.5 text-[11.5px] text-cream/70 backdrop-blur sm:block">
             拖动旋转 · 双指/滚轮缩放 · 点击球员拖动站位
           </div>

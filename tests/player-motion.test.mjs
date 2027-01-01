@@ -260,11 +260,13 @@ test('players use cloned rigged models with fixed shared shirt cut, gloves and c
   const canvasSource = readFileSync(path.join(root, 'src', 'components', 'TacticsCanvas.tsx'), 'utf8');
   assert.match(modelSource, /GLTFLoader/);
   assert.match(modelSource, /cloneSkeleton/);
-  assert.match(modelSource, /new THREE\.SkinnedMesh/);
+  assert.match(modelSource, /\.isSkinnedMesh/);
   assert.match(modelSource, /\.slerp\(/);
-  assert.match(modelSource, /for \(const piece of \['shirt', 'shorts', 'socks', 'boots'\]/);
+  assert.match(modelSource, /kitGeometryForPalette/);
+  assert.match(modelSource, /singleSurfaceKit = true/);
+  assert.doesNotMatch(modelSource, /Kit_collar|Kit_shorts|Kit_shirt/);
   assert.doesNotMatch(modelSource, /shirtLong|sleeveLength/);
-  assert.match(modelSource, /Kit_gloves/);
+  assert.match(modelSource, /GOALKEEPER_KIT\.gloves/);
   assert.match(modelSource, /actorGaitPhase/);
   assert.doesNotMatch(modelSource, /time \* runCadenceForSpeed/);
   assert.doesNotMatch(modelSource, /solvePose|setLimbDirection/);
@@ -272,60 +274,194 @@ test('players use cloned rigged models with fixed shared shirt cut, gloves and c
   assert.match(canvasSource, /loadPlayerTemplate\(\)/);
 });
 
-test('real player model rig: knee fold, elbow flexion, torso lean, head stability and cycle motion', async () => {
+test('real player model rig: pure mocap gait has strong knee fold, natural elbow flexion and speed-linked lean without extra layers', async () => {
   const { modelMod, motionMod, template } = await createAnimationRig();
   const tokenScale = 2.3;
   const unit = motionMod.unitScaleForTokenScale(tokenScale);
 
-  for (const [label, bodySpeed, minPeakFlex, minHipForwardZ] of [
-    ['jog', 2.9, 95, 0.18],
-    ['sprint', 5.2, 95, 0.22],
+  for (const [label, bodySpeed] of [
+    ['walk', 1.0],
+    ['jog', 2.9],
+    ['run', 4.2],
+    ['sprint', 5.2],
   ]) {
     const actor = straightRunner(`rig-${label}`, bodySpeed * unit);
     const { root: modelRoot, animator } = modelMod.createPlayerModel(actor, tokenScale, template);
     modelRoot.userData.animator = animator;
-    const groups = new Map([[actor.id, modelRoot]]);
+    const group = new THREE.Group();
+    group.userData.animator = animator;
+    group.add(modelRoot);
+    const groups = new Map([[actor.id, group]]);
 
-    // Sample exact fractional global cycles via time sweep over one cycle duration.
+    // 完整采样一个纯函数周期（时长由步幅模型决定）
     const period = 1 / motionMod.gaitCycleFrequencyForBodySpeed(bodySpeed);
-    const tStart = 0.8;
+    const tStart = 1.0;
     const samples = [];
-    for (let i = 0; i < 48; i += 1) {
-      const t = tStart + (i / 48) * period;
+    for (let i = 0; i <= 96; i += 1) {
+      const t = tStart + (i / 96) * period;
+      const sceneSpeed = bodySpeed * unit;
+      group.position.set((sceneSpeed * t), 0.015, 0);
       modelMod.updatePlayerAnimations([actor], groups, t);
-      modelRoot.updateMatrixWorld(true);
-      const wp = (n) => modelRoot.getObjectByName(n).getWorldPosition(new THREE.Vector3());
+      group.updateMatrixWorld(true);
+      const wp = (n) => group.getObjectByName(n).getWorldPosition(new THREE.Vector3());
       const flex = (a, b, c) => THREE.MathUtils.radToDeg(wp(b).sub(wp(a)).normalize().angleTo(wp(c).sub(wp(b)).normalize()));
-      const hip = wp('thigh_l');
-      const knee = wp('calf_l');
-      const neck = wp('neck_01');
-      const hipBase = wp('pelvis');
+      const visual = animator.visual;
       samples.push({
         kl: flex('thigh_l', 'calf_l', 'foot_l'),
         kr: flex('thigh_r', 'calf_r', 'foot_r'),
         elbowL: flex('upperarm_l', 'lowerarm_l', 'hand_l'),
-        elbowR: flex('upperarm_r', 'lowerarm_r', 'hand_r'),
-        kneeLiftRelHipZ: knee.z - hip.z,
-        footLiftY: wp('foot_l').y,
-        torsoLeanForward: neck.z - hipBase.z,
-        headModelY: modelRoot.getObjectByName('Head').parent
-          ? (() => {
-              const visual = animator.visual;
-              return visual.worldToLocal(wp('Head')).y;
-            })()
-          : wp('Head').y,
-        handLZ: wp('hand_l').z,
+        kneeLiftRelHipZ: wp('calf_l').z - wp('thigh_l').z,
+        torsoLeanForward: wp('neck_01').z - wp('pelvis').z,
+        headModelY: visual.worldToLocal(wp('Head')).y,
+        flWorldX: wp('foot_l').x,
+        flY: wp('foot_l').y,
       });
     }
     const rng = (k) => [Math.min(...samples.map((s) => s[k])), Math.max(...samples.map((s) => s[k]))];
-    assert.ok(rng('kl')[1] > minPeakFlex, `${label} 左腿摆动峰值屈膝角应大于 ${minPeakFlex}°，实测 ${rng('kl')}`);
-    assert.ok(rng('kr')[1] > minPeakFlex, `${label} 右腿摆动峰值屈膝角应大于 ${minPeakFlex}°，实测 ${rng('kr')}`);
-    assert.ok(rng('kl')[0] < 25 && rng('kr')[0] < 25, `${label} 支撑蹬伸/落地阶段应有较伸膝姿态: ${rng('kl')}`);
-    assert.ok(rng('kneeLiftRelHipZ')[1] > minHipForwardZ, `${label} 摆动腿应有明显向前抬膝位移: ${rng('kneeLiftRelHipZ')}`);
-    assert.ok(rng('elbowL')[0] > 55 && rng('elbowL')[1] < 125, `${label} 肘部应保持自然屈曲范围而非僵直或过折: ${rng('elbowL')}`);
-    assert.ok(rng('handLZ')[1] - rng('handLZ')[0] > 0.55, `${label} 手臂应有明显前后摆幅: ${rng('handLZ')}`);
-    assert.ok(rng('torsoLeanForward')[0] > 0.06, `${label} 躯干应适度前倾: ${rng('torsoLeanForward')}`);
-    assert.ok(rng('headModelY')[1] - rng('headModelY')[0] < 0.2, `${label} 头部高度起伏应克制（模型尺度峰峰值 < 0.20m）: ${rng('headModelY')}`);
+    if (label !== 'walk') {
+      assert.ok(rng('kl')[1] > 105, `${label} 左腿摆动屈膝峰值应 >105°（纯动捕不压缩膝屈），实测 ${rng('kl')}`);
+      assert.ok(rng('kr')[1] > 100, `${label} 右腿摆动屈膝峰值应 >100°，实测 ${rng('kr')}`);
+      assert.ok(rng('kl')[0] < 20 && rng('kr')[0] < 20, `${label} 支撑蹬伸阶段应有伸膝过渡: ${rng('kl')}`);
+      assert.ok(rng('kneeLiftRelHipZ')[1] > 0.35, `${label} 摆动腿应有明显向前抬膝: ${rng('kneeLiftRelHipZ')}`);
+    } else {
+      assert.ok(rng('kl')[1] > 70 && rng('kl')[0] < 15, `walk 应有自然步行屈膝与伸膝: ${rng('kl')}`);
+    }
+    assert.ok(rng('elbowL')[0] > 32 && rng('elbowL')[1] < 115, `${label} 肘部应保持纯动捕自然屈曲范围: ${rng('elbowL')}`);
+    assert.ok(rng('torsoLeanForward')[0] > 0.03, `${label} 躯干应有自然前倾: ${rng('torsoLeanForward')}`);
+    // 头部起伏不做人为压缩或放大：落在纯动捕原始包络内（步行很小、慢跑自然约 0.15–0.25m 模型尺度）
+    const headRange = rng('headModelY')[1] - rng('headModelY')[0];
+    assert.ok(headRange > 0.03 && headRange < 0.28, `${label} 头部起伏保持原生动捕自然包络（不缩放骨盆弹跳），实测 ${headRange.toFixed(3)}`);
+  }
+});
+
+test('pure mocap baseline: no procedural spine bank, pelvis bounce scaling or ground-plant pelvis lift is applied', async () => {
+  const modelSource = readFileSync(path.join(root, 'src', 'lib', 'player-model.ts'), 'utf8');
+  assert.doesNotMatch(modelSource, /applyStrideAndTurnAdjustments/);
+  assert.doesNotMatch(modelSource, /bounceScale|targetAnkleY|weightedError|bank = .*turnRate/);
+
+  // 直接比较 updatePlayerAnimations 与“独立原始 GLB 片段四元数/位置 slerp 混合”结果：
+  // 对所有旋转骨骼（含 spine、thigh、calf、foot、arm）四元数角度差必须为 0，骨盆局部位置差必须为 0。
+  const { modelMod, motionMod, template } = await createAnimationRig();
+  const actor = straightRunner('pure-mocap-baseline', 4.0);
+  const { root: modelRoot, animator } = modelMod.createPlayerModel(actor, 2.3, template);
+  modelRoot.userData.animator = animator;
+  const groups = new Map([[actor.id, modelRoot]]);
+
+  const gltf = await loadAthleteScene();
+  const findClip = (name) => gltf.animations.find((c) => c.name === name);
+  const clipMap = [findClip('Idle_Loop'), findClip('Walk_Loop'), findClip('Jog_Fwd_Loop'), findClip('Sprint_Loop')];
+  const durations = clipMap.map((c) => c.duration);
+
+  function rawTrackSample(clip, boneName, prop, t) {
+    const track = clip.tracks.find((tr) => tr.name === `${boneName}.${prop}`);
+    if (!track) return null;
+    const { times, values } = track;
+    if (times.length === 0) return null;
+    if (t <= times[0]) return Array.from(values.slice(0, prop === 'quaternion' ? 4 : 3));
+    if (t >= times[times.length - 1]) {
+      const o = (times.length - 1) * (prop === 'quaternion' ? 4 : 3);
+      return Array.from(values.slice(o, o + (prop === 'quaternion' ? 4 : 3)));
+    }
+    let i = 0;
+    while (i < times.length - 2 && t > times[i + 1]) i += 1;
+    const t0 = times[i], t1 = times[i + 1];
+    const alpha = t1 > t0 ? (t - t0) / (t1 - t0) : 0;
+    if (prop === 'quaternion') {
+      const qa = new THREE.Quaternion().fromArray(values, i * 4).normalize();
+      const qb = new THREE.Quaternion().fromArray(values, (i + 1) * 4).normalize();
+      qa.slerp(qb, alpha);
+      return [qa.x, qa.y, qa.z, qa.w];
+    }
+    return [0, 1, 2].map((k) => values[i * 3 + k] * (1 - alpha) + values[(i + 1) * 3 + k] * alpha);
+  }
+
+  for (const time of [0.63, 1.17, 1.84, 2.53]) {
+    modelMod.updatePlayerAnimations([actor], groups, time);
+    const blendSpeed = motionMod.actorLocomotionSpeed(actor, time);
+    const weights = motionMod.locomotionWeightsForSpeed(blendSpeed, 2.3);
+    const phase = motionMod.actorGaitPhase(actor, time, 2.3);
+    const uGlobal = ((phase / (Math.PI * 2)) % 1 + 1) % 1;
+    const wList = [weights.idle, weights.walk, weights.jog, weights.sprint];
+    const anchors = [null, motionMod.LOCOMOTION_ANCHORS.walk, motionMod.LOCOMOTION_ANCHORS.jog, motionMod.LOCOMOTION_ANCHORS.sprint];
+    const sampleTimes = [
+      ((time % durations[0]) + durations[0]) % durations[0],
+      ...[1, 2, 3].map((k) => motionMod.mapGaitPhaseToClip(uGlobal, anchors[k]) * durations[k]),
+    ];
+
+    // Independent reference blend (slerp chain using same weight ratios) for thigh_l, calf_l, spine_01, upperarm_l
+    for (const boneName of ['thigh_l', 'calf_l', 'spine_01', 'upperarm_l', 'foot_r']) {
+      const bone = modelRoot.getObjectByName(boneName);
+      // blendTrackSamples normalizes and blends weights; compare against accumulating quaternions with same normalized weight logic via sequential slerp
+      const nonZero = wList.map((w, i) => [w, i]).filter(([w]) => w > 1e-5);
+      const acc = new THREE.Quaternion(0, 0, 0, 1);
+      let accW = 0;
+      for (const [w, i] of nonZero) {
+        const v = rawTrackSample(clipMap[i], boneName, 'quaternion', sampleTimes[i]);
+        if (!v) continue;
+        const q = new THREE.Quaternion(v[0], v[1], v[2], v[3]).normalize();
+        if (accW <= 1e-9) { acc.copy(q); accW = w; }
+        else { acc.slerp(q, w / (accW + w)); accW += w; }
+      }
+      acc.normalize();
+      assert.ok(THREE.MathUtils.radToDeg(bone.quaternion.angleTo(acc)) < 0.05, `t=${time} ${boneName} 应等于纯动捕混合（无后叠加旋转），实测角度差 ${THREE.MathUtils.radToDeg(bone.quaternion.angleTo(acc)).toFixed(4)}°`);
+    }
+
+    const pelvis = modelRoot.getObjectByName('pelvis');
+    const pAcc = [0, 0, 0];
+    const nz = wList.map((w, i) => [w, i]).filter(([w]) => w > 1e-5);
+    const tot = nz.reduce((s, [w]) => s + w, 0);
+    for (const [w, i] of nz) {
+      const v = rawTrackSample(clipMap[i], 'pelvis', 'position', sampleTimes[i]);
+      if (!v) continue;
+      for (let k = 0; k < 3; k += 1) pAcc[k] += v[k] * (w / tot);
+    }
+    const pErr = pelvis.position.distanceTo(new THREE.Vector3(pAcc[0], pAcc[1], pAcc[2]));
+    assert.ok(pErr < 1e-4, `t=${time} 骨盆位置必须直接来自纯动捕轨道混合（无弹跳压缩/贴地抬升），误差=${pErr}`);
+  }
+});
+
+test('pure mocap baseline: stance foot net horizontal slip ratio is small at jog and sprint speeds', async () => {
+  const { modelMod, motionMod, template } = await createAnimationRig();
+  const unit = motionMod.unitScaleForTokenScale(2.3);
+  for (const [label, bodySpeed, uA, uB, maxRatio] of [
+    ['jog', 3.4, 0.025, 0.14, 0.12],
+    ['sprint', 5.2, 0.01, 0.1, 0.28],
+  ]) {
+    const sceneSpeed = bodySpeed * unit;
+    const actor = straightRunner(`slip-${label}`, sceneSpeed);
+    const { root: modelRoot, animator } = modelMod.createPlayerModel(actor, 2.3, template);
+    const group = new THREE.Group();
+    group.userData.animator = animator;
+    group.rotation.y = Math.PI / 2; // 模型本地 +Z 前向转到世界 +X 移动方向
+    group.add(modelRoot);
+    const groups = new Map([[actor.id, group]]);
+
+    const period = 1 / motionMod.gaitCycleFrequencyForBodySpeed(bodySpeed);
+    const tAtGlobalU = (u) => {
+      let bestT = 1.0, bestD = 99;
+      for (let k = 0; k <= 2000; k += 1) {
+        const t = 1.0 + (k / 2000) * period;
+        const ug = ((motionMod.actorGaitPhase(actor, t, 2.3) / (Math.PI * 2)) % 1 + 1) % 1;
+        if (Math.abs(ug - u) < bestD) { bestD = Math.abs(ug - u); bestT = t; }
+      }
+      return bestT;
+    };
+    const t0 = tAtGlobalU(uA);
+    let t1 = tAtGlobalU(uB);
+    if (t1 <= t0) t1 += period; // 确保同一周期内单调时间区间
+    group.position.set(sceneSpeed * t0, 0.015, 0);
+    modelMod.updatePlayerAnimations([actor], groups, t0);
+    group.updateMatrixWorld(true);
+    const p0 = group.getObjectByName('foot_l').getWorldPosition(new THREE.Vector3());
+    group.position.set(sceneSpeed * t1, 0.015, 0);
+    modelMod.updatePlayerAnimations([actor], groups, t1);
+    group.updateMatrixWorld(true);
+    const p1 = group.getObjectByName('foot_l').getWorldPosition(new THREE.Vector3());
+
+    const netSlip = Math.hypot(p1.x - p0.x, p1.z - p0.z);
+    const bodyTravel = sceneSpeed * (t1 - t0);
+    const ratio = netSlip / Math.max(1e-6, bodyTravel);
+    assert.ok(ratio < maxRatio, `${label} 支撑期脚净滑移/身移比应 < ${maxRatio}（纯动捕速率匹配），实测 ${ratio.toFixed(3)}（脚净位移 ${netSlip.toFixed(3)}m / 身移 ${bodyTravel.toFixed(2)}m）`);
   }
 });
 

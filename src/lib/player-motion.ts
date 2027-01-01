@@ -1,8 +1,7 @@
-import { actorPointAt, type TacticActor } from './tactics';
+import { actorBodyFacingAt, actorHeadingAt, actorPointAt, type TacticActor } from './tactics';
 
 const SAMPLE_HALF_WINDOW = 0.08;
 const BLEND_SPEED_HALF_WINDOW = 0.32;
-const HEADING_HALF_WINDOW = 0.3;
 const TAU = Math.PI * 2;
 const BODY_HEIGHT_M = 1.79;
 /** 所有球员在沙盘上的真实人体身高（物理米），不随 tokenScale 放大。 */
@@ -22,23 +21,24 @@ function smoothstep(edge0: number, edge1: number, value: number): number {
 }
 
 /**
- * 已烘焙进 player-athlete.glb 的 UAL 片段步态锚点（本地归一化相位）。
- * g=0 对齐左脚触地，g=0.5 对齐右脚触地；由实测踝/趾贴地区间得出。
+ * 已烘焙进 player-athlete.glb 的 UAL 动捕片段步态锚点（本地归一化相位）。
+ * 三个动态片段的左脚触地均落在片段起点 u≈0、右脚触地约 u≈0.5；
+ * relativeRightTouchdown = 0.5 使 mapGaitPhaseToClip 为严格线性映射（半周期内无折线拐点）。
  */
 export const LOCOMOTION_ANCHORS = {
-  walk: { leftTouchdown: 0.95, relativeRightTouchdown: 0.5, stanceDuration: 0.62 },
-  jog: { leftTouchdown: 0.008, relativeRightTouchdown: 0.502, stanceDuration: 0.19 },
-  sprint: { leftTouchdown: 0.988, relativeRightTouchdown: 0.498, stanceDuration: 0.17 },
+  walk: { leftTouchdown: 0, relativeRightTouchdown: 0.5, stanceDuration: 0.62 },
+  jog: { leftTouchdown: 0, relativeRightTouchdown: 0.5, stanceDuration: 0.17 },
+  sprint: { leftTouchdown: 0, relativeRightTouchdown: 0.5, stanceDuration: 0.19 },
 } as const;
 
 /**
- * 各片段在原生播放速率下、一个左右完整周期对应的地面距离（模型米）。
- * 用于按目标步长缩放摆动相/支撑相髋部前后摆幅，避免慢速时变成慢动作、支撑脚高速后扫。
+ * 实测动捕片段在原生播放速率下、一个完整左右周期对应的地面距离（模型米）：
+ * 由 GLB 中支撑脚接触地面期间的水平后移速度乘以片段时长测得（walk≈1.10m/s、jog≈5.60m/s、sprint≈5.80m/s）。
  */
 export const LOCOMOTION_NATIVE_STRIDE = {
-  walk: 1.05,
-  jog: 4.7,
-  sprint: 3.85,
+  walk: 1.47,
+  jog: 5.13,
+  sprint: 3.87,
 } as const;
 
 export interface LocomotionWeights {
@@ -66,6 +66,7 @@ export function actorMotionSpeed(actor: TacticActor, time: number): number {
   return Math.hypot(to.x - from.x, to.y - from.y) / (toTime - fromTime);
 }
 
+/** 平滑后的混合速度（±0.32s 窗口平均），只影响片段权重，不改变步态相位位置。 */
 export function actorLocomotionSpeed(actor: TacticActor, time: number): number {
   const firstTime = actor.waypoints[0]?.t ?? 0;
   const lastTime = actor.waypoints[actor.waypoints.length - 1]?.t ?? 0;
@@ -97,8 +98,8 @@ export function bodySpeedForSpeed(speed: number, tokenScale = 1): number {
 }
 
 /**
- * 站立 / 步行 / 慢跑 / 冲刺四类片段的平滑归一化权重，输入为场景速度。
- * 人体自然走跑转换发生在约 1.8–2.5 m/s（身体尺度）附近，避免低速硬套快跑。
+ * 站立 / 步行 / 慢跑 / 冲刺四类片段的平滑归一化权重，输入为场景速度（物理米/秒）。
+ * 站立到走、走到慢跑、慢跑到快跑之间全部 smoothstep 连续过渡。
  */
 export function locomotionWeightsForSpeed(speed: number, tokenScale = 1): LocomotionWeights {
   const bodySpeed = bodySpeedForSpeed(speed, tokenScale);
@@ -120,35 +121,41 @@ export function locomotionWeightsForSpeed(speed: number, tokenScale = 1): Locomo
   return { idle: 0, walk: 0, jog: 0, sprint: 1 };
 }
 
-/** 身体尺度下的自然步频（完整左右周期 / 秒），随速度平滑增长并限制上限，支撑脚滑动另行由步长缩放控制。 */
-export function gaitCycleFrequencyForBodySpeed(bodySpeed: number): number {
-  if (!Number.isFinite(bodySpeed) || bodySpeed <= 0.01) return 0;
-  return Math.min(1.6, 0.62 + 0.25 * Math.max(0, bodySpeed));
-}
-
-/** 模型尺度下每个完整步态周期对应的地面距离（米），随速度增加而增大。 */
+/**
+ * 模型尺度下每个完整步态周期对应的地面距离（模型米），随速度单调不减且平滑。
+ * 仅用于计算片段播放相位速率（时间拉伸）以匹配支撑脚后移速度，绝不缩放骨骼摆幅。
+ */
 export function strideLengthModelForBodySpeed(bodySpeed: number): number {
-  const freq = gaitCycleFrequencyForBodySpeed(bodySpeed);
-  if (freq <= 0) return 0.85;
-  return Math.max(0.85, bodySpeed / freq);
+  if (!Number.isFinite(bodySpeed) || bodySpeed <= 0.01) return LOCOMOTION_NATIVE_STRIDE.walk;
+  const w = locomotionWeightsForSpeed(bodySpeed * (PHYSICAL_PLAYER_HEIGHT_M / BODY_HEIGHT_M), 1);
+  const moveW = Math.max(1e-6, w.walk + w.jog + w.sprint);
+  const tBlend = smoothstep(1.35, 3.3, bodySpeed);
+  const walkBase = LOCOMOTION_NATIVE_STRIDE.walk;
+  const runBlend = (w.jog * LOCOMOTION_NATIVE_STRIDE.jog + w.sprint * LOCOMOTION_NATIVE_STRIDE.sprint) / moveW;
+  const base = w.idle > 0.5 ? walkBase : (w.walk * walkBase + (w.jog + w.sprint) * runBlend) / moveW;
+  return base * (1 - tBlend) + runBlend * tBlend;
 }
 
-/** 一个完整左右步循环的地面距离（场景米），供距离积分相位使用。 */
+/** 一个完整左右步循环的地面距离（场景物理米），供距离积分相位使用。 */
 export function strideLengthForSpeed(speed: number, tokenScale = 1): number {
   const unitScale = unitScaleForTokenScale(tokenScale);
   return strideLengthModelForBodySpeed(bodySpeedForSpeed(speed, tokenScale)) * unitScale;
 }
 
-/** 髋部前后摆动幅度缩放系数：在保持自然步频的同时让支撑脚后移速度与场地移动速度一致。 */
-export function strideScaleForBodySpeed(bodySpeed: number, nativeCycleLength: number): number {
-  const targetCycle = strideLengthModelForBodySpeed(Math.max(0.2, bodySpeed));
-  const raw = targetCycle / Math.max(0.5, nativeCycleLength);
-  return Math.min(1.35, Math.max(0.22, raw));
+/** 身体尺度下的自然周期频率（完整左右周期 / 秒），由身体速度除以当前周期步长得到，随速度单调平滑增长。 */
+export function gaitCycleFrequencyForBodySpeed(bodySpeed: number): number {
+  if (!Number.isFinite(bodySpeed) || bodySpeed <= 0.01) return 0;
+  return bodySpeed / Math.max(0.5, strideLengthModelForBodySpeed(bodySpeed));
+}
+
+/** 保留兼容签名：纯动捕模式不再缩放髋部摆幅，恒返回 1。 */
+export function strideScaleForBodySpeed(): number {
+  return 1;
 }
 
 /**
  * 以左右触地事件为锚点，把全局相位 g∈[0,1) 单调映射到某片段的本地相位 [0,1)。
- * 分段线性且不交叉，跨步行/慢跑/冲刺混合时左右脚触地同步，且不会在单支撑顺序变化处折叠。
+ * relativeRightTouchdown = 0.5 时等价于 wrap01(g + leftTouchdown)，半周期内斜率恒为 1。
  */
 export function mapGaitPhaseToClip(g01: number, anchor: GaitPhaseAnchor): number {
   const g = wrap01(g01);
@@ -170,7 +177,7 @@ function stanceWindowWeight(phaseSinceTouchdown: number, duration: number): numb
 
 /**
  * 在全局步态相位 g∈[0,1) 与当前速度权重下，左脚和右脚各自的支撑相强度（0–1）。
- * 直接由各片段触地/离地事件区间加权合成：走路包含左右重叠双支撑，跑步呈交替单支撑与腾空相。
+ * 仅作为领域相位分析/测试模型使用，不再用于抬升或缩放骨盆。
  */
 export function footStanceWeightsForPhase(
   g01: number,
@@ -198,8 +205,9 @@ export function footStanceWeightsForPhase(
 }
 
 /**
- * 距离积分步态相位（弧度，2π = 一个完整左右周期）。
- * 只取决于轨迹与时间点，暂停、拖动时间轴或改变播放倍率都不会跳相或空转。
+ * 距离驱动步态相位（弧度，2π = 一个完整左右周期）。
+ * 分段精确积分（段内速度恒定、频率为该速度下的纯动捕周期频率），纯时间函数与查询顺序无关；
+ * 静止段步频为 0 相位不空转，暂停、拖动时间轴或变速回放均不会跳相。
  */
 export function actorStridePhase(actor: TacticActor, time: number, tokenScale = 1): number {
   const waypoints = actor.waypoints;
@@ -215,11 +223,10 @@ export function actorStridePhase(actor: TacticActor, time: number, tokenScale = 
     const endTime = Math.min(to.t, targetTime);
     if (endTime <= from.t) continue;
     const segmentLength = Math.hypot(to.x - from.x, to.y - from.y);
-    if (segmentLength <= 1e-7) continue;
-    const overlapRatio = (endTime - from.t) / (to.t - from.t);
-    const distance = segmentLength * overlapRatio;
     const segmentSpeed = segmentLength / (to.t - from.t);
-    cycles += distance / strideLengthForSpeed(segmentSpeed, tokenScale);
+    if (segmentSpeed <= 1e-6) continue;
+    const freq = gaitCycleFrequencyForBodySpeed(bodySpeedForSpeed(segmentSpeed, tokenScale));
+    cycles += (endTime - from.t) * freq;
   }
   return cycles * TAU;
 }
@@ -234,28 +241,7 @@ export function actorGaitPhase(actor: TacticActor, time: number, tokenScale = 1)
   return (actorStridePhase(actor, time, tokenScale) + offset) % TAU;
 }
 
-/**
- * 平滑航向角：对前后一小段位移向量求方向，拐角处自然过渡；纯函数不依赖帧率。
- */
-export function actorHeadingAt(actor: TacticActor, time: number, fallback = 0): number {
-  const firstTime = actor.waypoints[0]?.t ?? 0;
-  const lastTime = actor.waypoints[actor.waypoints.length - 1]?.t ?? 0;
-  const from = actorPointAt(actor, Math.max(firstTime, time - HEADING_HALF_WINDOW));
-  const to = actorPointAt(actor, Math.min(lastTime, time + HEADING_HALF_WINDOW));
-  if (from && to) {
-    const dx = to.x - from.x;
-    const dz = to.y - from.y;
-    if (dx * dx + dz * dz > 1e-6) return Math.atan2(dx, dz);
-  }
-  for (let index = 0; index < actor.waypoints.length - 1; index += 1) {
-    const a = actor.waypoints[index];
-    const b = actor.waypoints[index + 1];
-    const dx = b.x - a.x;
-    const dz = b.y - a.y;
-    if (dx * dx + dz * dz > 1e-6) return Math.atan2(dx, dz);
-  }
-  return fallback;
-}
+export { actorHeadingAt, actorBodyFacingAt };
 
 export function actorTurnRate(actor: TacticActor, time: number): number {
   const firstTime = actor.waypoints[0]?.t ?? 0;
@@ -265,7 +251,5 @@ export function actorTurnRate(actor: TacticActor, time: number): number {
   if (toTime - fromTime <= 0.02) return 0;
   const fromHeading = actorHeadingAt(actor, fromTime);
   const toHeading = actorHeadingAt(actor, toTime);
-  const moveWeight = 1 - locomotionWeightsForSpeed(actorLocomotionSpeed(actor, time)).idle;
-  if (moveWeight <= 0.01) return 0;
-  return (wrapAngle(toHeading - fromHeading) / (toTime - fromTime)) * moveWeight;
+  return wrapAngle(toHeading - fromHeading) / (toTime - fromTime);
 }

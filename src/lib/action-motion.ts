@@ -1,4 +1,4 @@
-import type { TacticActionCue } from './tactics';
+import type { TacticActionCue, TacticDiveSide } from './tactics';
 
 /**
  * 烘焙动作片段元数据：与 player-athlete.glb 内 clips 一一对应。
@@ -19,10 +19,11 @@ export const ACTION_CLIP_INFO: Record<string, { duration: number; contactU: numb
 
 const DIVE_HEIGHT_NAMES = { high: 'High', mid: 'Mid', low: 'Low' } as const;
 
-export function actionClipNameFor(cue: TacticActionCue): string {
+export function actionClipNameFor(cue: TacticActionCue, sideOverride?: TacticDiveSide): string {
   if (cue.kind === 'slide-tackle') return cue.foot === 'left' ? 'Slide_Left' : 'Slide_Right';
   if (cue.kind === 'header-contest') return 'Header_Jump';
-  const side = cue.side === 'right' ? 'Right' : 'Left';
+  const effectiveSide = sideOverride ?? cue.side;
+  const side = effectiveSide === 'right' ? 'Right' : 'Left';
   const level = DIVE_HEIGHT_NAMES[cue.heightLevel ?? 'mid'];
   return `Dive_${side}_${level}`;
 }
@@ -77,13 +78,14 @@ export function actionPlaybackForParticipant(
   cue: TacticActionCue,
   participantId: string,
   time: number,
+  diveSideOverride?: TacticDiveSide,
 ): ActionPlaybackSample | null {
   if (!isCueParticipant(cue, participantId)) return null;
   const touchId = cue.headerTouchId || cue.actorId;
   const isHeaderToucher = cue.kind !== 'header-contest' || participantId === touchId;
   // 指定触球者用 Header_Jump（背弓后前屈鞭打），非指定争顶搭档用独立的 Header_Contest_Alt（护架防守、反向髋肩），
   // 不再只是同一根骨骼片段的镜像时间平移，杜绝两人像同步开合跳。
-  const clipName = cue.kind === 'header-contest' && !isHeaderToucher ? 'Header_Contest_Alt' : actionClipNameFor(cue);
+  const clipName = cue.kind === 'header-contest' && !isHeaderToucher ? 'Header_Contest_Alt' : actionClipNameFor(cue, diveSideOverride);
   const info = ACTION_CLIP_INFO[clipName];
   if (!info) return null;
   const span = cue.endTime - cue.startTime;

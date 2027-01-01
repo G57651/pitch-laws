@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { BALL_GROUND_Y, ballRollStateAt } from './ball-motion';
 import { updatePlayerAnimations, createPlayerModel, type PlayerAnimator, type PlayerTemplate } from './player-model';
-import { actorHeadingAt } from './player-motion';
 import {
   TACTIC_PITCHES,
+  actorBodyFacingAt,
   actorPointAt,
   actionCueKindLabel,
   type TacticActionCue,
@@ -12,7 +12,7 @@ import {
 } from './tactics';
 
 /** 与 TacticsCanvas 中球员根节点的草坪基准高度一致。 */
-export const PLAYER_GROUP_BASE_Y = 0.09;
+export const PLAYER_GROUP_BASE_Y = 0.015;
 /** 接触错位 UI 预警阈值（真实物理米）：球面距触球区表面间隙超过该值提示对位偏移。 */
 export const CONTACT_WARN_SURFACE_GAP_M = 0.4;
 /** 球体包裹触球部位的嵌入深度提示上限（物理米）。 */
@@ -80,12 +80,12 @@ function segmentFallbackHeading(actor: TacticActor, time: number): number {
   return 0;
 }
 
-/** 按画布完全相同的方式摆放球员外层 group（根位置 PLAYER_Y=0.09，航向 actorHeadingAt），不碰动画骨骼。 */
+/** 按画布完全相同的方式摆放球员外层 group（根位置贴草 PLAYER_Y=0.015，身体朝向 actorBodyFacingAt 显式 facing 优先，否则移动航向），不碰动画骨骼。 */
 export function placePlayerGroupAtTime(group: THREE.Group, actor: TacticActor, time: number): void {
   const point = actorPointAt(actor, time);
   if (!point) return;
   group.position.set(point.x, PLAYER_GROUP_BASE_Y, point.y);
-  group.rotation.set(0, actorHeadingAt(actor, time, segmentFallbackHeading(actor, time)), 0);
+  group.rotation.set(0, actorBodyFacingAt(actor, time, segmentFallbackHeading(actor, time)), 0);
   group.updateMatrixWorld(true);
 }
 

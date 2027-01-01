@@ -3,20 +3,14 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import {
   LOCOMOTION_ANCHORS,
-  LOCOMOTION_NATIVE_STRIDE,
   actorGaitPhase,
   actorLocomotionSpeed,
   actorMotionSpeed,
-  actorTurnRate,
-  bodySpeedForSpeed,
   PHYSICAL_PLAYER_HEIGHT_M,
-  footStanceWeightsForPhase,
   locomotionWeightsForSpeed,
   mapGaitPhaseToClip,
-  strideScaleForBodySpeed,
-  type LocomotionWeights,
 } from './player-motion';
-import { tacticTeamColor, type TacticActionCue, type TacticActor } from './tactics';
+import { resolveDiveDirection, tacticTeamColor, type TacticActionCue, type TacticActor } from './tactics';
 import {
   ACTION_CLIP_INFO,
   actionPlaybackForParticipant,
@@ -25,8 +19,6 @@ import {
 
 export const PLAYER_MODEL_URL = '/models/players/player-athlete.glb';
 
-type BaseKitPiece = 'shirt' | 'shorts' | 'socks' | 'boots';
-type KitPiece = BaseKitPiece | 'gloves' | 'collar';
 type LocomotionKind = 'idle' | 'walk' | 'jog' | 'sprint';
 
 interface TrackData {
@@ -50,10 +42,22 @@ interface BoneTrackSlot {
   tracks: (TrackData | undefined)[];
 }
 
+export interface PlayerKitPalette {
+  shirt: string;
+  shorts: string;
+  socks: string;
+  boots: string;
+  /** 非守门员为空字符串，表示手部与皮肤同色。 */
+  gloves: string;
+  skin: string;
+}
+
 export interface PlayerTemplate {
   scene: THREE.Group;
   body: THREE.SkinnedMesh;
-  clothing: Record<KitPiece, THREE.BufferGeometry | null>;
+  /** 每个身体顶点唯一归属的外观区域（单网格顶点色方案，从几何上杜绝双层叠色与穿模）；可惰性计算。 */
+  kitZones?: Uint8Array;
+  baseVertexColors?: Float32Array;
   animations: THREE.AnimationClip[];
 }
 
@@ -95,8 +99,6 @@ export const GOALKEEPER_KIT = {
 } as const;
 
 const BODY_HEIGHT = 1.79;
-const WORLD_X = new THREE.Vector3(1, 0, 0);
-const WORLD_Z = new THREE.Vector3(0, 0, 1);
 
 const LOCOMOTION_CLIP_NAMES: Record<LocomotionKind, string> = {
   idle: 'Idle_Loop',
@@ -129,71 +131,82 @@ function findSkinnedBody(scene: THREE.Object3D): THREE.SkinnedMesh | null {
   return fallback;
 }
 
-function cloneGeometryAttribute(attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) {
-  const source = attribute as THREE.BufferAttribute & {
-    data?: { array: ArrayLike<number> & { constructor: new (length: number) => ArrayLike<number> } };
-  };
-  const ArrayType =
-    source.data?.array?.constructor ??
-    (attribute.array as unknown as {
-      constructor: new (length: number) => ArrayLike<number>;
-    }).constructor;
-  const values = new ArrayType(attribute.count * attribute.itemSize) as Float32Array;
-  for (let index = 0; index < attribute.count; index += 1) {
-    const offset = index * attribute.itemSize;
-    values[offset] = attribute.getX(index);
-    if (attribute.itemSize > 1) values[offset + 1] = attribute.getY(index);
-    if (attribute.itemSize > 2) values[offset + 2] = attribute.getZ(index);
-    if (attribute.itemSize > 3) values[offset + 3] = attribute.getW(index);
-  }
-  return new THREE.BufferAttribute(values, attribute.itemSize, attribute.normalized);
+const ZONE_SKIN = 0;
+const ZONE_SHIRT = 1;
+const ZONE_SHORTS = 2;
+const ZONE_SOCKS = 3;
+const ZONE_BOOTS = 4;
+const ZONE_GLOVES = 5;
+
+function classifyBoneGroup(boneName: string): 'hand' | 'foot' | 'calf' | 'thigh' | 'neckHead' | 'clav' | 'upperarm' | 'lowerarm' | 'torso' | null {
+  if (/^(hand_|index_|middle_|ring_|pinky_|thumb_)/.test(boneName)) return 'hand';
+  if (/^(foot_|ball_)/.test(boneName)) return 'foot';
+  if (boneName.startsWith('calf_')) return 'calf';
+  if (boneName.startsWith('thigh_')) return 'thigh';
+  if (boneName.startsWith('neck_') || boneName === 'Head') return 'neckHead';
+  if (boneName.startsWith('clavicle_')) return 'clav';
+  if (boneName.startsWith('upperarm_')) return 'upperarm';
+  if (boneName.startsWith('lowerarm_')) return 'lowerarm';
+  if (boneName === 'pelvis' || boneName.startsWith('spine_')) return 'torso';
+  return null;
 }
 
-function extractClothingGeometry(
-  body: THREE.SkinnedMesh,
-  predicate: (x: number, y: number, z: number) => boolean,
-  inflate: number,
-): THREE.BufferGeometry | null {
-  const geometry = body.geometry;
-  const position = geometry.getAttribute('position');
-  const normal = geometry.getAttribute('normal');
-  const index = geometry.getIndex();
-  if (!position || !normal) return null;
-  const sourceIndices = index
-    ? Array.from(index.array)
-    : Array.from({ length: position.count }, (_, value) => value);
-  const selected: number[] = [];
-  for (let cursor = 0; cursor < sourceIndices.length; cursor += 3) {
-    const a = sourceIndices[cursor];
-    const b = sourceIndices[cursor + 1];
-    const c = sourceIndices[cursor + 2];
-    const selectedTriangle =
-      predicate(position.getX(a), position.getY(a), position.getZ(a)) ||
-      predicate(position.getX(b), position.getY(b), position.getZ(b)) ||
-      predicate(position.getX(c), position.getY(c), position.getZ(c));
-    if (selectedTriangle) selected.push(a, b, c);
-  }
-  if (selected.length === 0) return null;
+/**
+ * 基于骨骼蒙皮权重与静止解剖坐标为每个身体顶点计算唯一球衣区域。
+ * 顶点只被着色一次，不生成任何膨胀外层壳或领口拼片，因此弯腰、屈膝、摆臂、侧扑都不会出现双层叠色或皮肤戳破衣片。
+ */
+function computeBodyKitZones(
+  geometry: THREE.BufferGeometry,
+  boneNames: string[],
+  _bindLocalByBone: Map<string, THREE.Vector3>,
+): Uint8Array {
+  const pos = geometry.getAttribute('position');
+  const si = geometry.getAttribute('skinIndex');
+  const sw = geometry.getAttribute('skinWeight');
+  const count = pos.count;
+  const zones = new Uint8Array(count);
+  const keys = ['hand', 'foot', 'calf', 'thigh', 'neckHead', 'clav', 'upperarm', 'lowerarm', 'torso'] as const;
+  const w = new Float64Array(keys.length);
 
-  const next = new THREE.BufferGeometry();
-  for (const [name, attribute] of Object.entries(geometry.attributes)) {
-    if (name === 'position') {
-      const values = new Float32Array(position.count * 3);
-      for (let vertex = 0; vertex < position.count; vertex += 1) {
-        values[vertex * 3] = position.getX(vertex) + normal.getX(vertex) * inflate;
-        values[vertex * 3 + 1] = position.getY(vertex) + normal.getY(vertex) * inflate;
-        values[vertex * 3 + 2] = position.getZ(vertex) + normal.getZ(vertex) * inflate;
-      }
-      next.setAttribute(name, new THREE.BufferAttribute(values, 3));
-    } else {
-      next.setAttribute(name, cloneGeometryAttribute(attribute));
+  for (let i = 0; i < count; i += 1) {
+    w.fill(0);
+    for (let k = 0; k < 4; k += 1) {
+      const weight = k === 0 ? sw.getX(i) : k === 1 ? sw.getY(i) : k === 2 ? sw.getZ(i) : sw.getW(i);
+      if (weight <= 1e-5) continue;
+      const bn = boneNames[k === 0 ? si.getX(i) : k === 1 ? si.getY(i) : k === 2 ? si.getZ(i) : si.getW(i)] ?? '';
+      const group = classifyBoneGroup(bn);
+      if (group) w[keys.indexOf(group)] += weight;
     }
+    const [, footW, calfW, thighW, , , uaW, laW] = w;
+    const x = pos.getX(i), y = pos.getY(i);
+    const ax = Math.abs(x);
+
+    // 以下切点全部落在身体顶点环之间的空隙正中，保证水平环线干净连续：
+    // 1. 头颅、颈部全部纯肤色（颈线起点 1.516，肩顶结束 1.508，切点 1.512）。
+    if (y >= 1.512) { zones[i] = ZONE_SKIN; continue; }
+    // 2. 手腕与整只手：腕口环间空隙 0.652–0.706，取切点 0.679（手套色或肤色唯一归属）。
+    if (y > 1.2 && ax >= 0.679) { zones[i] = ZONE_GLOVES; continue; }
+    // 3. 上臂固定短袖袖口：袖环切点 0.365（0.345–0.384 空隙正中），肘与下臂为肤色。
+    if (ax > 0.15 && y > 1.24 && (uaW + laW) > 0.28) {
+      zones[i] = ax <= 0.365 ? ZONE_SHIRT : ZONE_SKIN;
+      continue;
+    }
+    // 4. 下腿球鞋（切点 0.099 在 0.090 与 0.108 环间空隙）。
+    if (y < 0.099 || footW > 0.5) { zones[i] = ZONE_BOOTS; continue; }
+    // 5. 球袜（切点 0.34 在 0.324 与 0.357 环间空隙）。
+    if (y < 0.34 && (calfW > 0.2 || ax < 0.22)) { zones[i] = ZONE_SOCKS; continue; }
+    // 6. 裸露大腿/膝盖肤色段（切点 0.622 在 0.570 与 0.674 环间空隙，以上归短裤）。
+    if (y < 0.622 && (thighW + calfW > 0.2 || ax < 0.23)) { zones[i] = ZONE_SKIN; continue; }
+    // 7. 短裤段（切点 0.975 在 0.970 与 0.980 环间空隙；裤腰以下为短裤，包含裤脚环 0.679）。
+    if (y < 0.975 && (thighW > 0.15 || ax < 0.23)) { zones[i] = ZONE_SHORTS; continue; }
+    // 8. 其余躯干与肩胸全部为球衣色。
+    zones[i] = ZONE_SHIRT;
   }
-  next.setIndex(selected);
-  next.computeBoundingBox();
-  next.computeBoundingSphere();
-  return next;
+  return zones;
 }
+
+const SKIN_TINTS = ['#ffffff', '#f1d0b8', '#c18f6d', '#9d7052'] as const;
+const HAIR_TINTS = ['#ffffff', '#a38a72', '#5c493b', '#2a211b'] as const;
 
 export async function loadPlayerTemplate(url = PLAYER_MODEL_URL): Promise<PlayerTemplate> {
   const gltf = await new GLTFLoader().loadAsync(url);
@@ -211,49 +224,123 @@ export async function loadPlayerTemplate(url = PLAYER_MODEL_URL): Promise<Player
     mesh.receiveShadow = true;
   });
 
-  const torsoShirt = (x: number, y: number) => Math.abs(x) < 0.215 && y > 0.98 && y < 1.59;
-  const clothing: PlayerTemplate['clothing'] = {
-    shirt: extractClothingGeometry(
-      body,
-      (x, y) => {
-        const absX = Math.abs(x);
-        // 所有球员统一使用这一固定球衣版型与袖长，守门员仅更换配色与手套。
-        const shortSleeve = absX >= 0.18 && absX < 0.52 && y > 1.24 && y < 1.56;
-        return torsoShirt(x, y) || shortSleeve;
-      },
-      0.008,
-    ),
-    shorts: extractClothingGeometry(
-      body,
-      (x, y) => Math.abs(x) < 0.24 && y > 0.72 && y < 1.08,
-      0.008,
-    ),
-    socks: extractClothingGeometry(
-      body,
-      (x, y) => Math.abs(x) < 0.21 && y > 0.05 && y < 0.47,
-      0.006,
-    ),
-    boots: extractClothingGeometry(
-      body,
-      (x, y) => Math.abs(x) < 0.22 && y < 0.095,
-      0.01,
-    ),
-    gloves: extractClothingGeometry(
-      body,
-      (x, y, z) => Math.abs(x) >= 0.724 && Math.abs(x) <= 0.945 && y > 1.3 && y < 1.495 && Math.abs(z) < 0.14,
-      0.013,
-    ),
-    collar: extractClothingGeometry(
-      body,
-      (x, y) => Math.abs(x) < 0.135 && y > 1.534 && y < 1.574,
-      0.01,
-    ),
-  };
-  for (const geometry of Object.values(clothing)) {
-    if (geometry) geometry.userData.shared = true;
+  const boneNames = body.skeleton.bones.map((b) => b.name);
+  const bindLocalByBone = new Map<string, THREE.Vector3>();
+  body.updateMatrixWorld(true);
+  for (const bone of body.skeleton.bones) {
+    const worldP = bone.getWorldPosition(new THREE.Vector3());
+    bindLocalByBone.set(bone.name, body.worldToLocal(worldP));
+  }
+  const kitZones = computeBodyKitZones(body.geometry, boneNames, bindLocalByBone);
+  const colorAttr = body.geometry.getAttribute('color');
+  const vCount0 = body.geometry.getAttribute('position').count;
+  const baseVertexColors = new Float32Array(vCount0 * 3);
+  for (let i = 0; i < vCount0; i += 1) {
+    baseVertexColors[i * 3] = colorAttr ? colorAttr.getX(i) : 1;
+    baseVertexColors[i * 3 + 1] = colorAttr ? colorAttr.getY(i) : 1;
+    baseVertexColors[i * 3 + 2] = colorAttr ? colorAttr.getZ(i) : 1;
   }
 
-  return { scene, body, clothing, animations: gltf.animations };
+  return { scene, body, kitZones, baseVertexColors, animations: gltf.animations };
+}
+
+const KIT_GEOMETRY_CACHE = new WeakMap<PlayerTemplate, Map<string, THREE.BufferGeometry>>();
+const LAZY_KIT_DATA_CACHE = new WeakMap<PlayerTemplate, { kitZones: Uint8Array; baseVertexColors: Float32Array }>();
+
+function ensureKitZoneData(template: PlayerTemplate): { kitZones: Uint8Array; baseVertexColors: Float32Array } {
+  if (template.kitZones && template.baseVertexColors) {
+    return { kitZones: template.kitZones, baseVertexColors: template.baseVertexColors };
+  }
+  const cached = LAZY_KIT_DATA_CACHE.get(template);
+  if (cached) return cached;
+  const body = template.body ?? findSkinnedBody(template.scene)!;
+  body.skeleton.pose();
+  body.updateMatrixWorld(true);
+  const parentObj = body.parent ?? template.scene;
+  parentObj.updateMatrixWorld(true);
+  const invParent = parentObj.matrixWorld.clone().invert();
+  const bindLocalByBone = new Map<string, THREE.Vector3>();
+  const boneNames = body.skeleton.bones.map((b) => b.name);
+  for (const bone of body.skeleton.bones) {
+    const worldP = bone.getWorldPosition(new THREE.Vector3()).applyMatrix4(invParent);
+    bindLocalByBone.set(bone.name, body.worldToLocal(worldP));
+  }
+  const kitZones = computeBodyKitZones(body.geometry, boneNames, bindLocalByBone);
+  const colorAttr = body.geometry.getAttribute('color');
+  const vCount = body.geometry.getAttribute('position').count;
+  const baseVertexColors = colorAttr ? new Float32Array(vCount * 3) : new Float32Array(vCount * 3).fill(1);
+  if (colorAttr) {
+    for (let i = 0; i < vCount; i += 1) {
+      baseVertexColors[i * 3] = colorAttr.getX(i);
+      baseVertexColors[i * 3 + 1] = colorAttr.getY(i);
+      baseVertexColors[i * 3 + 2] = colorAttr.getZ(i);
+    }
+  }
+  const result = { kitZones, baseVertexColors };
+  LAZY_KIT_DATA_CACHE.set(template, result);
+  return result;
+}
+
+/** 生成（并缓存）某套配色的单表面球衣几何：所有非颜色属性与原身体蒙皮共享，只有颜色缓冲独立。 */
+function kitGeometryForPalette(template: PlayerTemplate, palette: PlayerKitPalette): THREE.BufferGeometry {
+  let cache = KIT_GEOMETRY_CACHE.get(template);
+  if (!cache) {
+    cache = new Map();
+    KIT_GEOMETRY_CACHE.set(template, cache);
+  }
+  const key = `${palette.shirt}|${palette.shorts}|${palette.socks}|${palette.boots}|${palette.gloves}|${palette.skin}`;
+  const cached = cache.get(key);
+  if (cached) return cached;
+
+  const srcBody = template.body ?? findSkinnedBody(template.scene)!;
+  const src = srcBody.geometry;
+  const { kitZones, baseVertexColors } = ensureKitZoneData(template);
+  const geo = new THREE.BufferGeometry();
+  for (const name of ['position', 'normal', 'uv', 'skinIndex', 'skinWeight']) {
+    const attr = src.getAttribute(name);
+    if (attr) geo.setAttribute(name, attr);
+  }
+  const index = src.getIndex();
+  if (index) geo.setIndex(index);
+
+  const count = kitZones.length;
+  const colors = new Float32Array(count * 3);
+  const cShirt = new THREE.Color(palette.shirt);
+  const cShorts = new THREE.Color(palette.shorts);
+  const cSocks = new THREE.Color(palette.socks);
+  const cBoots = new THREE.Color(palette.boots);
+  const cGloves = palette.gloves ? new THREE.Color(palette.gloves) : null;
+    // 皮肤固定自然暖肤色（底模 COLOR_0 在皮肤区为纯白 1,1,1，直接乘阳光会惨白）
+  const cSkin = new THREE.Color('#C88E6A');
+  const base = baseVertexColors;
+  const hasBase = base.length >= count * 3;
+
+  for (let i = 0; i < count; i += 1) {
+    const z = kitZones[i];
+    let r = cSkin.r, g = cSkin.g, b = cSkin.b;
+    if (z === ZONE_SHIRT) { r = cShirt.r; g = cShirt.g; b = cShirt.b; }
+    else if (z === ZONE_SHORTS) { r = cShorts.r; g = cShorts.g; b = cShorts.b; }
+    else if (z === ZONE_SOCKS) { r = cSocks.r; g = cSocks.g; b = cSocks.b; }
+    else if (z === ZONE_BOOTS) { r = cBoots.r; g = cBoots.g; b = cBoots.b; }
+    else if (z === ZONE_GLOVES && cGloves) { r = cGloves.r; g = cGloves.g; b = cGloves.b; }
+    if (z === ZONE_SKIN || (z === ZONE_GLOVES && !cGloves)) {
+      // 保留原底模细微明暗/唇色信息，仅叠加肤色 tint。
+      const mr = hasBase ? base[i * 3] : 1;
+      const mg = hasBase ? base[i * 3 + 1] : 1;
+      const mb = hasBase ? base[i * 3 + 2] : 1;
+      r *= mr; g *= mg; b *= mb;
+    }
+    colors[i * 3] = r;
+    colors[i * 3 + 1] = g;
+    colors[i * 3 + 2] = b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  if (src.boundingBox) geo.boundingBox = src.boundingBox.clone();
+  if (src.boundingSphere) geo.boundingSphere = src.boundingSphere.clone();
+  geo.userData.shared = true;
+  geo.userData.kitKey = key;
+  cache.set(key, geo);
+  return geo;
 }
 
 function hashSeed(value: string): number {
@@ -528,24 +615,6 @@ function createPlayerAnimator(
   };
 }
 
-function createKitMesh(
-  source: THREE.BufferGeometry | null,
-  material: THREE.MeshStandardMaterial,
-  name: string,
-  body: THREE.SkinnedMesh,
-  parent: THREE.Object3D,
-): void {
-  if (!source) return;
-  const cloth = new THREE.SkinnedMesh(source, material);
-  cloth.name = name;
-  cloth.frustumCulled = false;
-  cloth.castShadow = true;
-  cloth.receiveShadow = true;
-  cloth.bind(body.skeleton, body.bindMatrix);
-  cloth.bindMatrixInverse.copy(body.bindMatrixInverse);
-  parent.add(cloth);
-}
-
 export function createPlayerModel(
   actor: TacticActor,
   scale: number,
@@ -555,8 +624,8 @@ export function createPlayerModel(
   const visual = cloneSkeleton(template.scene) as THREE.Group;
   const isGoalkeeper = actor.kind === 'player' && actor.isGoalkeeper === true;
   const seed = hashSeed(`${actor.id}:${actor.number}`);
-  const skinTints = ['#ffffff', '#f1d0b8', '#c18f6d', '#9d7052'];
-  const hairTints = ['#ffffff', '#a38a72', '#5c493b', '#2a211b'];
+  const skinTintHex = SKIN_TINTS[seed % SKIN_TINTS.length];
+  const hairTints = HAIR_TINTS;
   const heightScale = [0.97, 1, 1.03][seed % 3];
   void scale; // 视觉身高固定为真实人体身高（物理米），不再乘 tokenScale。
   const targetHeight = PHYSICAL_PLAYER_HEIGHT_M * heightScale;
@@ -578,7 +647,17 @@ export function createPlayerModel(
       const standard = clone as THREE.MeshStandardMaterial;
       if (standard.color) {
         if (mesh.name.includes('M_Human_Body') || mesh.name.includes('Human_Male_Body')) {
-          standard.color.multiply(new THREE.Color(skinTints[seed % skinTints.length]));
+          // 肤色与全部球衣配色统一写入顶点色缓冲，材质本色保持纯白避免二次相乘变暗。
+          standard.color.set('#ffffff');
+          standard.vertexColors = true;
+          // 移除原底模皮肤贴图（胸腹 UV 画的是肤色，会把黄色球衣顶点色调成肉色），
+          // 统一由干净的顶点色表现球衣、短裤、球袜、球靴、手套与肤色；眼/眉为独立网格不受影响。
+          if (standard.map) {
+            standard.map = null;
+            standard.needsUpdate = true;
+          }
+          standard.roughness = 0.76;
+          standard.metalness = 0;
         } else if (mesh.name.toLowerCase().includes('hair')) {
           standard.color.multiply(new THREE.Color(hairTints[(seed >> 2) % hairTints.length]));
         }
@@ -593,36 +672,21 @@ export function createPlayerModel(
     return { root, animator: createPlayerAnimator(root, visual, template.animations, scale) };
   }
 
+  // 单表面顶点色球衣：身体蒙皮网格本身就是球衣/短裤/球袜/球靴/手套/肤色，绝不叠加第二层 Kit 壳或领口拼片。
   const teamColor = tacticTeamColor(actor.team);
-  const shirtColor = isGoalkeeper ? GOALKEEPER_KIT.shirt : teamColor;
-  const kitMaterials: Record<BaseKitPiece | 'gloves', THREE.MeshStandardMaterial> = {
-    shirt: new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.68, metalness: 0.01 }),
-    shorts: new THREE.MeshStandardMaterial({
-      color: isGoalkeeper ? GOALKEEPER_KIT.shorts : '#17251f',
-      roughness: 0.78,
-    }),
-    socks: new THREE.MeshStandardMaterial({
-      color: isGoalkeeper ? GOALKEEPER_KIT.socks : teamColor,
-      roughness: 0.8,
-    }),
-    boots: new THREE.MeshStandardMaterial({ color: '#0a131a', roughness: 0.42, metalness: 0.06 }),
-    gloves: new THREE.MeshStandardMaterial({ color: GOALKEEPER_KIT.gloves, roughness: 0.56, metalness: 0.02 }),
+  const kitPalette: PlayerKitPalette = {
+    shirt: isGoalkeeper ? GOALKEEPER_KIT.shirt : teamColor,
+    shorts: isGoalkeeper ? GOALKEEPER_KIT.shorts : '#17251f',
+    socks: isGoalkeeper ? GOALKEEPER_KIT.socks : teamColor,
+    boots: '#0a131a',
+    gloves: isGoalkeeper ? GOALKEEPER_KIT.gloves : '',
+    skin: skinTintHex,
   };
-  const parent = resolvedBody.parent ?? visual;
-  const kitSources: Record<BaseKitPiece, THREE.BufferGeometry | null> = {
-    shirt: template.clothing.shirt,
-    shorts: template.clothing.shorts,
-    socks: template.clothing.socks,
-    boots: template.clothing.boots,
-  };
-  for (const piece of ['shirt', 'shorts', 'socks', 'boots'] as const) {
-    createKitMesh(kitSources[piece], kitMaterials[piece], `Kit_${piece}`, resolvedBody, parent);
-  }
-  if (isGoalkeeper) {
-    createKitMesh(template.clothing.gloves, kitMaterials.gloves, 'Kit_gloves', resolvedBody, parent);
-    const collarMaterial = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.65 });
-    createKitMesh(template.clothing.collar, collarMaterial, 'Kit_collar', resolvedBody, parent);
-  }
+  resolvedBody.geometry = kitGeometryForPalette(template, kitPalette);
+  resolvedBody.name = 'Player_SingleSurface_Body';
+  resolvedBody.userData.kitPart = 'body-kit';
+  root.userData.kitPalette = { ...kitPalette };
+  root.userData.singleSurfaceKit = true;
 
   root.add(visual);
   root.updateMatrixWorld(true);
@@ -630,110 +694,6 @@ export function createPlayerModel(
   return { root, animator: createPlayerAnimator(root, visual, template.animations, scale) };
 }
 
-const Q_MODEL_A = new THREE.Quaternion();
-const Q_MODEL_B = new THREE.Quaternion();
-const Q_PARENT = new THREE.Quaternion();
-const Q_CORR = new THREE.Quaternion();
-const Q_TARGET = new THREE.Quaternion();
-const Q_FOOT_SAVED = new THREE.Quaternion();
-const P_PELVIS_TMP = new THREE.Vector3();
-const V_FOOT = new THREE.Vector3();
-const V_FOOT_R = new THREE.Vector3();
-const V_HIP = new THREE.Vector3();
-const V_KNEE = new THREE.Vector3();
-
-function applyStrideAndTurnAdjustments(
-  animator: PlayerAnimator,
-  speed: number,
-  weights: LocomotionWeights,
-  moveWeight: number,
-  turnRate: number,
-  uGlobal: number,
-): void {
-  const { visual, bones } = animator;
-  const bodySpeed = bodySpeedForSpeed(speed, animator.tokenScale);
-  // Stride scale per active clip blended smoothly by locomotion weights.
-  const movingSum = Math.max(1e-5, weights.walk + weights.jog + weights.sprint);
-  const kWalk = strideScaleForBodySpeed(bodySpeed, LOCOMOTION_NATIVE_STRIDE.walk);
-  const kJog = strideScaleForBodySpeed(bodySpeed, LOCOMOTION_NATIVE_STRIDE.jog);
-  const kSprint = strideScaleForBodySpeed(bodySpeed, LOCOMOTION_NATIVE_STRIDE.sprint);
-  const kBlend = (weights.walk * kWalk + weights.jog * kJog + weights.sprint * kSprint) / movingSum;
-
-  visual.updateMatrixWorld(true);
-
-  // Horizontal swing amplitude scale is uniform across the whole cycle (smooth in speed only),
-  // so stance foot velocity is never jerked by height-threshold transitions and mocap knee timing stays intact.
-  const scaleFactor = 1 + (kBlend - 1) * moveWeight;
-  const footL = bones.get('foot_l');
-  const footR = bones.get('foot_r');
-  const stanceWeights = footStanceWeightsForPhase(uGlobal, weights);
-
-  for (const side of ['l', 'r'] as const) {
-    const thigh = bones.get(`thigh_${side}`);
-    const calf = bones.get(`calf_${side}`);
-    const foot = bones.get(`foot_${side}`);
-    if (!thigh || !calf || !foot) continue;
-
-    modelQuaternionRelative(visual, foot, Q_FOOT_SAVED);
-    modelPositionRelative(visual, thigh, V_HIP);
-    modelPositionRelative(visual, calf, V_KNEE);
-    const dz = V_KNEE.z - V_HIP.z;
-    const dy = V_KNEE.y - V_HIP.y;
-    const hipPitchAngle = Math.atan2(dz, -dy);
-    // Rotating a downward leg around +X by positive angle moves its foot toward -Z (backward).
-    const deltaAngle = -(scaleFactor - 1) * hipPitchAngle;
-
-    if (Math.abs(deltaAngle) > 1e-5) {
-      modelQuaternionRelative(visual, thigh, Q_MODEL_A);
-      Q_CORR.setFromAxisAngle(WORLD_X, deltaAngle);
-      Q_TARGET.copy(Q_CORR).multiply(Q_MODEL_A).normalize();
-      modelQuaternionRelative(visual, thigh.parent ?? visual, Q_PARENT);
-      thigh.quaternion.copy(Q_PARENT.invert()).multiply(Q_TARGET).normalize();
-
-      // Calf keeps mocap knee flexion; foot restores mocap ground-relative pitch (heel/toe roll).
-      modelQuaternionRelative(visual, calf, Q_MODEL_B);
-      foot.quaternion.copy(Q_MODEL_B.invert()).multiply(Q_FOOT_SAVED).normalize();
-    }
-  }
-
-  // Gentle lean into turns from smoothed turn rate (pure function of timeline time).
-  const spine = bones.get('spine_01');
-  if (spine) {
-    const bank = Math.max(-0.1, Math.min(0.1, -turnRate * 0.06));
-    if (Math.abs(bank) > 1e-5) {
-      modelQuaternionRelative(visual, spine, Q_MODEL_A);
-      Q_CORR.setFromAxisAngle(WORLD_Z, bank);
-      Q_TARGET.copy(Q_CORR).multiply(Q_MODEL_A).normalize();
-      modelQuaternionRelative(visual, spine.parent ?? visual, Q_PARENT);
-      spine.quaternion.copy(Q_PARENT.invert()).multiply(Q_TARGET).normalize();
-    }
-  }
-
-  // Tame exaggerated cartoon hip bob around its rest height so the head stays composed (no bouncy stage-run).
-  const pelvis = bones.get('pelvis');
-  if (pelvis) {
-    const bounceScale = 1 - 0.55 * moveWeight;
-    P_PELVIS_TMP.copy(pelvis.position).sub(animator.pelvisRestLocal);
-    const verticalOffset = P_PELVIS_TMP.dot(animator.pelvisUpLocal);
-    pelvis.position.addScaledVector(animator.pelvisUpLocal, verticalOffset * (bounceScale - 1));
-  }
-
-  // Gently plant the stance foot at ground ankle height (~0.064m model) after hip amplitude scaling.
-  if (pelvis && footL && footR) {
-    visual.updateMatrixWorld(true);
-    const flY = modelPositionRelative(visual, footL, V_FOOT).y;
-    const frY = modelPositionRelative(visual, footR, V_FOOT_R).y;
-    const stanceSum = stanceWeights.left + stanceWeights.right;
-    if (stanceSum > 1e-4) {
-      const targetAnkleY = 0.064;
-      const weightedError = ((flY - targetAnkleY) * stanceWeights.left + (frY - targetAnkleY) * stanceWeights.right) / stanceSum;
-      let dy = Math.max(-0.08, Math.min(0.08, -weightedError * moveWeight));
-      // Never push either ankle below its ground rest clearance (~0.058m model) when support weight is active.
-      dy = Math.max(dy, (0.058 - Math.min(flY, frY)) * moveWeight);
-      pelvis.position.addScaledVector(animator.pelvisUpLocal, dy / animator.pelvisUpModelVertical);
-    }
-  }
-}
 
 const ACTION_Q_SCRATCH: THREE.Quaternion[] = [];
 const ACTION_POS_SCRATCH = new THREE.Vector3();
@@ -744,13 +704,15 @@ const FLOOR_Q_TMP = new THREE.Quaternion();
 const FLOOR_UP_LOCAL = new THREE.Vector3();
 
 
-function applyActionCueLayer(animator: PlayerAnimator, cues: TacticActionCue[] | undefined, actorId: string, time: number): void {
+function applyActionCueLayer(animator: PlayerAnimator, actor: TacticActor, cues: TacticActionCue[] | undefined, time: number): void {
+  animator.visual.rotation.y = 0;
   if (!cues || cues.length === 0 || !animator.actionBones.length || !animator.actionClips) {
     animator.lastActionInfo = null;
     return;
   }
-  const cue = resolveActiveCueForPlayer(cues, actorId, time);
-  const playback = cue ? actionPlaybackForParticipant(cue, actorId, time) : null;
+  const cue = resolveActiveCueForPlayer(cues, actor.id, time);
+  const diveDir = cue && cue.kind === 'goalkeeper-dive' ? resolveDiveDirection(actor, cue) : null;
+  const playback = cue ? actionPlaybackForParticipant(cue, actor.id, time, diveDir?.side) : null;
   if (!cue || !playback || playback.weight <= 1e-5) {
     animator.lastActionInfo = null;
     return;
@@ -779,6 +741,10 @@ function applyActionCueLayer(animator: PlayerAnimator, cues: TacticActionCue[] |
   if (pelvis && actionClip.pelvisPosition) {
     samplePositionTrack(actionClip.pelvisPosition, actionClip.duration, playback.clipTime, ACTION_POS_SCRATCH);
     pelvis.position.lerp(ACTION_POS_SCRATCH, playback.weight);
+  }
+  if (diveDir) {
+    // 扑救目标世界向量对齐：按动作权重 w 平滑偏转模型本体（不动外层根节点轨迹），接触时刻 w=1 时手套精准指向目标方向。
+    animator.visual.rotation.y = diveDir.yawOffsetRad * w;
   }
   // Blended-pose grass floor protection: keep ankles/toes above rest ground clearance.
   if (pelvis && pelvis.parent && animator.floorBones.length > 0) {
@@ -821,7 +787,6 @@ export function updatePlayerAnimations(
     const tokenScale = animator.tokenScale;
     const motionSpeed = actorMotionSpeed(actor, time);
     const blendSpeed = actorLocomotionSpeed(actor, time);
-    const turnRate = actorTurnRate(actor, time);
     const weights = locomotionWeightsForSpeed(blendSpeed, tokenScale);
     const moveWeight = 1 - weights.idle;
     const phase = actorGaitPhase(actor, time, tokenScale);
@@ -847,12 +812,11 @@ export function updatePlayerAnimations(
       const pelvis = animator.bones.get('pelvis');
       if (pelvis) blendTrackSamples(wList, sampleTimes, durations, animator.pelvisPosTracks, true, undefined, pelvis.position);
 
-      if (moveWeight > 1e-4) {
-        applyStrideAndTurnAdjustments(animator, blendSpeed, weights, moveWeight, turnRate, uGlobal);
-      }
+
     }
 
-    applyActionCueLayer(animator, actionCues, actor.id, time);
+    animator.visual.rotation.y = 0;
+    applyActionCueLayer(animator, actor, actionCues, time);
     const actionInfo = animator.lastActionInfo ?? null;
 
     group.userData.motionSpeed = motionSpeed;
@@ -886,5 +850,10 @@ export function disposePlayerTemplate(template: PlayerTemplate) {
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     materials.forEach(disposeTexturedMaterial);
   });
-  for (const geometry of Object.values(template.clothing)) geometry?.dispose();
+  const cache = KIT_GEOMETRY_CACHE.get(template);
+  if (cache) {
+    for (const geo of cache.values()) geo.dispose();
+    cache.clear();
+    KIT_GEOMETRY_CACHE.delete(template);
+  }
 }
