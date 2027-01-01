@@ -4,12 +4,14 @@ import Header from '@/components/Header.astro';
 import Footer from '@/components/Footer.astro';
 import SearchDialog from '@/components/SearchDialog';
 import IntroVideo from '@/components/IntroVideo.astro';
+import { DEFAULT_SITE_KEYWORDS, buildWebsiteStructuredData } from '@/lib/seo';
 
 interface Props {
   title: string;
   description?: string;
   noindex?: boolean;
   mode?: '11' | 'futsal';
+  keywords?: string | string[];
 }
 
 const {
@@ -17,12 +19,15 @@ const {
   description = '执哨 WHISTLE：2026/27 足球与五人制竞赛规则在线查看、学习笔记与规则讨论。17 章十一人制 + 17 章五人制规则要点，支持按球场位置快速定位章节。',
   noindex = false,
   mode,
+  keywords = DEFAULT_SITE_KEYWORDS,
 } = Astro.props;
 
 const site = Astro.site ?? new URL('https://lwas.pages.dev');
 const canonical = new URL(Astro.url.pathname, site);
 const fullTitle = title.includes('执哨') ? title : `${title} · 执哨 WHISTLE`;
 const isFutsal = mode === 'futsal' || Astro.url.pathname.startsWith('/laws/futsal');
+const keywordsContent = Array.isArray(keywords) ? keywords.join(',') : keywords;
+const structuredData = JSON.stringify(buildWebsiteStructuredData(canonical.href));
 ---
 
 <!doctype html>
@@ -32,13 +37,17 @@ const isFutsal = mode === 'futsal' || Astro.url.pathname.startsWith('/laws/futsa
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{fullTitle}</title>
     <meta name="description" content={description} />
+    <meta name="keywords" content={keywordsContent} />
+    <meta
+      name="robots"
+      content={noindex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1'}
+    />
     <link rel="canonical" href={canonical} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-b-32.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon-b.png" />
     <meta name="theme-color" content={isFutsal ? '#071C2E' : '#0B3D2E'} />
     <meta name="generator" content={Astro.generator} />
-    {noindex && <meta name="robots" content="noindex, nofollow" />}
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="zh_CN" />
     <meta property="og:site_name" content="执哨 WHISTLE" />
@@ -49,6 +58,7 @@ const isFutsal = mode === 'futsal' || Astro.url.pathname.startsWith('/laws/futsa
     <meta name="twitter:title" content={fullTitle} />
     <meta name="twitter:description" content={description} />
     <link rel="sitemap" href="/sitemap-index.xml" />
+    <script type="application/ld+json" set:html={structuredData} />
   </head>
   <body>
     <a class="skip-link" href="#main">跳到主要内容</a>
