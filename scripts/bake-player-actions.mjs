@@ -41,6 +41,7 @@ const CLIP_SPECS = [
   { name: 'Slide_Left', duration: 2.2, contactU: 0.42, fps: 20 },
   { name: 'Slide_Right', duration: 2.2, contactU: 0.42, fps: 20 },
   { name: 'Header_Jump', duration: 1.6, contactU: 0.44, fps: 25 },
+  { name: 'Header_Contest_Alt', duration: 1.6, contactU: 0.44, fps: 20 },
   { name: 'Dive_Left_High', duration: 2.0, contactU: 0.42, fps: 20 },
   { name: 'Dive_Left_Mid', duration: 2.0, contactU: 0.42, fps: 20 },
   { name: 'Dive_Left_Low', duration: 2.0, contactU: 0.42, fps: 20 },
@@ -288,6 +289,7 @@ function evalPoseParams(keys, u) {
     pelvisRoll: pickNum('pelvisRoll'),
     torsoRoll: pickNum('torsoRoll'),
     torsoYaw: pickNum('torsoYaw'),
+    pelvisYaw: keys.some((k) => k.pelvisYaw !== undefined) ? pickNum('pelvisYaw') : null,
     headPitch: pickNum('headPitch'),
     footL: pickVec('footL'),
     footR: pickVec('footR'),
@@ -320,7 +322,7 @@ function applyPoseParams(ctx, params) {
 
   // Pelvis orientation relative rest model orientation: Euler about model axes.
   const qPelvisDelta = new THREE.Quaternion().setFromEuler(
-    new THREE.Euler(params.pelvisPitch * DEG, (params.torsoYaw * 0.3) * DEG, (-params.pelvisRoll) * DEG, 'XYZ'),
+    new THREE.Euler(params.pelvisPitch * DEG, (params.pelvisYaw ?? (params.torsoYaw * 0.3)) * DEG, (-params.pelvisRoll) * DEG, 'XYZ'),
   );
   const qPelvisModel = qPelvisDelta.multiply(pelvisRec.restModelQ).normalize();
   const qPelvisParent = relativeModelQuaternion(root, pelvisRec.obj.parent);
@@ -503,36 +505,36 @@ function makeDiveKeys(D, level) {
   ];
 }
 
-// Full-body athletic jumping header keyframes (shoulder-relative arm offsets; world-model ankle targets).
+// Toucher jumping header: back-arch coil -> pike forward whip, asymmetric bent-elbow arms
+// (left forearm shields across chest-front, right arm drives whip), opposite hip/shoulder twist, staggered legs.
 function makeHeaderKeys() {
-  const raw = [
-    { u: 0.00, hipY: 0.86, ankleLY: 0.063, ankleRY: 0.063, ankleZ: 0.04, footSpread: 0.14, pelvisPitch: 4, spinePitch: 10, headPitch: 2, armL: [0.18, -0.34, 0.16], armR: [-0.18, -0.34, 0.16] },
-    { u: 0.12, hipY: 0.62, ankleLY: 0.063, ankleRY: 0.063, ankleZ: 0.08, footSpread: 0.17, pelvisPitch: 10, spinePitch: 26, headPitch: -6, armL: [0.24, -0.30, -0.28], armR: [-0.24, -0.30, -0.28] },
-    { u: 0.20, hipY: 0.80, ankleLY: 0.063, ankleRY: 0.063, ankleZ: 0.06, footSpread: 0.16, pelvisPitch: 2, spinePitch: 6, headPitch: -6, armL: [0.24, 0.08, 0.24], armR: [-0.24, 0.08, 0.24] },
-    { u: 0.29, hipY: 1.12, ankleLY: 0.50, ankleRY: 0.54, ankleZ: 0.16, footSpread: 0.19, pelvisPitch: -6, spinePitch: -12, headPitch: -10, armL: [0.26, 0.34, 0.22], armR: [-0.26, 0.34, 0.22] },
-    { u: 0.37, hipY: 1.34, ankleLY: 0.88, ankleRY: 0.83, ankleZ: 0.22, footSpread: 0.20, pelvisPitch: -8, spinePitch: -13, headPitch: -10, armL: [0.30, 0.40, 0.22], armR: [-0.27, 0.43, 0.24] },
-    { u: 0.44, hipY: 1.38, ankleLY: 0.90, ankleRY: 0.86, ankleZ: 0.22, footSpread: 0.19, pelvisPitch: -4, spinePitch: 10, headPitch: 34, armL: [0.26, 0.42, 0.28], armR: [-0.25, 0.44, 0.26] },
-    { u: 0.58, hipY: 1.14, ankleLY: 0.72, ankleRY: 0.68, ankleZ: 0.16, footSpread: 0.19, pelvisPitch: 2, spinePitch: 12, headPitch: 16, armL: [0.25, 0.20, 0.26], armR: [-0.25, 0.20, 0.26] },
-    { u: 0.71, hipY: 0.80, ankleLY: 0.063, ankleRY: 0.063, ankleZ: 0.05, footSpread: 0.18, pelvisPitch: 10, spinePitch: 18, headPitch: 6, armL: [0.28, -0.06, 0.24], armR: [-0.28, -0.06, 0.24] },
-    { u: 0.82, hipY: 0.58, ankleLY: 0.063, ankleRY: 0.063, ankleZ: 0.08, footSpread: 0.17, pelvisPitch: 12, spinePitch: 22, headPitch: 2, armL: [0.26, -0.24, 0.26], armR: [-0.26, -0.24, 0.26] },
-    { u: 1.00, hipY: 0.86, ankleLY: 0.063, ankleRY: 0.063, ankleZ: 0.04, footSpread: 0.14, pelvisPitch: 4, spinePitch: 10, headPitch: 2, armL: [0.18, -0.34, 0.16], armR: [-0.18, -0.34, 0.16] },
+  return [
+    { u: 0.00, hip: [0, 0.86 - REST_HIP_Y, 0], pelvisPitch: 4, spinePitch: 10, pelvisRoll: 0, torsoRoll: 0, torsoYaw: 0, pelvisYaw: 0, headPitch: 2, footL: [0.15, 0.063, 0.03], footR: [-0.15, 0.063, -0.03], footPitchL: 0, footPitchR: 0, armL: [0.18, -0.34, 0.16], armR: [-0.18, -0.34, 0.16] },
+    { u: 0.14, hip: [0.01, 0.64 - REST_HIP_Y, 0.03], pelvisPitch: 12, spinePitch: 24, pelvisRoll: 3, torsoRoll: -3, torsoYaw: -8, pelvisYaw: 6, headPitch: -8, footL: [0.21, 0.063, 0.07], footR: [-0.18, 0.063, -0.07], footPitchL: 0, footPitchR: 0, armL: [0.22, -0.32, -0.24], armR: [-0.18, -0.30, -0.28] },
+    { u: 0.22, hip: [-0.01, 0.96 - REST_HIP_Y, 0.02], pelvisPitch: 2, spinePitch: -2, pelvisRoll: 0, torsoRoll: 2, torsoYaw: -4, pelvisYaw: 4, headPitch: -8, footL: [0.20, 0.25, 0.12], footR: [-0.18, 0.11, 0.02], footPitchL: -8, footPitchR: -4, armL: [0.16, 0.10, 0.28], armR: [-0.14, 0.20, 0.30] },
+    { u: 0.33, hip: [0.01, 1.30 - REST_HIP_Y, 0.02], pelvisPitch: -10, spinePitch: -14, pelvisRoll: 4, torsoRoll: -3, torsoYaw: 6, pelvisYaw: -4, headPitch: -6, footL: [0.25, 0.66, 0.24], footR: [-0.20, 0.46, -0.12], footPitchL: -14, footPitchR: -18, armL: [0.20, 0.04, 0.20], armR: [-0.08, 0.20, 0.28] },
+    { u: 0.44, hip: [0.02, 1.35 - REST_HIP_Y, 0.03], pelvisPitch: -3, spinePitch: 13, pelvisRoll: 5, torsoRoll: -4, torsoYaw: 12, pelvisYaw: -9, headPitch: 8, footL: [0.24, 0.80, 0.30], footR: [-0.22, 0.62, -0.05], footPitchL: -14, footPitchR: -20, armL: [0.14, -0.06, 0.30], armR: [-0.05, 0.12, 0.32] },
+    { u: 0.57, hip: [0.01, 1.12 - REST_HIP_Y, 0.02], pelvisPitch: 2, spinePitch: 14, pelvisRoll: 3, torsoRoll: -2, torsoYaw: 10, pelvisYaw: -6, headPitch: 10, footL: [0.22, 0.58, 0.20], footR: [-0.21, 0.46, 0.04], footPitchL: -10, footPitchR: -12, armL: [0.22, -0.14, 0.26], armR: [-0.20, -0.10, 0.28] },
+    { u: 0.70, hip: [0, 0.78 - REST_HIP_Y, 0.02], pelvisPitch: 10, spinePitch: 18, pelvisRoll: 4, torsoRoll: -4, torsoYaw: 4, pelvisYaw: -3, headPitch: 6, footL: [0.22, 0.19, 0.10], footR: [-0.21, 0.063, 0.02], footPitchL: -8, footPitchR: 4, armL: [0.24, -0.18, 0.22], armR: [-0.22, -0.16, 0.24] },
+    { u: 0.82, hip: [0, 0.62 - REST_HIP_Y, 0.03], pelvisPitch: 12, spinePitch: 24, pelvisRoll: 0, torsoRoll: 0, torsoYaw: 0, pelvisYaw: 0, headPitch: 4, footL: [0.20, 0.063, 0.10], footR: [-0.20, 0.063, -0.02], footPitchL: 0, footPitchR: 0, armL: [0.24, -0.26, 0.24], armR: [-0.22, -0.24, 0.26] },
+    { u: 1.00, hip: [0, 0.86 - REST_HIP_Y, 0], pelvisPitch: 4, spinePitch: 10, pelvisRoll: 0, torsoRoll: 0, torsoYaw: 0, pelvisYaw: 0, headPitch: 2, footL: [0.15, 0.063, 0.03], footR: [-0.15, 0.063, -0.03], footPitchL: 0, footPitchR: 0, armL: [0.18, -0.34, 0.16], armR: [-0.18, -0.34, 0.16] },
   ];
-  return raw.map((k) => ({
-    u: k.u,
-    hip: [0, k.hipY - REST_HIP_Y, k.hipZ ?? 0],
-    pelvisPitch: k.pelvisPitch,
-    spinePitch: k.spinePitch,
-    pelvisRoll: 0,
-    torsoRoll: 0,
-    torsoYaw: 0,
-    headPitch: k.headPitch,
-    footL: [k.footSpread, k.ankleLY, k.ankleZ + 0.03],
-    footR: [-k.footSpread, k.ankleRY, k.ankleZ - 0.04],
-    footPitchL: k.ankleLY > 0.2 ? -12 : 0,
-    footPitchR: k.ankleRY > 0.2 ? -12 : 0,
-    armL: k.armL,
-    armR: k.armR,
-  }));
+}
+
+// Non-toucher contestant clip: boxing-like protective guard elbows, opposite hip/shoulder counter-twist,
+// right knee leads drive, left foot lands first; clearly distinct silhouette from designated toucher.
+function makeHeaderAltKeys() {
+  return [
+    { u: 0.00, hip: [0, 0.86 - REST_HIP_Y, 0], pelvisPitch: 4, spinePitch: 10, pelvisRoll: 0, torsoRoll: 0, torsoYaw: 0, pelvisYaw: 0, headPitch: 2, footL: [0.15, 0.063, 0.03], footR: [-0.15, 0.063, -0.03], footPitchL: 0, footPitchR: 0, armL: [0.18, -0.34, 0.16], armR: [-0.18, -0.34, 0.16] },
+    { u: 0.13, hip: [-0.01, 0.62 - REST_HIP_Y, 0.02], pelvisPitch: 12, spinePitch: 22, pelvisRoll: -4, torsoRoll: 3, torsoYaw: -14, pelvisYaw: 10, headPitch: -8, footL: [0.20, 0.063, -0.06], footR: [-0.22, 0.063, 0.08], footPitchL: 0, footPitchR: 0, armL: [0.02, -0.16, 0.26], armR: [0.06, -0.10, 0.24] },
+    { u: 0.21, hip: [0, 0.98 - REST_HIP_Y, 0.02], pelvisPitch: 4, spinePitch: -4, pelvisRoll: -3, torsoRoll: 3, torsoYaw: -10, pelvisYaw: 8, headPitch: -8, footL: [0.19, 0.14, 0.02], footR: [-0.20, 0.34, 0.24], footPitchL: -4, footPitchR: -12, armL: [-0.02, 0.04, 0.28], armR: [-0.04, 0.16, 0.22] },
+    { u: 0.33, hip: [0.01, 1.24 - REST_HIP_Y, 0.02], pelvisPitch: -8, spinePitch: -10, pelvisRoll: -6, torsoRoll: 4, torsoYaw: -16, pelvisYaw: 12, headPitch: -8, footL: [0.20, 0.40, -0.05], footR: [-0.22, 0.62, 0.30], footPitchL: -12, footPitchR: -14, armL: [0.04, 0.04, 0.30], armR: [0.06, 0.14, 0.25] },
+    { u: 0.44, hip: [0.01, 1.30 - REST_HIP_Y, 0.03], pelvisPitch: -4, spinePitch: 12, pelvisRoll: -5, torsoRoll: 4, torsoYaw: -12, pelvisYaw: 8, headPitch: 14, footL: [0.21, 0.56, 0.06], footR: [-0.23, 0.74, 0.28], footPitchL: -10, footPitchR: -14, armL: [0.12, -0.04, 0.32], armR: [0.10, 0.06, 0.28] },
+    { u: 0.58, hip: [0, 1.06 - REST_HIP_Y, 0.02], pelvisPitch: 4, spinePitch: 10, pelvisRoll: -4, torsoRoll: 3, torsoYaw: -8, pelvisYaw: 6, headPitch: 8, footL: [0.20, 0.28, 0.06], footR: [-0.22, 0.42, 0.14], footPitchL: -6, footPitchR: -10, armL: [0.22, -0.14, 0.24], armR: [-0.06, -0.10, 0.26] },
+    { u: 0.74, hip: [0, 0.76 - REST_HIP_Y, 0.02], pelvisPitch: 10, spinePitch: 18, pelvisRoll: -3, torsoRoll: 2, torsoYaw: -4, pelvisYaw: 3, headPitch: 4, footL: [0.20, 0.063, 0.04], footR: [-0.21, 0.20, 0.12], footPitchL: 4, footPitchR: -6, armL: [0.20, -0.22, 0.20], armR: [-0.18, -0.20, 0.22] },
+    { u: 0.84, hip: [0, 0.60 - REST_HIP_Y, 0.02], pelvisPitch: 12, spinePitch: 24, pelvisRoll: 0, torsoRoll: 0, torsoYaw: 0, pelvisYaw: 0, headPitch: 4, footL: [0.20, 0.063, 0.06], footR: [-0.20, 0.063, 0.06], footPitchL: 0, footPitchR: 0, armL: [0.22, -0.26, 0.22], armR: [-0.22, -0.26, 0.22] },
+    { u: 1.00, hip: [0, 0.86 - REST_HIP_Y, 0], pelvisPitch: 4, spinePitch: 10, pelvisRoll: 0, torsoRoll: 0, torsoYaw: 0, pelvisYaw: 0, headPitch: 2, footL: [0.15, 0.063, 0.03], footR: [-0.15, 0.063, -0.03], footPitchL: 0, footPitchR: 0, armL: [0.18, -0.34, 0.16], armR: [-0.18, -0.34, 0.16] },
+  ];
 }
 
 /**
@@ -645,7 +647,7 @@ async function bake() {
         ? makeSlideKeys(spec.name === 'Slide_Left' ? 1 : -1)
         : spec.name.startsWith('Dive')
           ? makeDiveKeys(spec.name.includes('Left') ? 1 : -1, spec.name.endsWith('High') ? 'high' : spec.name.endsWith('Mid') ? 'mid' : 'low')
-          : makeHeaderKeys();
+          : spec.name === 'Header_Contest_Alt' ? makeHeaderAltKeys() : makeHeaderKeys();
       const p = evalPoseParams(keys, u);
       const hipTarget = ctx.restPelvisModelPos.clone().add(new THREE.Vector3(...p.hip));
       legDirsL.push(new THREE.Vector3(...p.footL).sub(hipTarget));
@@ -669,6 +671,7 @@ async function bake() {
     Slide_Left: (u) => { applyPoseParams(ctx, evalPoseParams(makeSlideKeys(1), u)); return capturePoseLocal(ctx); },
     Slide_Right: (u) => { applyPoseParams(ctx, evalPoseParams(makeSlideKeys(-1), u)); return capturePoseLocal(ctx); },
     Header_Jump: (u) => { applyPoseParams(ctx, evalPoseParams(makeHeaderKeys(), u)); return capturePoseLocal(ctx); },
+    Header_Contest_Alt: (u) => { applyPoseParams(ctx, evalPoseParams(makeHeaderAltKeys(), u)); return capturePoseLocal(ctx); },
     Dive_Left_High: (u) => { applyPoseParams(ctx, evalPoseParams(makeDiveKeys(1, 'high'), u)); return capturePoseLocal(ctx); },
     Dive_Left_Mid: (u) => { applyPoseParams(ctx, evalPoseParams(makeDiveKeys(1, 'mid'), u)); return capturePoseLocal(ctx); },
     Dive_Left_Low: (u) => { applyPoseParams(ctx, evalPoseParams(makeDiveKeys(1, 'low'), u)); return capturePoseLocal(ctx); },

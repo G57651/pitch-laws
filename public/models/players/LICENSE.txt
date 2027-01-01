@@ -32,21 +32,25 @@ Action cue animation clips (baked into this GLB)
 ===============================================
 
 Added by scripts/bake-player-actions.mjs (2027-01). GLB total size after baking:
-950,652 bytes (was 770,992 bytes with locomotion only; +179,660 bytes, 0 external
-runtime animation requests). All 9 clips carry 22 major bone local-quaternion tracks
+967,348 bytes (was 950,652 bytes before this header revision; +16,696 bytes, 0 external
+runtime animation requests). All 10 action clips carry 22 major bone local-quaternion tracks
 and 1 pelvis local-translation track; root node transform is never animated or moved
 by Action Cues at runtime.
 
-1. Header_Jump (1.60s canonical duration, contact anchor at u=0.44)
+1. Header_Jump, Header_Contest_Alt (1.60s canonical duration, contact anchor at u=0.44)
    - Source: original full-skeleton keyframe animation authored for this repository
      (no third-party mocap in this clip), solved on the CC0 Quaternius skeleton.
-   - Phases and modifications: athletic standing gaze -> deep knee-loaded crouch with
-     arms swung back -> upward arm-swing drive and ground push-off -> early airborne
-     knee tuck and chest-opening back-arch -> contact at u=0.44 with both knees tucked
-     (~100 deg flexion), torso whipping from back-arch to chest-forward nod and active
-     neck/Head strike while raised hands (above shoulder height) balance; followed by
-     protective knee tuck on descent, touchdown, deep knee-cushion squat and ready
-     recovery. Ankles solved by hinge-basis 2-bone IK (per-limb direction-cone reference
+   - Two distinct clips: Header_Jump (designated header toucher) and Header_Contest_Alt
+     (non-designated contesting partner). Header_Jump: standing gaze -> deep knee-loaded
+     crouch with arms swung back -> drive and push-off -> back-arch chest-opening coil
+     -> contact at u=0.44 with torso leaning from back-arch into a compact forward nod
+     (spine pitch ~13 deg, head pitch ~8 deg) and active forehead strike, asymmetric bent-elbow arms (left forearm shield ~100 deg
+     flexion, right whip arm ~90 deg, both below forehead height) and non-mirror staggered
+     knee heights (lead knee ~92 deg, trailing knee ~65 deg) -> staggered landing (right
+     foot touches down while left ankle remains airborne) and deep knee-cushion recovery.
+     Header_Contest_Alt: boxing-style bent-elbow chest/temple guard, opposite pelvis-vs-
+     torso yaw twist (pelvisYaw vs torsoYaw counter-rotation), right-knee-led drive and
+     left-foot-first staggered landing, giving an unmistakably non-clone contest silhouette. Ankles solved by hinge-basis 2-bone IK (per-limb direction-cone reference
      axes for mirrored elbow/knee bending, monotone cubic Hermite PCHIP on non-uniform
      keyframes, local ankle hinge pitch) and per-sample floor clearance guard baked in.
 

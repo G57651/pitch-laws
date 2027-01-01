@@ -5,7 +5,8 @@ const BLEND_SPEED_HALF_WINDOW = 0.32;
 const HEADING_HALF_WINDOW = 0.3;
 const TAU = Math.PI * 2;
 const BODY_HEIGHT_M = 1.79;
-const TARGET_HEIGHT_PER_SCALE = 1.95;
+/** 所有球员在沙盘上的真实人体身高（物理米），不随 tokenScale 放大。 */
+export const PHYSICAL_PLAYER_HEIGHT_M = 1.86;
 
 function wrapAngle(angle: number): number {
   return Math.atan2(Math.sin(angle), Math.cos(angle));
@@ -84,9 +85,10 @@ export function runBlendForSpeed(speed: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** 模型身高 1.79m 对应的单位缩放：场景米 ÷ 模型米（与 createPlayerModel 的默认身高缩放一致）。 */
-export function unitScaleForTokenScale(tokenScale = 1): number {
-  return Math.max(0.2, tokenScale) * (TARGET_HEIGHT_PER_SCALE / BODY_HEIGHT_M);
+/** 模型米 → 场景物理米的比例（与 createPlayerModel 的真实身高缩放一致）；tokenScale 参数仅保留兼容签名。 */
+export function unitScaleForTokenScale(_tokenScale = 1): number {
+  void _tokenScale;
+  return PHYSICAL_PLAYER_HEIGHT_M / BODY_HEIGHT_M;
 }
 
 export function bodySpeedForSpeed(speed: number, tokenScale = 1): number {

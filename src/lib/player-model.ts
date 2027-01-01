@@ -9,6 +9,7 @@ import {
   actorMotionSpeed,
   actorTurnRate,
   bodySpeedForSpeed,
+  PHYSICAL_PLAYER_HEIGHT_M,
   footStanceWeightsForPhase,
   locomotionWeightsForSpeed,
   mapGaitPhaseToClip,
@@ -77,6 +78,9 @@ export interface PlayerAnimator {
   pelvisUpLocal: THREE.Vector3;
   pelvisUpModelVertical: number;
   tokenScale: number;
+  /** 静止模型空间下 Head 骨骼局部系中指向面部正前与额头上方的单位向量（用于前额触球点）。 */
+  headLocalForward: THREE.Vector3;
+  headLocalUp: THREE.Vector3;
   actionBones: Array<{ bone: THREE.Bone | null; name: string; restQ: THREE.Quaternion }>;
   floorBones: Array<{ bone: THREE.Bone; restY: number }>;
   actionClips: Map<string, PreparedLocomotionClip> | null;
@@ -499,6 +503,11 @@ function createPlayerAnimator(
     if (b) floorBones.push({ bone: b, restY: modelPositionRelative(visual, b, new THREE.Vector3()).y });
   }
 
+  const headBone = bones.get('Head');
+  const headRestModelQ = headBone ? modelQuaternionRelative(visual, headBone, new THREE.Quaternion()) : new THREE.Quaternion();
+  const headLocalForward = new THREE.Vector3(0, 0, 1).applyQuaternion(headRestModelQ.clone().invert()).normalize();
+  const headLocalUp = new THREE.Vector3(0, 1, 0).applyQuaternion(headRestModelQ.clone().invert()).normalize();
+
   return {
     modelRoot,
     visual,
@@ -510,6 +519,8 @@ function createPlayerAnimator(
     pelvisUpLocal,
     pelvisUpModelVertical,
     tokenScale,
+    headLocalForward,
+    headLocalUp,
     actionBones,
     floorBones,
     actionClips: actionPrepared,
@@ -547,7 +558,8 @@ export function createPlayerModel(
   const skinTints = ['#ffffff', '#f1d0b8', '#c18f6d', '#9d7052'];
   const hairTints = ['#ffffff', '#a38a72', '#5c493b', '#2a211b'];
   const heightScale = [0.97, 1, 1.03][seed % 3];
-  const targetHeight = scale * 1.95 * heightScale;
+  void scale; // 视觉身高固定为真实人体身高（物理米），不再乘 tokenScale。
+  const targetHeight = PHYSICAL_PLAYER_HEIGHT_M * heightScale;
   visual.scale.setScalar(targetHeight / BODY_HEIGHT);
 
   let bodyMesh: THREE.SkinnedMesh | null = null;

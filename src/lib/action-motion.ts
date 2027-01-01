@@ -8,6 +8,7 @@ export const ACTION_CLIP_INFO: Record<string, { duration: number; contactU: numb
   Slide_Left: { duration: 2.2, contactU: 0.42 },
   Slide_Right: { duration: 2.2, contactU: 0.42 },
   Header_Jump: { duration: 1.6, contactU: 0.44 },
+  Header_Contest_Alt: { duration: 1.6, contactU: 0.44 },
   Dive_Left_High: { duration: 2.0, contactU: 0.42 },
   Dive_Left_Mid: { duration: 2.0, contactU: 0.42 },
   Dive_Left_Low: { duration: 2.0, contactU: 0.42 },
@@ -78,7 +79,11 @@ export function actionPlaybackForParticipant(
   time: number,
 ): ActionPlaybackSample | null {
   if (!isCueParticipant(cue, participantId)) return null;
-  const clipName = actionClipNameFor(cue);
+  const touchId = cue.headerTouchId || cue.actorId;
+  const isHeaderToucher = cue.kind !== 'header-contest' || participantId === touchId;
+  // 指定触球者用 Header_Jump（背弓后前屈鞭打），非指定争顶搭档用独立的 Header_Contest_Alt（护架防守、反向髋肩），
+  // 不再只是同一根骨骼片段的镜像时间平移，杜绝两人像同步开合跳。
+  const clipName = cue.kind === 'header-contest' && !isHeaderToucher ? 'Header_Contest_Alt' : actionClipNameFor(cue);
   const info = ACTION_CLIP_INFO[clipName];
   if (!info) return null;
   const span = cue.endTime - cue.startTime;
@@ -87,13 +92,10 @@ export function actionPlaybackForParticipant(
   const preDur = cue.contactTime - cue.startTime;
   const postDur = cue.endTime - cue.contactTime;
 
-  const touchId = cue.headerTouchId || cue.actorId;
-  const isHeaderToucher = cue.kind !== 'header-contest' || participantId === touchId;
-  // 非主触球者采样锚点略提前（c0 - 0.07）：在 contactTime 时尚处于向球伸展前段，稍后越过峰值，
-  // 与主触球者形成可辨认的先后争顶节奏，同时首尾仍严格落在 0 和 1。
+  // 非主触球者锚点略提前（contactU - 0.05），在全局 contactTime 时与触球者呈对抗中的不同节奏，稍后越过自身峰值。
   const anchorU = isHeaderToucher
     ? info.contactU
-    : Math.max(0.2, info.contactU - 0.07);
+    : Math.max(0.2, info.contactU - 0.05);
 
   let phase01 = 0;
   if (preDur <= 0 || postDur <= 0) {

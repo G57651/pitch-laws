@@ -252,11 +252,17 @@ test('ball segment flight, arc height and keyframe height survive upsert/move/re
   assert.equal(rtBall.waypoints[0].arcHeight, b2.waypoints[0].arcHeight);
   assert.equal(rtBall.waypoints[1].height, 1.5);
 
-  // Turning flight off strips segment flag cleanly.
-  const groundAgain = tac.setBallSegmentFlight(rt, rtBall.id, 0, false);
+  // Elevated endpoints forbid switching back to ground roll until both heights are zeroed.
+  const refusedGround = tac.setBallSegmentFlight(rt, rtBall.id, 0, false);
+  assert.equal(refusedGround, rt, 'ground roll refused on non-zero endpoint heights');
+  assert.ok(tac.ballGroundRollBlockReason(rt, rtBall.id, 0));
+  let zeroed = tac.setBallWaypointHeight(rt, rtBall.id, 0, 0);
+  zeroed = tac.setBallWaypointHeight(zeroed, rtBall.id, 4, 0);
+  const groundAgain = tac.setBallSegmentFlight(zeroed, zeroed.actors.find((a) => a.kind === 'ball').id, 0, false);
   const gBall = groundAgain.actors.find((a) => a.kind === 'ball');
   assert.equal(gBall.waypoints[0].flight, undefined);
   assert.equal(gBall.waypoints[0].arcHeight, undefined);
+  assert.equal(tac.ballGroundRollBlockReason(groundAgain, gBall.id, 0), null);
 });
 
 test('action playback local-time mapping hits contact anchor at exact contactTime with zero boundary weight', () => {
@@ -270,7 +276,7 @@ test('action playback local-time mapping hits contact anchor at exact contactTim
   assert.equal(actionMotion.actionPlaybackForParticipant(cue, cue.actorId, cue.startTime).clipTime, 0);
   assert.ok(Math.abs(actionMotion.actionPlaybackForParticipant(cue, cue.actorId, cue.endTime).clipTime - info.duration) < 1e-9);
 
-  // Non-toucher samples earlier clip phase at contactTime so peak lands slightly later than main toucher.
+  // Non-toucher uses its own Header_Contest_Alt clip and samples an earlier guard-phase anchor so peaks do not clone.
   const hCue = {
     id: 'cue-h-touch', kind: 'header-contest', actorId: 'p-main-1', partnerId: 'p-partner-1', headerTouchId: 'p-partner-1',
     startTime: 1, contactTime: 2.5, endTime: 4.5,
@@ -279,7 +285,9 @@ test('action playback local-time mapping hits contact anchor at exact contactTim
   const touchAtContact = actionMotion.actionPlaybackForParticipant(hCue, 'p-partner-1', 2.5);
   assert.equal(touchAtContact.isHeaderToucher, true);
   assert.equal(mainAtContact.isHeaderToucher, false);
-  assert.ok(mainAtContact.clipTime < touchAtContact.clipTime, 'non-designated contestant reaches header peak slightly later');
+  assert.equal(mainAtContact.clipName, 'Header_Contest_Alt');
+  assert.equal(touchAtContact.clipName, 'Header_Jump');
+  assert.ok(Math.abs(mainAtContact.clipTime - touchAtContact.clipTime) > 0.05, 'toucher and contestant play distinct clips/phases');
 
   const first = actionMotion.actionPlaybackForParticipant(cue, cue.actorId, 2.2);
   actionMotion.actionPlaybackForParticipant(cue, cue.actorId, 4.1);

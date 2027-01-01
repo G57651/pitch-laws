@@ -11,7 +11,8 @@ import {
 } from '@/lib/player-model';
 import { createGoal, createGoalNetMaterial } from '@/lib/goal-model';
 import { BALL_GROUND_Y, ballFlightArcPreviewPoints, updateBallRolling } from '@/lib/ball-motion';
-import { actorHeadingAt } from '@/lib/player-motion';
+import { PHYSICAL_PLAYER_HEIGHT_M, actorHeadingAt } from '@/lib/player-motion';
+import { createContactEvaluator, measureCueContactWithGroups, type CueContactReport } from '@/lib/action-contact';
 import {
   actorPointAt,
   clampTacticPoint,
@@ -34,6 +35,15 @@ interface TacticsCanvasProps {
   onMoveActor: (id: string, point: TacticPoint) => void;
   onMoveWaypoint: (id: string, time: number, point: TacticPoint) => void;
   onAddAt: (tool: Exclude<TacticsTool, 'select'>, point: TacticPoint) => void;
+  focusRequest?: TacticsFocusRequest | null;
+  onContactReportsChange?: (reports: CueContactReport[]) => void;
+}
+
+export interface TacticsFocusRequest {
+  x: number;
+  z: number;
+  radius: number;
+  seq: number;
 }
 
 interface ActorDragState {
@@ -415,9 +425,11 @@ function addPlayerOverlay(
   scale: number,
   accent: string,
 ) {
+  void scale; // 叠加牌、选中光环与拾取胶囊使用与真实人体（1.86m）一致的物理米尺寸。
+  const overlayScale = PHYSICAL_PLAYER_HEIGHT_M / 1.86;
   const teamColor = tacticTeamColor(actor.team);
   const hitProxy = new THREE.Mesh(
-    new THREE.CylinderGeometry(scale * 0.5, scale * 0.5, scale * 2.25, 8),
+    new THREE.CylinderGeometry(0.46 * overlayScale, 0.46 * overlayScale, 2.0 * overlayScale, 8),
     new THREE.MeshBasicMaterial({
       transparent: true,
       opacity: 0,
@@ -425,12 +437,12 @@ function addPlayerOverlay(
       colorWrite: false,
     }),
   );
-  hitProxy.position.y = scale * 1.12;
+  hitProxy.position.y = 1.0 * overlayScale;
   hitProxy.userData.hitProxy = true;
   group.add(hitProxy);
 
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(scale * 0.55, scale * 0.68, 48),
+    new THREE.RingGeometry(0.48 * overlayScale, 0.6 * overlayScale, 48),
     new THREE.MeshBasicMaterial({
       color: accent,
       transparent: true,
@@ -454,8 +466,8 @@ function addPlayerOverlay(
     depthWrite: false,
   });
   const label = new THREE.Sprite(labelMaterial);
-  label.scale.set(scale * 0.88, scale * 0.88, 1);
-  label.position.y = scale * 2.55;
+  label.scale.set(0.6 * overlayScale, 0.6 * overlayScale, 1);
+  label.position.y = PHYSICAL_PLAYER_HEIGHT_M + 0.38;
   label.renderOrder = 8;
   group.add(label);
 }
@@ -958,6 +970,8 @@ export default function TacticsCanvas({
   onMoveActor,
   onMoveWaypoint,
   onAddAt,
+  focusRequest,
+  onContactReportsChange,
 }: TacticsCanvasProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -971,6 +985,11 @@ export default function TacticsCanvas({
   const waypointHandlesRef = useRef<WaypointHandle[]>([]);
   const playerTemplateRef = useRef<PlayerTemplate | null>(null);
   const resetCameraRef = useRef<(() => void) | null>(null);
+  const focusRegionRef = useRef<((req: TacticsFocusRequest) => void) | null>(null);
+  const contactEvaluatorRef = useRef<ReturnType<typeof createContactEvaluator> | null>(null);
+  const contactReportsKeyRef = useRef('');
+  const onContactReportsChangeRef = useRef(onContactReportsChange);
+  onContactReportsChangeRef.current = onContactReportsChange;
   const draggingRef = useRef<DragState | null>(null);
   const dragPointRef = useRef<TacticPoint | null>(null);
   const handlersRef = useRef<CanvasHandlers>({ onSelectActor, onMoveActor, onMoveWaypoint, onAddAt });
@@ -1103,6 +1122,29 @@ export default function TacticsCanvas({
     resizeObserver.observe(host);
     resetCameraRef.current = () => {
       framePitch(camera, controls, stateRef.current.scenario.mode, host.clientWidth, host.clientHeight);
+    };
+    focusRegionRef.current = (req) => {
+      const width = Math.max(1, host.clientWidth);
+      const height = Math.max(1, host.clientHeight);
+      const aspect = Math.max(0.3, width / height);
+      const vFov = THREE.MathUtils.degToRad(camera.fov);
+      const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+      const fitTan = Math.max(0.05, Math.tan(Math.min(vFov, hFov) / 2));
+      const radius = Math.max(2.8, req.radius);
+      const distance = Math.max(6.5, (radius * 0.95) / fitTan);
+      const elevation = THREE.MathUtils.degToRad(35);
+      const azimuth = THREE.MathUtils.degToRad(30);
+      const target = new THREE.Vector3(req.x, Math.min(1.4, Math.max(0.7, radius * 0.18)), req.z);
+      camera.position.set(
+        target.x + Math.sin(azimuth) * Math.cos(elevation) * distance,
+        target.y + Math.sin(elevation) * distance,
+        target.z + Math.cos(azimuth) * Math.cos(elevation) * distance,
+      );
+      controls.target.copy(target);
+      controls.minDistance = 2.2;
+      controls.maxDistance = Math.max(120, TACTIC_PITCHES[stateRef.current.scenario.mode].length * 2.4);
+      controls.update();
+      camera.updateMatrixWorld(true);
     };
 
     const raycaster = new THREE.Raycaster();
@@ -1344,6 +1386,11 @@ export default function TacticsCanvas({
         resetCamera: () => void;
         setLabelsVisible: (visible: boolean) => void;
         renderNow: () => void;
+        measureCueContact?: (cueId: string, time?: number) => unknown;
+        measureAllCueContacts?: () => unknown;
+        cameraView?: () => unknown;
+        actorScreenMetrics?: (id: string) => unknown;
+        setPathHelpersVisible?: (visible: boolean) => void;
         projectActor: (id: string) => { x: number; y: number } | null;
         projectPoint: (x: number, z: number) => { x: number; y: number } | null;
       };
@@ -1464,6 +1511,83 @@ export default function TacticsCanvas({
           camera.updateMatrixWorld(true);
         },
         resetCamera: () => resetCameraRef.current?.(),
+        measureCueContact: (cueId, time) => {
+          const sc = stateRef.current.scenario;
+          const cue = (sc.actionCues ?? []).find((item) => item.id === cueId);
+          if (!cue) return null;
+          const snapshotTransforms = new Map<string, { p: THREE.Vector3; ry: number }>();
+          for (const [id, g] of actorObjectsRef.current) snapshotTransforms.set(id, { p: g.position.clone(), ry: g.rotation.y });
+          try {
+            const ball = sc.actors.find((a) => a.kind === 'ball');
+            const pitch = TACTIC_PITCHES[sc.mode];
+            const t = time ?? cue.contactTime;
+            return measureCueContactWithGroups(sc.actors, actorObjectsRef.current, ball, cue, pitch.ballVisualRadius, sc.actionCues ?? [], t);
+          } finally {
+            for (const [id, saved] of snapshotTransforms) {
+              const g = actorObjectsRef.current.get(id);
+              if (g) { g.position.copy(saved.p); g.rotation.y = saved.ry; }
+            }
+            updatePlayerAnimations(sc.actors, actorObjectsRef.current, stateRef.current.currentTime, sc.actionCues);
+            updateBallRolling(sc.actors, actorObjectsRef.current, stateRef.current.currentTime, TACTIC_PITCHES[sc.mode].ballVisualRadius);
+          }
+        },
+        measureAllCueContacts: () => {
+          const sc = stateRef.current.scenario;
+          const snapshotTransforms = new Map<string, { p: THREE.Vector3; ry: number }>();
+          for (const [id, g] of actorObjectsRef.current) snapshotTransforms.set(id, { p: g.position.clone(), ry: g.rotation.y });
+          try {
+            const pitch = TACTIC_PITCHES[sc.mode];
+            const ball = sc.actors.find((a) => a.kind === 'ball');
+            return (sc.actionCues ?? [])
+              .map((cue) => measureCueContactWithGroups(sc.actors, actorObjectsRef.current, ball, cue, pitch.ballVisualRadius, sc.actionCues ?? [], cue.contactTime))
+              .filter(Boolean);
+          } finally {
+            for (const [id, saved] of snapshotTransforms) {
+              const g = actorObjectsRef.current.get(id);
+              if (g) { g.position.copy(saved.p); g.rotation.y = saved.ry; }
+            }
+            updatePlayerAnimations(sc.actors, actorObjectsRef.current, stateRef.current.currentTime, sc.actionCues);
+            updateBallRolling(sc.actors, actorObjectsRef.current, stateRef.current.currentTime, TACTIC_PITCHES[sc.mode].ballVisualRadius);
+          }
+        },
+        cameraView: () => ({
+          position: camera.position.toArray(),
+          target: controls.target.toArray(),
+          fov: camera.fov,
+        }),
+        actorScreenMetrics: (id) => {
+          const group = actorObjectsRef.current.get(id);
+          if (!group) return null;
+          const rect = renderer.domElement.getBoundingClientRect();
+          group.updateMatrixWorld(true);
+          const pts: THREE.Vector3[] = [];
+          for (const name of ['pelvis', 'Head', 'foot_l', 'foot_r', 'ball_l', 'ball_r', 'hand_l', 'hand_r']) {
+            const o = group.getObjectByName(name);
+            if (o) {
+              const v = o.getWorldPosition(new THREE.Vector3());
+              if (name === 'Head') v.y += 0.14;
+              pts.push(v.project(camera));
+            }
+          }
+          const xs = pts.map((p) => (p.x + 1) * 0.5 * rect.width);
+          const ys = pts.map((p) => (1 - p.y) * 0.5 * rect.height);
+          const minX = Math.min(...xs), maxX = Math.max(...xs);
+          const minY = Math.min(...ys), maxY = Math.max(...ys);
+          const widthPx = maxX - minX;
+          const heightPx = maxY - minY;
+          return {
+            topPx: minY,
+            bottomPx: maxY,
+            widthPx,
+            heightPx,
+            maxSpanPx: Math.max(widthPx, heightPx),
+            centerScreenX: (minX + maxX) * 0.5,
+            centerScreenY: (minY + maxY) * 0.5,
+          };
+        },
+        setPathHelpersVisible: (visible) => {
+          if (pathsGroupRef.current) pathsGroupRef.current.visible = visible;
+        },
         setLabelsVisible: (visible) => {
           for (const group of actorObjectsRef.current.values()) {
             group.traverse((object) => {
@@ -1486,7 +1610,7 @@ export default function TacticsCanvas({
           if (!group) return null;
           const rect = renderer.domElement.getBoundingClientRect();
           const point = group.position.clone();
-          point.y += (group.userData.tokenScale as number | undefined ?? 1) * 1.1;
+          point.y += PHYSICAL_PLAYER_HEIGHT_M * 0.56;
           point.project(camera);
           return { x: rect.left + (point.x + 1) * 0.5 * rect.width, y: rect.top + (1 - point.y) * 0.5 * rect.height };
         },
@@ -1518,6 +1642,9 @@ export default function TacticsCanvas({
       pathsGroupRef.current = null;
       actorObjectsRef.current.clear();
       resetCameraRef.current = null;
+      focusRegionRef.current = null;
+      contactEvaluatorRef.current?.dispose();
+      contactEvaluatorRef.current = null;
       setReady(false);
     };
   }, []);
@@ -1610,6 +1737,24 @@ export default function TacticsCanvas({
     if (!host) return;
     host.style.cursor = tool === 'select' ? 'default' : 'crosshair';
   }, [tool]);
+
+  useEffect(() => {
+    if (!ready || !focusRequest) return;
+    focusRegionRef.current?.(focusRequest);
+  }, [ready, focusRequest]);
+
+  useEffect(() => {
+    if (!ready || playerTemplateStatus !== 'ready' || !playerTemplateRef.current) return;
+    if (!contactEvaluatorRef.current) contactEvaluatorRef.current = createContactEvaluator(playerTemplateRef.current);
+    const reports = contactEvaluatorRef.current.evaluate(scenario);
+    const key = JSON.stringify(
+      reports.map((r) => [r.cueId, r.ok, r.surfaceGapM, r.warnings, r.ballBeyondGlovesM, r.ballHeadClearanceM, r.ballBottomHeightM]),
+    );
+    if (key !== contactReportsKeyRef.current) {
+      contactReportsKeyRef.current = key;
+      onContactReportsChangeRef.current?.(reports);
+    }
+  }, [ready, playerTemplateStatus, scenario]);
 
   return (
     <div className="relative h-full w-full overflow-hidden rounded-[18px]" style={{ background: 'radial-gradient(circle at 50% 22%, var(--theme-primary) 0%, var(--theme-primary-deep) 74%)' }}>

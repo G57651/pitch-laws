@@ -1842,7 +1842,7 @@ function parseTacticScenarioInput(body: JsonRecord): { scenario: TacticScenario;
 
 function mapTacticScenario(row: TacticScenarioRow): StoredTacticScenario {
   const parsed = JSON.parse(row.data) as unknown;
-  const scenario = normalizeTacticScenario(parsed);
+  const scenario = normalizeTacticScenario(parsed, { strictActionCues: true });
   return {
     ...scenario,
     id: row.id,

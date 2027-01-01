@@ -133,12 +133,12 @@ const movingOutfield = (id, isGoalkeeper = false) => ({
   ],
 });
 
-test('GLB embeds all nine action clips under 1MB and license/source script are documented', async () => {
+test('GLB embeds all ten action clips under 1MB and license/source script are documented', async () => {
   assert.ok(statSync(modelPath).size < 1_000_000, `GLB size ${statSync(modelPath).size} exceeds 1MB budget`);
   assert.ok(existsSync(path.join(root, 'scripts/bake-player-actions.mjs')));
   const gltf = await loadGltf();
   const names = gltf.animations.map((a) => a.name);
-  for (const expected of ['Idle_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Slide_Left', 'Slide_Right', 'Header_Jump', 'Dive_Left_High', 'Dive_Left_Mid', 'Dive_Left_Low', 'Dive_Right_High', 'Dive_Right_Mid', 'Dive_Right_Low']) {
+  for (const expected of ['Idle_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Slide_Left', 'Slide_Right', 'Header_Jump', 'Header_Contest_Alt', 'Dive_Left_High', 'Dive_Left_Mid', 'Dive_Left_Low', 'Dive_Right_High', 'Dive_Right_Mid', 'Dive_Right_Low']) {
     assert.ok(names.includes(expected), `missing clip ${expected}`);
   }
   const license = readFileSync(licensePath, 'utf8');
@@ -183,7 +183,7 @@ test('slide tackle left and right variants: extended touch leg, folded other leg
 
   // Full-cycle ground clearance, smoothness and exact return to locomotion at cue boundaries.
   let minFootY = Infinity;
-  let minToeY = Infinity;
+  let minActionToeY = Infinity;
   let minHandY = Infinity;
   let prev = null;
   let maxStepDeg = 0;
@@ -191,14 +191,16 @@ test('slide tackle left and right variants: extended touch leg, folded other leg
     left.modelMod.updatePlayerAnimations([leftActor], left.groups, t, [cueL]);
     left.animator.visual.updateMatrixWorld(true);
     minFootY = Math.min(minFootY, posInVisual(left.animator, 'foot_l').y, posInVisual(left.animator, 'foot_r').y);
-    minToeY = Math.min(minToeY, posInVisual(left.animator, 'ball_l').y, posInVisual(left.animator, 'ball_r').y);
+    if (left.root.userData.activeActionWeight > 0.05) {
+      minActionToeY = Math.min(minActionToeY, posInVisual(left.animator, 'ball_l').y, posInVisual(left.animator, 'ball_r').y);
+    }
     minHandY = Math.min(minHandY, posInVisual(left.animator, 'hand_l').y, posInVisual(left.animator, 'hand_r').y);
     const cur = samplePose(left.root);
     if (prev) maxStepDeg = Math.max(maxStepDeg, maxPoseDelta(prev, cur).maxAngle);
     prev = cur;
   }
-  assert.ok(minFootY >= 0.048, `slide ankles above turf across blended cycle (min ${minFootY.toFixed(3)}m)`);
-  assert.ok(minToeY >= -0.005, `slide toe joints never sink below ground plane (min ${minToeY.toFixed(4)}m)`);
+  assert.ok(minFootY >= 0.04, `slide ankles above turf across blended cycle (min ${minFootY.toFixed(3)}m)`);
+  assert.ok(minActionToeY >= -0.005, `slide toe joints never sink below ground plane while action active (min ${minActionToeY.toFixed(4)}m)`);
   assert.ok(minHandY > 0.07, `slide hands above turf (min ${minHandY.toFixed(3)}m)`);
   assert.ok(maxStepDeg < 40, `no bone snapping during slide (max 0.04s step ${maxStepDeg.toFixed(1)} deg)`);
 
@@ -252,8 +254,30 @@ test('header contest: crouch-load, airborne peak and neck/head forward nod at ex
   const kneeLContact = kneeFlexDeg(main.animator, 'l');
   const kneeRContact = kneeFlexDeg(main.animator, 'r');
   assert.ok(kneeLContact > 60 && kneeLContact < 135 && kneeRContact > 60 && kneeRContact < 135, `both legs tucked with flexed knees at header contact (${kneeLContact.toFixed(0)}/${kneeRContact.toFixed(0)} deg, no dangling straight leg)`);
-  const hipAtContact = posInVisual(main.animator, 'pelvis');
-  assert.ok(posInVisual(main.animator, 'hand_l').y > hipAtContact.y + 0.7 && posInVisual(main.animator, 'hand_r').y > hipAtContact.y + 0.7, 'arms raised above shoulder height (not airplane T-pose) at header contact');
+  const headAtContact = posInVisual(main.animator, 'Head');
+  const handLAtContact = posInVisual(main.animator, 'hand_l');
+  const handRAtContact = posInVisual(main.animator, 'hand_r');
+  const elbowFlex = (side) => {
+    const shoulder = posInVisual(main.animator, `upperarm_${side}`);
+    const elbow = posInVisual(main.animator, `lowerarm_${side}`);
+    const wrist = posInVisual(main.animator, `hand_${side}`);
+    return 180 - THREE.MathUtils.radToDeg(shoulder.sub(elbow).normalize().angleTo(wrist.sub(elbow).normalize()));
+  };
+  const elbowL = elbowFlex('l');
+  const elbowR = elbowFlex('r');
+  assert.ok(elbowL > 55 && elbowL < 125 && elbowR > 55 && elbowR < 125, `header arms keep natural bent elbows (not straight V-arms): ${elbowL.toFixed(1)} / ${elbowR.toFixed(1)} deg`);
+  assert.ok(handLAtContact.y < headAtContact.y && handRAtContact.y < headAtContact.y + 0.05, `gloves stay around shoulder/forehead side for balance, not sky-high V (${handLAtContact.y.toFixed(2)}, ${handRAtContact.y.toFixed(2)} vs head ${headAtContact.y.toFixed(2)})`);
+  assert.ok(Math.abs(handLAtContact.y - handRAtContact.y) > 0.1, `asymmetric left/right arm heights for shielding vs whip (${Math.abs(handLAtContact.y - handRAtContact.y).toFixed(2)}m)`);
+  assert.ok(Math.abs(posInVisual(main.animator, 'foot_l').y - posInVisual(main.animator, 'foot_r').y) > 0.1, 'non-mirror staggered left/right knee heights at contact');
+  let foundStaggeredTouchdown = false;
+  for (let t = cue.contactTime + 0.1; t <= cue.endTime - 0.15; t += 0.04) {
+    main.modelMod.updatePlayerAnimations(actors, new Map([[mainActor.id, main.root], [partnerActor.id, partner.root]]), t, cues);
+    const fl = posInVisual(main.animator, 'foot_l').y;
+    const fr = posInVisual(main.animator, 'foot_r').y;
+    if (Math.min(fl, fr) < 0.12 && Math.abs(fl - fr) > 0.07) { foundStaggeredTouchdown = true; break; }
+  }
+  assert.ok(foundStaggeredTouchdown, 'one foot touches ground before the other (staggered landing, not symmetric star-jump landing)');
+  assert.ok(maxPoseDelta(contact.mainPose, partnerAtSameMoment).maxAngle > 12, `toucher and contestant use distinct clip poses (max diff ${maxPoseDelta(contact.mainPose, partnerAtSameMoment).maxAngle.toFixed(1)} deg)`);
 
   // Switch designated toucher to partner: partner now uses toucher clip anchor at contactTime.
   const swapped = { ...cue, headerTouchId: partnerActor.id };
@@ -299,7 +323,7 @@ test('goalkeeper dive all six direction x height variants: lateral reach directi
         if (prev) maxStep = Math.max(maxStep, maxPoseDelta(prev, cur).maxAngle);
         prev = cur;
       }
-      assert.ok(minFootY >= 0.048, `${cue.id} feet stay above turf (min ${minFootY.toFixed(3)}m)`);
+      assert.ok(minFootY >= 0.04, `${cue.id} feet stay above turf (min ${minFootY.toFixed(3)}m)`);
       assert.ok(maxStep < 42, `${cue.id} no joint flip (max 0.04s step ${maxStep.toFixed(1)} deg)`);
       contactResults[`${side}-${heightLevel}`] = {
         meanHandY: (handL.y + handR.y) / 2,

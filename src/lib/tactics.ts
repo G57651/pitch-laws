@@ -124,9 +124,11 @@ export interface TacticPitch {
 
 const REFERENCE_11_BALL_RADIUS_M = 0.69 / (2 * Math.PI);
 
-function ballVisualRadius(officialRadius: number, tokenScale: number): number {
-  // 原沙盘的固定球半径为 tokenScale * 0.28；按官方半径比例区分赛制，并收敛到原值的约 0.68 倍。
-  return tokenScale * 0.19 * (officialRadius / REFERENCE_11_BALL_RADIUS_M);
+function ballVisualRadius(officialRadius: number, _tokenScale: number): number {
+  // 物理米制视觉半径：官方半径放大 2.05 倍，既保留十一人制/五人制官方周长比例，
+  // 又与真实 2.44m/2.0m 球门、约 1.86m 球员身高保持同一真实米制尺度（不随 tokenScale 放大成巨人道具）。
+  void _tokenScale;
+  return Number((officialRadius * 2.05).toFixed(3));
 }
 
 export const TACTIC_PITCHES: Record<LawMode, TacticPitch> = {
@@ -288,17 +290,19 @@ export function upsertWaypoint(
     x: clamped.x,
     y: clamped.y,
   });
+  const sliced = sortWaypoints(waypoints).slice(-TACTIC_LIMITS.maxWaypointsPerActor);
   return {
     ...actor,
-    waypoints: sortWaypoints(waypoints).slice(-TACTIC_LIMITS.maxWaypointsPerActor),
+    waypoints: actor.kind === 'ball' ? sanitizeBallWaypoints(sliced, mode) : sliced,
   };
 }
 
-export function removeWaypoint(actor: TacticActor, time: number): TacticActor {
+export function removeWaypoint(actor: TacticActor, time: number, mode: LawMode = '11'): TacticActor {
   if (actor.waypoints.length <= 1) return actor;
+  const remaining = actor.waypoints.filter((item) => Math.abs(item.t - time) > WAYPOINT_TIME_TOLERANCE);
   return {
     ...actor,
-    waypoints: actor.waypoints.filter((item) => Math.abs(item.t - time) > WAYPOINT_TIME_TOLERANCE),
+    waypoints: actor.kind === 'ball' ? sanitizeBallWaypoints(remaining, mode) : sortWaypoints(remaining),
   };
 }
 
@@ -314,7 +318,7 @@ export function moveWaypoint(
   const waypoints = actor.waypoints.map((waypoint, waypointIndex) =>
     waypointIndex === index ? { ...waypoint, x: clamped.x, y: clamped.y } : waypoint,
   );
-  return { ...actor, waypoints };
+  return { ...actor, waypoints: actor.kind === 'ball' ? sanitizeBallWaypoints(waypoints, mode) : waypoints };
 }
 
 export function resetActorPath(actor: TacticActor, time: number, duration = 60): TacticActor {
@@ -323,7 +327,7 @@ export function resetActorPath(actor: TacticActor, time: number, duration = 60):
   return {
     ...actor,
     waypoints: [{ t: clampTacticTime(time, duration), x: point.x, y: point.y }],
-  };
+  }; // 单关键帧天然无飞行段标记
 }
 
 export function updateActorAtTime(
@@ -348,12 +352,12 @@ export function setScenarioDuration(scenario: TacticScenario, duration: number):
   const draft: TacticScenario = {
     ...scenario,
     duration: nextDuration,
-    actors: scenario.actors.map((actor) => ({
-      ...actor,
-      waypoints: dedupeWaypoints(
+    actors: scenario.actors.map((actor) => {
+      const wps = dedupeWaypoints(
         actor.waypoints.map((waypoint) => ({ ...waypoint, t: clampTacticTime(waypoint.t, nextDuration) })),
-      ),
-    })),
+      );
+      return { ...actor, waypoints: actor.kind === 'ball' ? sanitizeBallWaypoints(wps, scenario.mode) : wps };
+    }),
   };
   const nextCues = sanitizeActionCues(draft, scenario.actionCues ?? [], { strict: false, checkSeparation: false });
   return { ...draft, ...(nextCues.length ? { actionCues: nextCues } : { actionCues: undefined }) };
@@ -467,7 +471,10 @@ export function rescaleScenario(scenario: TacticScenario, mode: LawMode): Tactic
       return { ...waypoint, x: point.x, y: point.y };
     }),
   }));
-  return { ...scenario, mode, actors };
+  const normalizedActors = actors.map((actor) =>
+    actor.kind === 'ball' ? { ...actor, waypoints: sanitizeBallWaypoints(actor.waypoints, mode) } : actor,
+  );
+  return { ...scenario, mode, actors: normalizedActors };
 }
 
 export function waypointHeight(waypoint: TacticWaypoint | undefined): number {
@@ -482,12 +489,62 @@ export function minContestSeparationForMode(mode: LawMode): number {
 }
 
 export function defaultFlightArcHeight(mode: LawMode, from: TacticWaypoint, to: TacticWaypoint): number {
+  void mode; // 高度为真实物理米，不随 tokenScale 缩放。
   const h0 = waypointHeight(from);
   const h1 = waypointHeight(to);
   const horizontal = Math.hypot(to.x - from.x, to.y - from.y);
-  const lift = Math.max(TACTIC_PITCHES[mode].tokenScale * 1.15, horizontal * 0.32);
+  const lift = Math.max(1.0, horizontal * 0.24);
   const raw = Math.max(h0, h1) + lift;
   return Number(Math.min(TACTIC_LIMITS.maxBallHeight, raw).toFixed(2));
+}
+
+/**
+ * 足球关键帧序列的领域不变量清洗（纯函数，不改动入参对象）：
+ * 1. 末关键帧不存在下一关键帧，绝不允许保留 flight/arcHeight；
+ * 2. 地面滚动段 = 显式非飞行且两端球底离地高度均为 0；任一端高度 >0 时自动转为带默认弧顶的飞行/过渡段；
+ * 3. 飞行段弧顶不低于两端高度 + 0.2m，且不超过物理米上限。
+ */
+export function sanitizeBallWaypoints(waypoints: TacticWaypoint[], mode: LawMode): TacticWaypoint[] {
+  const sorted = sortWaypoints(waypoints.map((w) => ({ ...w })));
+  const lastIndex = sorted.length - 1;
+  for (let i = 0; i < sorted.length; i += 1) {
+    const wp = sorted[i];
+    if (i >= lastIndex) {
+      delete wp.flight;
+      delete wp.arcHeight;
+      continue;
+    }
+    const next = sorted[i + 1];
+    const h0 = waypointHeight(wp);
+    const h1 = waypointHeight(next);
+    const flight = wp.flight === true || h0 > 0 || h1 > 0;
+    if (!flight) {
+      delete wp.flight;
+      delete wp.arcHeight;
+      continue;
+    }
+    wp.flight = true;
+    const minArc = Math.min(TACTIC_LIMITS.maxBallHeight, Math.max(h0, h1) + 0.2);
+    const fallbackArc = defaultFlightArcHeight(mode, wp, next);
+    const rawArc = Number.isFinite(Number(wp.arcHeight)) ? Number(wp.arcHeight) : fallbackArc;
+    wp.arcHeight = Number(Math.min(TACTIC_LIMITS.maxBallHeight, Math.max(minArc, rawArc)).toFixed(2));
+  }
+  return sorted;
+}
+
+export function ballGroundRollBlockReason(scenario: TacticScenario, ballId: string, segmentIndex: number): string | null {
+  const ball = scenario.actors.find((item) => item.id === ballId && item.kind === 'ball');
+  if (!ball) return '未找到指定足球对象';
+  const sorted = sortWaypoints(ball.waypoints);
+  if (!Number.isInteger(segmentIndex) || segmentIndex < 0 || segmentIndex >= sorted.length - 1) {
+    return '所选球路段不存在或没有下一关键帧';
+  }
+  const h0 = waypointHeight(sorted[segmentIndex]);
+  const h1 = waypointHeight(sorted[segmentIndex + 1]);
+  if (h0 > 0 || h1 > 0) {
+    return `地面滚动段要求两端球底都贴地（离地 0m），当前两端高度为 ${h0.toFixed(2)}m / ${h1.toFixed(2)}m；请先把两端离地高度改为 0 再切换`;
+  }
+  return null;
 }
 
 export function actionParticipants(cue: TacticActionCue): string[] {
@@ -751,25 +808,26 @@ export function setBallSegmentFlight(
   if (!ball || !Number.isInteger(segmentIndex) || segmentIndex < 0 || segmentIndex >= ball.waypoints.length - 1) {
     return scenario;
   }
+  if (!flight && ballGroundRollBlockReason(scenario, ballId, segmentIndex)) {
+    return scenario; // 拒绝在非贴地端点强行切回地面滚动段（UI 展示具体原因）。
+  }
   const sorted = sortWaypoints(ball.waypoints);
   const target = sorted[segmentIndex];
   const nextWaypoints = ball.waypoints.map((waypoint) => {
-    if (Math.abs(waypoint.t - target.t) > WAYPOINT_TIME_TOLERANCE) return waypoint;
+    if (Math.abs(waypoint.t - target.t) > WAYPOINT_TIME_TOLERANCE) return { ...waypoint };
     if (!flight) {
       const { flight: _f, arcHeight: _a, ...rest } = waypoint;
-      return rest;
+      return { ...rest };
     }
     const nextWp = sorted[segmentIndex + 1];
-    const h0 = waypointHeight(target);
-    const h1 = waypointHeight(nextWp);
-    const minArc = Math.min(TACTIC_LIMITS.maxBallHeight, Math.max(h0, h1) + 0.2);
+    const base = { ...waypoint, flight: true as const };
     const rawArc = arcHeight !== undefined && Number.isFinite(arcHeight) ? arcHeight : defaultFlightArcHeight(scenario.mode, target, nextWp);
-    const cleanArc = Number(Math.min(TACTIC_LIMITS.maxBallHeight, Math.max(minArc, rawArc)).toFixed(2));
-    return { ...waypoint, flight: true, arcHeight: cleanArc };
+    return { ...base, arcHeight: rawArc };
   });
+  const cleaned = sanitizeBallWaypoints(nextWaypoints, scenario.mode);
   return {
     ...scenario,
-    actors: scenario.actors.map((item) => (item.id === ball.id ? { ...item, waypoints: sortWaypoints(nextWaypoints) } : item)),
+    actors: scenario.actors.map((item) => (item.id === ball.id ? { ...item, waypoints: cleaned } : item)),
   };
 }
 
@@ -785,24 +843,14 @@ export function setBallWaypointHeight(
     ? Number(Math.min(TACTIC_LIMITS.maxBallHeight, Math.max(0, height)).toFixed(2))
     : 0;
   const nextWaypoints = ball.waypoints.map((waypoint) => {
-    if (Math.abs(waypoint.t - waypointTime) > WAYPOINT_TIME_TOLERANCE) return waypoint;
+    if (Math.abs(waypoint.t - waypointTime) > WAYPOINT_TIME_TOLERANCE) return { ...waypoint };
     const { height: _h, ...rest } = waypoint;
     return safeHeight > 0 ? { ...rest, height: safeHeight } : rest;
   });
-  const sorted = sortWaypoints(nextWaypoints);
-  // 若关键帧高度上调超过相邻飞行段原弧顶，则同步抬高该段弧顶以保持真实弧线。
-  for (let i = 0; i < sorted.length - 1; i += 1) {
-    const from = sorted[i];
-    if (!from.flight) continue;
-    const minArc = Math.min(TACTIC_LIMITS.maxBallHeight, Math.max(waypointHeight(from), waypointHeight(sorted[i + 1])) + 0.2);
-    const rawArc = Number.isFinite(Number(from.arcHeight)) ? Number(from.arcHeight) : minArc;
-    if (rawArc < minArc - 1e-6) {
-      from.arcHeight = Number(minArc.toFixed(2));
-    }
-  }
+  const cleaned = sanitizeBallWaypoints(nextWaypoints, scenario.mode);
   return {
     ...scenario,
-    actors: scenario.actors.map((item) => (item.id === ball.id ? { ...item, waypoints: sorted } : item)),
+    actors: scenario.actors.map((item) => (item.id === ball.id ? { ...item, waypoints: cleaned } : item)),
   };
 }
 
@@ -943,144 +991,641 @@ export function createSampleScenario(mode: LawMode): TacticScenario {
  * 内置动作与空中传球演示：一次右脚铲球、一次双人争顶头球（明确主触球者）、
  * 守门员左下低扑与右上高扑，以及地面到地面有明显弧顶的空中传球和落地后继续地面滚动。
  */
-export function createActionDemoScenario(mode: LawMode): TacticScenario {
-  const pitch = TACTIC_PITCHES[mode];
-  const s = pitch.length / TACTIC_PITCHES['11'].length;
-  const heightScale = pitch.tokenScale / TACTIC_PITCHES['11'].tokenScale;
-  const refPoint = (
-    t: number,
-    xr: number,
-    yr: number,
-    extra: { height?: number; flight?: boolean; arcHeight?: number } = {},
-  ): TacticWaypoint => ({
-    t,
-    x: Number((xr * s).toFixed(2)),
-    y: Number((yr * s).toFixed(2)),
-    ...extra,
-  });
-  const actor = (
-    id: string,
-    kind: TacticActorKind,
-    team: TacticTeam,
-    number: number,
-    waypoints: TacticWaypoint[],
-    isGoalkeeper = false,
-  ): TacticActor => ({
-    id,
-    kind,
-    team,
-    number,
-    isGoalkeeper: kind === 'player' && isGoalkeeper,
-    waypoints,
-  });
+/**
+ * 内置动作演示的空间编排与球路关键帧（物理米）。
+ * 由真实 Quaternius 骨骼世界坐标离线反算生成：在 contactTime 处脚背中点、指定触球者前额、双手掌心区域
+ * 与足球球心的球面间隙约 0.01m；高扑球底 1.75–1.76m 低于 2.44m/2.0m 横梁；对手争顶横向间距 2.85m（切赛制缩放后仍满足下限）。
+ */
+const ACTION_DEMO_LAYOUT = {
+  "11": {
+    "actors": [
+      {
+        "id": "demo-action-slide",
+        "kind": "player",
+        "team": "attack",
+        "number": 9,
+        "waypoints": [
+          {
+            "t": 0,
+            "x": -8.2,
+            "y": -4.8
+          },
+          {
+            "t": 1,
+            "x": -6,
+            "y": -4
+          },
+          {
+            "t": 2,
+            "x": -4.2,
+            "y": -3.3
+          },
+          {
+            "t": 3.6,
+            "x": -2.3,
+            "y": -2.7
+          },
+          {
+            "t": 12,
+            "x": 0.5,
+            "y": -1.8
+          }
+        ]
+      },
+      {
+        "id": "demo-action-slide-mark",
+        "kind": "player",
+        "team": "defense",
+        "number": 6,
+        "waypoints": [
+          {
+            "t": 0,
+            "x": -6.5,
+            "y": -1.4
+          },
+          {
+            "t": 2,
+            "x": -3.2,
+            "y": -1.1
+          },
+          {
+            "t": 4,
+            "x": -1.5,
+            "y": -0.8
+          },
+          {
+            "t": 12,
+            "x": 1.5,
+            "y": -0.2
+          }
+        ]
+      },
+      {
+        "id": "demo-action-header",
+        "kind": "player",
+        "team": "attack",
+        "number": 7,
+        "waypoints": [
+          {
+            "t": 0,
+            "x": 7.454,
+            "y": 1.668
+          },
+          {
+            "t": 1.8,
+            "x": 5.352,
+            "y": 0.734
+          },
+          {
+            "t": 3,
+            "x": 3.25,
+            "y": -0.2
+          },
+          {
+            "t": 4.6,
+            "x": 1.88,
+            "y": -0.809
+          },
+          {
+            "t": 12,
+            "x": -4.518,
+            "y": -3.651
+          }
+        ]
+      },
+      {
+        "id": "demo-action-header-opp",
+        "kind": "player",
+        "team": "defense",
+        "number": 4,
+        "waypoints": [
+          {
+            "t": 0,
+            "x": 8.611,
+            "y": -0.937
+          },
+          {
+            "t": 1.8,
+            "x": 6.509,
+            "y": -1.871
+          },
+          {
+            "t": 3,
+            "x": 4.407,
+            "y": -2.804
+          },
+          {
+            "t": 4.6,
+            "x": 3.037,
+            "y": -3.413
+          },
+          {
+            "t": 12,
+            "x": -3.361,
+            "y": -6.255
+          }
+        ]
+      },
+      {
+        "id": "demo-action-gk-low",
+        "kind": "player",
+        "team": "defense",
+        "number": 1,
+        "isGoalkeeper": true,
+        "waypoints": [
+          {
+            "t": 0,
+            "x": -2.225,
+            "y": 3.692
+          },
+          {
+            "t": 4,
+            "x": -2.125,
+            "y": 3.742
+          },
+          {
+            "t": 5,
+            "x": -1.825,
+            "y": 3.892
+          },
+          {
+            "t": 6.4,
+            "x": -1.325,
+            "y": 3.792
+          },
+          {
+            "t": 12,
+            "x": -1.025,
+            "y": 3.792
+          }
+        ]
+      },
+      {
+        "id": "demo-action-gk-high",
+        "kind": "player",
+        "team": "defense",
+        "number": 13,
+        "isGoalkeeper": true,
+        "waypoints": [
+          {
+            "t": 0,
+            "x": -7.842,
+            "y": 0.815
+          },
+          {
+            "t": 6.7,
+            "x": -7.742,
+            "y": 0.765
+          },
+          {
+            "t": 7.6,
+            "x": -7.442,
+            "y": 0.615
+          },
+          {
+            "t": 9.2,
+            "x": -7.042,
+            "y": 0.415
+          },
+          {
+            "t": 12,
+            "x": -6.842,
+            "y": 0.415
+          }
+        ]
+      }
+    ],
+    "ballWaypoints": [
+      {
+        "t": 0,
+        "x": -7.234,
+        "y": 1.948
+      },
+      {
+        "t": 0.7,
+        "x": -6.136,
+        "y": 0.522,
+        "flight": true,
+        "arcHeight": 2.5
+      },
+      {
+        "t": 2,
+        "x": -3.33,
+        "y": -3.123,
+        "flight": true,
+        "arcHeight": 2.24
+      },
+      {
+        "t": 3,
+        "x": 2.84,
+        "y": -0.327,
+        "height": 1.79,
+        "flight": true,
+        "arcHeight": 2.44
+      },
+      {
+        "t": 5,
+        "x": -1.436,
+        "y": 2.484,
+        "height": 0.22,
+        "flight": true,
+        "arcHeight": 2.6
+      },
+      {
+        "t": 7.6,
+        "x": -6.844,
+        "y": 1.413,
+        "height": 1.75,
+        "flight": true,
+        "arcHeight": 2.1
+      },
+      {
+        "t": 8.8,
+        "x": -5.744,
+        "y": 1.813
+      },
+      {
+        "t": 12,
+        "x": -3.444,
+        "y": 2.313
+      }
+    ],
+    "actionCues": [
+      {
+        "id": "cue-demo-slide-right",
+        "kind": "slide-tackle",
+        "actorId": "demo-action-slide",
+        "foot": "right",
+        "startTime": 1,
+        "contactTime": 2,
+        "endTime": 3.6
+      },
+      {
+        "id": "cue-demo-header-contest",
+        "kind": "header-contest",
+        "actorId": "demo-action-header",
+        "partnerId": "demo-action-header-opp",
+        "headerTouchId": "demo-action-header",
+        "startTime": 1.8,
+        "contactTime": 3,
+        "endTime": 4.6
+      },
+      {
+        "id": "cue-demo-gk-low-left",
+        "kind": "goalkeeper-dive",
+        "actorId": "demo-action-gk-low",
+        "side": "left",
+        "heightLevel": "low",
+        "startTime": 4,
+        "contactTime": 5,
+        "endTime": 6.4
+      },
+      {
+        "id": "cue-demo-gk-high-right",
+        "kind": "goalkeeper-dive",
+        "actorId": "demo-action-gk-high",
+        "side": "right",
+        "heightLevel": "high",
+        "startTime": 6.7,
+        "contactTime": 7.6,
+        "endTime": 9.2
+      }
+    ]
+  },
+  "futsal": {
+    "actors": [
+      {
+        "id": "demo-action-slide",
+        "kind": "player",
+        "team": "attack",
+        "number": 9,
+        "waypoints": [
+          {
+            "t": 0,
+            "x": -8.2,
+            "y": -4.8
+          },
+          {
+            "t": 1,
+            "x": -6,
+            "y": -4
+          },
+          {
+            "t": 2,
+            "x": -4.2,
+            "y": -3.3
+          },
+          {
+            "t": 3.6,
+            "x": -2.3,
+            "y": -2.7
+          },
+          {
+            "t": 12,
+            "x": 0.5,
+            "y": -1.8
+          }
+        ]
+      },
+      {
+        "id": "demo-action-slide-mark",
+        "kind": "player",
+        "team": "defense",
+        "number": 6,
+        "waypoints": [
+          {
+            "t": 0,
+            "x": -6.5,
+            "y": -1.4
+          },
+          {
+            "t": 2,
+            "x": -3.2,
+            "y": -1.1
+          },
+          {
+            "t": 4,
+            "x": -1.5,
+            "y": -0.8
+          },
+          {
+            "t": 12,
+            "x": 1.5,
+            "y": -0.2
+          }
+        ]
+      },
+      {
+        "id": "demo-action-header",
+        "kind": "player",
+        "team": "attack",
+        "number": 7,
+        "waypoints": [
+          {
+            "t": 0,
+            "x": 7.456,
+            "y": 1.651
+          },
+          {
+            "t": 1.8,
+            "x": 5.351,
+            "y": 0.724
+          },
+          {
+            "t": 3,
+            "x": 3.246,
+            "y": -0.203
+          },
+          {
+            "t": 4.6,
+            "x": 1.874,
+            "y": -0.808
+          },
+          {
+            "t": 12,
+            "x": -4.532,
+            "y": -3.63
+          }
+        ]
+      },
+      {
+        "id": "demo-action-header-opp",
+        "kind": "player",
+        "team": "defense",
+        "number": 4,
+        "waypoints": [
+          {
+            "t": 0,
+            "x": 8.605,
+            "y": -0.957
+          },
+          {
+            "t": 1.8,
+            "x": 6.5,
+            "y": -1.884
+          },
+          {
+            "t": 3,
+            "x": 4.395,
+            "y": -2.811
+          },
+          {
+            "t": 4.6,
+            "x": 3.023,
+            "y": -3.416
+          },
+          {
+            "t": 12,
+            "x": -3.383,
+            "y": -6.238
+          }
+        ]
+      },
+      {
+        "id": "demo-action-gk-low",
+        "kind": "player",
+        "team": "defense",
+        "number": 1,
+        "isGoalkeeper": true,
+        "waypoints": [
+          {
+            "t": 0,
+            "x": -2.22,
+            "y": 3.703
+          },
+          {
+            "t": 4,
+            "x": -2.12,
+            "y": 3.753
+          },
+          {
+            "t": 5,
+            "x": -1.82,
+            "y": 3.903
+          },
+          {
+            "t": 6.4,
+            "x": -1.32,
+            "y": 3.803
+          },
+          {
+            "t": 12,
+            "x": -1.02,
+            "y": 3.803
+          }
+        ]
+      },
+      {
+        "id": "demo-action-gk-high",
+        "kind": "player",
+        "team": "defense",
+        "number": 13,
+        "isGoalkeeper": true,
+        "waypoints": [
+          {
+            "t": 0,
+            "x": -7.842,
+            "y": 0.844
+          },
+          {
+            "t": 6.7,
+            "x": -7.742,
+            "y": 0.794
+          },
+          {
+            "t": 7.6,
+            "x": -7.442,
+            "y": 0.644
+          },
+          {
+            "t": 9.2,
+            "x": -7.042,
+            "y": 0.444
+          },
+          {
+            "t": 12,
+            "x": -6.842,
+            "y": 0.444
+          }
+        ]
+      }
+    ],
+    "ballWaypoints": [
+      {
+        "t": 0,
+        "x": -7.247,
+        "y": 1.965
+      },
+      {
+        "t": 0.7,
+        "x": -6.149,
+        "y": 0.539,
+        "flight": true,
+        "arcHeight": 2.5
+      },
+      {
+        "t": 2,
+        "x": -3.343,
+        "y": -3.106,
+        "flight": true,
+        "arcHeight": 2.26
+      },
+      {
+        "t": 3,
+        "x": 2.853,
+        "y": -0.321,
+        "height": 1.81,
+        "flight": true,
+        "arcHeight": 2.46
+      },
+      {
+        "t": 5,
+        "x": -1.441,
+        "y": 2.512,
+        "height": 0.22,
+        "flight": true,
+        "arcHeight": 2.61
+      },
+      {
+        "t": 7.6,
+        "x": -6.861,
+        "y": 1.433,
+        "height": 1.76,
+        "flight": true,
+        "arcHeight": 2.11
+      },
+      {
+        "t": 8.8,
+        "x": -5.761,
+        "y": 1.833
+      },
+      {
+        "t": 12,
+        "x": -3.461,
+        "y": 2.333
+      }
+    ],
+    "actionCues": [
+      {
+        "id": "cue-demo-slide-right",
+        "kind": "slide-tackle",
+        "actorId": "demo-action-slide",
+        "foot": "right",
+        "startTime": 1,
+        "contactTime": 2,
+        "endTime": 3.6
+      },
+      {
+        "id": "cue-demo-header-contest",
+        "kind": "header-contest",
+        "actorId": "demo-action-header",
+        "partnerId": "demo-action-header-opp",
+        "headerTouchId": "demo-action-header",
+        "startTime": 1.8,
+        "contactTime": 3,
+        "endTime": 4.6
+      },
+      {
+        "id": "cue-demo-gk-low-left",
+        "kind": "goalkeeper-dive",
+        "actorId": "demo-action-gk-low",
+        "side": "left",
+        "heightLevel": "low",
+        "startTime": 4,
+        "contactTime": 5,
+        "endTime": 6.4
+      },
+      {
+        "id": "cue-demo-gk-high-right",
+        "kind": "goalkeeper-dive",
+        "actorId": "demo-action-gk-high",
+        "side": "right",
+        "heightLevel": "high",
+        "startTime": 6.7,
+        "contactTime": 7.6,
+        "endTime": 9.2
+      }
+    ]
+  }
+} as unknown as Record<LawMode, {
+  actors: Array<{
+    id: string;
+    kind: 'player';
+    team: TacticTeam;
+    number: number;
+    isGoalkeeper?: boolean;
+    waypoints: TacticWaypoint[];
+  }>;
+  ballWaypoints: TacticWaypoint[];
+  actionCues: TacticActionCue[];
+}>;
 
+export function createActionDemoScenario(mode: LawMode): TacticScenario {
+  const data = ACTION_DEMO_LAYOUT[mode];
+  const players: TacticActor[] = data.actors.map((item) => ({
+    id: item.id,
+    kind: 'player',
+    team: item.team,
+    number: item.number,
+    isGoalkeeper: item.isGoalkeeper === true,
+    waypoints: item.waypoints.map((w) => ({ ...w })),
+  }));
+  const ball: TacticActor = {
+    id: 'demo-action-ball',
+    kind: 'ball',
+    team: 'ball',
+    number: 0,
+    isGoalkeeper: false,
+    waypoints: data.ballWaypoints.map((w) => ({ ...w })),
+  };
   const scenario: TacticScenario = {
     schemaVersion: TACTIC_SCHEMA_VERSION,
     title: mode === '11' ? '动作演示：铲球、争顶、扑救与空中传球' : '五人制动作演示：对抗、扑救与空中传球',
-    note: '动作片段只复现指定时段的表演与接触标注，不自动判定犯规、越位或进球；足球路线由关键帧与飞行段独立决定。点击球员或足球可在右侧面板编辑动作与飞行段。',
+    note: '动作片段只复现指定时段的表演与接触标注，不自动判定犯规、越位或进球；足球路线由关键帧与飞行段独立决定。所有高度均为物理米（与球门高度同尺度）。点击动作标记可跳到接触时刻并聚焦镜头。',
     mode,
     duration: 12,
-    actors: [
-      actor('demo-action-slide', 'player', 'attack', 9, [
-        refPoint(0, -15, -12),
-        refPoint(1.0, -10, -12),
-        refPoint(2.0, -6.0, -12),
-        refPoint(3.0, -3.8, -12),
-        refPoint(3.8, -2.5, -12),
-        refPoint(12, -1, -12),
-      ]),
-      actor('demo-action-header', 'player', 'attack', 7, [
-        refPoint(0, -7, -8.0),
-        refPoint(2.0, -2.2, -8.2),
-        refPoint(3.0, 0.3, -8.0),
-        refPoint(3.5, 1.3, -8.0),
-        refPoint(4.6, 3.0, -8.0),
-        refPoint(12, 5, -8.0),
-      ]),
-      actor('demo-action-header-opp', 'player', 'defense', 4, [
-        refPoint(0, -6.8, -4.6),
-        refPoint(2.0, -2.0, -4.8),
-        refPoint(3.0, 0.4, -5.0),
-        refPoint(3.5, 1.4, -5.0),
-        refPoint(4.6, 3.1, -5.0),
-        refPoint(12, 5.2, -5.0),
-      ]),
-      actor('demo-action-gk-low', 'player', 'defense', 1, [
-        refPoint(0, 21.2, -7.6),
-        refPoint(4.8, 21.2, -7.5),
-        refPoint(5.6, 21.0, -7.4),
-        refPoint(6.4, 20.8, -7.3),
-        refPoint(7.6, 20.6, -7.2),
-        refPoint(12, 20.6, -7.2),
-      ], true),
-      actor('demo-action-gk-high', 'player', 'defense', 13, [
-        refPoint(0, 29.4, -2.9),
-        refPoint(7.2, 29.4, -2.85),
-        refPoint(7.8, 29.2, -2.85),
-        refPoint(8.5, 29.0, -2.85),
-        refPoint(9.8, 28.8, -2.85),
-        refPoint(12, 28.8, -2.85),
-      ], true),
-      actor('demo-action-ball', 'ball', 'ball', 0, [
-        refPoint(0, -16, -12),
-        refPoint(2.0, -4, -12, {
-          flight: true,
-          arcHeight: Number((4.3 * heightScale).toFixed(2)),
-        }),
-        refPoint(4.0, 6, -1),
-        refPoint(5.4, 16, -6, {
-          flight: true,
-          arcHeight: Number((0.75 * heightScale).toFixed(2)),
-        }),
-        refPoint(7.4, 26, -6, {
-          flight: true,
-          arcHeight: Number((4.3 * heightScale).toFixed(2)),
-        }),
-        refPoint(9.6, 32, -4),
-        refPoint(12, 38, -4),
-      ]),
-    ],
-    actionCues: [
-      {
-        id: 'cue-demo-slide-right',
-        kind: 'slide-tackle',
-        actorId: 'demo-action-slide',
-        foot: 'right',
-        startTime: 1.0,
-        contactTime: 2.0,
-        endTime: 3.8,
-      },
-      {
-        id: 'cue-demo-header-contest',
-        kind: 'header-contest',
-        actorId: 'demo-action-header',
-        partnerId: 'demo-action-header-opp',
-        headerTouchId: 'demo-action-header',
-        startTime: 2.0,
-        contactTime: 3.0,
-        endTime: 4.6,
-      },
-      {
-        id: 'cue-demo-gk-low-left',
-        kind: 'goalkeeper-dive',
-        actorId: 'demo-action-gk-low',
-        side: 'left',
-        heightLevel: 'low',
-        startTime: 5.2,
-        contactTime: 6.4,
-        endTime: 7.5,
-      },
-      {
-        id: 'cue-demo-gk-high-right',
-        kind: 'goalkeeper-dive',
-        actorId: 'demo-action-gk-high',
-        side: 'right',
-        heightLevel: 'high',
-        startTime: 7.5,
-        contactTime: 8.5,
-        endTime: 9.8,
-      },
-    ],
+    actors: [...players, ball],
+    actionCues: data.actionCues.map((cue) => ({ ...cue })),
   };
   return normalizeTacticScenario(scenario, { strictActionCues: true });
 }
@@ -1127,28 +1672,7 @@ function normalizeActor(raw: unknown, mode: LawMode, duration: number, index: nu
     if (duplicateIndex >= 0) waypoints[duplicateIndex] = baseWp;
     else waypoints.push(baseWp);
   }
-  const sortedWaypoints = sortWaypoints(waypoints);
-  if (kind === 'ball') {
-    for (let i = 0; i < sortedWaypoints.length; i += 1) {
-      const wp = sortedWaypoints[i];
-      if (!wp.flight) {
-        delete wp.flight;
-        delete wp.arcHeight;
-        continue;
-      }
-      if (i >= sortedWaypoints.length - 1) {
-        delete wp.flight;
-        delete wp.arcHeight;
-        continue;
-      }
-      const h0 = waypointHeight(wp);
-      const h1 = waypointHeight(sortedWaypoints[i + 1]);
-      const minArc = Math.min(TACTIC_LIMITS.maxBallHeight, Math.max(h0, h1) + 0.2);
-      const fallbackArc = defaultFlightArcHeight(mode, wp, sortedWaypoints[i + 1]);
-      const rawArc = Number.isFinite(Number(wp.arcHeight)) ? Number(wp.arcHeight) : fallbackArc;
-      wp.arcHeight = Number(Math.min(TACTIC_LIMITS.maxBallHeight, Math.max(minArc, rawArc)).toFixed(2));
-    }
-  }
+  const sortedWaypoints = kind === 'ball' ? sanitizeBallWaypoints(waypoints, mode) : sortWaypoints(waypoints);
   if (sortedWaypoints.length === 0) return null;
   return { id, kind, team, number, isGoalkeeper, waypoints: sortedWaypoints };
 }
@@ -1193,17 +1717,182 @@ export function normalizeTacticScenario(
     duration,
     actors,
   };
-  const cues = sanitizeActionCues(result, Array.isArray(value.actionCues) ? value.actionCues : [], {
+  // 严格模式下任何非 undefined 且非数组的 actionCues（字符串/null/普通对象等）都直接拒绝，不静默当作无动作。
+  const rawActionCues = value.actionCues === undefined ? [] : value.actionCues;
+  const cues = sanitizeActionCues(result, rawActionCues as unknown[], {
     strict: options.strictActionCues === true,
   });
   if (cues.length > 0) result.actionCues = cues;
   if (typeof value.id === 'string' && value.id.trim()) result.id = value.id.trim().slice(0, 80);
   if (typeof value.updatedAt === 'string' && value.updatedAt.trim()) result.updatedAt = value.updatedAt;
+  const invariantError = validateScenarioInvariants(result);
+  if (invariantError) {
+    if (options.strictActionCues === true) throw new Error(invariantError);
+    // 宽松模式兜底清掉仍违反不变量的动作，保证返回状态恒可严格序列化。
+    result.actionCues = (result.actionCues ?? []).filter(
+      (c) => validateActionCue(result, c, { ignoreCueId: c.id }) === null,
+    );
+    if (result.actionCues.length === 0) delete result.actionCues;
+  }
   return result;
 }
 
+export function validateScenarioInvariants(scenario: TacticScenario): string | null {
+  for (const cue of scenario.actionCues ?? []) {
+    const err = validateActionCue(scenario, cue, { ignoreCueId: cue.id });
+    if (err) return err;
+  }
+  for (const actor of scenario.actors) {
+    if (actor.kind !== 'ball') continue;
+    const wps = sortWaypoints(actor.waypoints);
+    const last = wps[wps.length - 1];
+    if (last && (last.flight || last.arcHeight !== undefined)) {
+      return '足球最后一个关键帧不能保留飞行段或弧顶高度标记（它后面没有球路段）';
+    }
+    for (let i = 0; i < wps.length - 1; i += 1) {
+      if (!wps[i].flight && (waypointHeight(wps[i]) > 0 || waypointHeight(wps[i + 1]) > 0)) {
+        return `第 ${i + 1} 段被标为地面滚动段，但端点离地高度不为 0；地面滚动段必须全程贴地`;
+      }
+    }
+  }
+  return null;
+}
+
+export function summarizeAffectedCues(cues: TacticActionCue[]): string {
+  const counts = new Map<string, number>();
+  for (const cue of cues) {
+    const label = actionCueKindLabel(cue);
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  const detail = Array.from(counts.entries()).map(([label, n]) => `${label} ${n} 个`).join('、');
+  return `共 ${cues.length} 个动作片段${detail ? `（${detail}）` : ''}`;
+}
+
+/** 预览删除球员会连带移除哪些动作（纯函数，不修改场景）。 */
+export function previewRemoveActorCues(scenario: TacticScenario, actorId: string): { cues: TacticActionCue[]; count: number; summary: string } {
+  const cues = (scenario.actionCues ?? []).filter((cue) => cue.actorId === actorId || cue.partnerId === actorId);
+  return { cues, count: cues.length, summary: summarizeAffectedCues(cues) };
+}
+
+/** 预览修改演示时长会连带移除哪些动作（纯函数，不修改场景）。 */
+export function previewDurationChangeCues(scenario: TacticScenario, nextDurationRaw: number): { nextDuration: number; cues: TacticActionCue[]; count: number; summary: string } {
+  const nextDuration = Math.min(
+    TACTIC_LIMITS.maxDuration,
+    Math.max(TACTIC_LIMITS.minDuration, Math.round(nextDurationRaw * 10) / 10),
+  );
+  if (nextDuration >= scenario.duration) return { nextDuration, cues: [], count: 0, summary: '' };
+  const after = setScenarioDuration(scenario, nextDuration);
+  const keptIds = new Set((after.actionCues ?? []).map((c) => c.id));
+  const cues = (scenario.actionCues ?? []).filter((c) => !keptIds.has(c.id));
+  return { nextDuration, cues, count: cues.length, summary: summarizeAffectedCues(cues) };
+}
+
+class DraftStorageWriteError extends Error {
+  constructor(cause: unknown) {
+    super('localStorage write failed');
+    this.name = 'DraftStorageWriteError';
+    void cause;
+  }
+}
+
+export function describeDraftSaveError(error: unknown): string {
+  if (error instanceof DraftStorageWriteError) {
+    return '本机浏览器存储写入失败（空间不足、隐私模式或存储被禁用），本次草稿未保存；场景数据本身有效。';
+  }
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  return `动作或球路数据不满足保存约束，本机草稿未写入：${msg || '未知校验错误'}。请先调整数据，场景不会被自动删减。`;
+}
+
+export function writeScenarioDraftToStorage(storage: Pick<Storage, 'setItem'>, key: string, scenario: TacticScenario): string {
+  const serialized = serializeTacticScenario(scenario);
+  try {
+    storage.setItem(key, serialized);
+  } catch (error) {
+    throw new DraftStorageWriteError(error);
+  }
+  return serialized;
+}
+
+export interface ActionMarkerLayoutItem {
+  cue: TacticActionCue;
+  lane: number;
+  leftPx: number;
+  widthPx: number;
+  topPx: number;
+  heightPx: number;
+}
+
+export interface ActionMarkerLayout {
+  laneCount: number;
+  trackHeightPx: number;
+  items: ActionMarkerLayoutItem[];
+}
+
+/**
+ * 时间轴动作标记像素布局：按实际像素矩形贪心分 Lane（含最小触摸宽度预留和 2px 间隙），
+ * 不同 Lane 上下堆叠，保证任意两个标记矩形绝不相互遮挡且手机端拥有足够点击命中尺寸。
+ */
+export function computeActionMarkerLayout(
+  cues: TacticActionCue[],
+  duration: number,
+  trackWidth: number,
+): ActionMarkerLayout {
+  const w = Math.max(120, Number.isFinite(trackWidth) ? trackWidth : 560);
+  const safeDuration = Math.max(0.1, Number.isFinite(duration) ? duration : 1);
+  const narrow = w < 480;
+  const minWidthPx = narrow ? 72 : 60;
+  const heightPx = narrow ? 32 : 26;
+  const lanePitch = narrow ? 38 : 32;
+  const pad = 6;
+  const minW = Math.min(minWidthPx, w);
+
+  const boxes = cues.map((cue) => {
+    const naturalWidth = Math.max(0, ((cue.endTime - cue.startTime) / safeDuration) * w);
+    const widthPx = Math.min(w, Math.max(minW, naturalWidth));
+    const rawLeft = (cue.startTime / safeDuration) * w;
+    const leftPx = Math.max(0, Math.min(w - widthPx, rawLeft));
+    return { cue, leftPx, widthPx, lane: 0 };
+  });
+  boxes.sort((a, b) => a.leftPx - b.leftPx || a.cue.endTime - b.cue.endTime || a.cue.id.localeCompare(b.cue.id));
+
+  const laneRights: number[] = [];
+  for (const box of boxes) {
+    let lane = laneRights.findIndex((rightEdge) => box.leftPx >= rightEdge + 2);
+    if (lane < 0) {
+      lane = laneRights.length;
+      laneRights.push(box.leftPx + box.widthPx);
+    } else {
+      laneRights[lane] = box.leftPx + box.widthPx;
+    }
+    box.lane = lane;
+  }
+  const laneCount = Math.max(1, laneRights.length);
+  const items = boxes.map((box) => ({
+    cue: box.cue,
+    lane: box.lane,
+    leftPx: Number(box.leftPx.toFixed(2)),
+    widthPx: Number(box.widthPx.toFixed(2)),
+    topPx: pad + box.lane * lanePitch,
+    heightPx,
+  }));
+  return {
+    laneCount,
+    trackHeightPx: cues.length > 0 ? laneCount * lanePitch + pad * 2 - (lanePitch - heightPx) : 44,
+    items,
+  };
+}
+
+export function actionMarkerShortLabel(cue: TacticActionCue): string {
+  if (cue.kind === 'slide-tackle') return cue.foot === 'left' ? '左铲' : '右铲';
+  if (cue.kind === 'header-contest') return cue.partnerId ? '双人争顶' : '争顶';
+  return `扑${cue.heightLevel === 'high' ? '高' : cue.heightLevel === 'low' ? '低' : '平'}${cue.side === 'right' ? '右' : '左'}`;
+}
+
 export function serializeTacticScenario(scenario: TacticScenario): string {
-  return JSON.stringify(normalizeTacticScenario(scenario, { strictActionCues: true }), null, 2);
+  const normalized = normalizeTacticScenario(scenario, { strictActionCues: true });
+  const invariantError = validateScenarioInvariants(normalized);
+  if (invariantError) throw new Error(invariantError);
+  return JSON.stringify(normalized, null, 2);
 }
 
 export function parseTacticScenarioJson(text: string): TacticScenario {

@@ -22,7 +22,7 @@
 2. **确定性足球纯滚动 `src/lib/ball-motion.ts`**
    - 旋转采用世界坐标前乘四元数积分：对轨迹每一段在 `[firstT, t]` 内的重叠区间，计算位移向量 `Δp=(dx,0,dz)`、旋转轴 `normalize((0,1,0) × Δp)` 与角位移 `段位移长度 / visualRadius`，按轨迹顺序 `premultiply` 得到 `Q(t)`。
    - 不使用“上一帧朝向 + 帧间增量”，所以朝向严格只取决于轨迹与时间 `t`；暂停时位置不变则朝向不变，拖动时间轴或变速后回到同一 `t` 得到完全相同的四元数，也不会在回放循环中残留上一圈姿态。渲染时只旋转球体子 mesh（`ballMesh.quaternion`），外层 group 不旋转，保证选中环、拾取体和路径标记不受影响。
-   - 滚动半径取渲染用**视觉半径**（`tokenScale * 0.19 * (officialR / officialR11)`），使球底精确贴地（球心高度 = 地面高度 + 视觉半径）且线速度/角速度满足无滑移关系；视觉半径同时保留官方半径比例差异（十一人制 0.437m、五人制约 0.1735m）。拖球过程中通过 `skipActorId` 暂停轨迹重算，避免拖动预览被每帧滚动同步覆盖。
+   - 滚动半径取渲染用**视觉半径**（`tokenScale * 0.19 * (officialR / officialR11)`），使球底精确贴地（球心高度 = 地面高度 + 视觉半径）且线速度/角速度满足无滑移关系；视觉半径同时保留官方半径比例差异（十一人制 0.437m、五人制约 0.1735m）。【2027-01 修订注：后续 ADR 0005 复核统一物理米制后，视觉半径改为 `officialR × 2.05`（十一人制 0.225m、五人制 0.206m），地面滚动段限定两端球底高度均为 0m，无滑移公式不变。】拖球过程中通过 `skipActorId` 暂停轨迹重算，避免拖动预览被每帧滚动同步覆盖。
 
 3. **向后兼容的守门员角色**
    - `TacticActor` 增加可选 `isGoalkeeper?: boolean`，`schemaVersion` 保持 `1`；`normalizeActor` 只对 `kind === 'player' && value.isGoalkeeper === true` 输出 `true`，旧数据、旧草稿、旧 D1 JSON 缺省为 `false`，足球强制 `false`。云端 Pages Functions 已复用 `normalizeTacticScenario` 读写 JSON，因此 D1 表结构无需迁移。

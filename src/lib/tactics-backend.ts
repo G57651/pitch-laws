@@ -25,7 +25,7 @@ function readDemoTactics(userId: string): StoredTacticScenario[] {
       if (!item || typeof item !== 'object') continue;
       const value = item as Record<string, unknown>;
       try {
-        const scenario = normalizeTacticScenario(value);
+        const scenario = normalizeTacticScenario(value, { strictActionCues: true });
         const id = typeof value.id === 'string' && value.id ? value.id : createTacticId('tactic');
         list.push({
           ...scenario,
@@ -86,7 +86,7 @@ function toStored(
   createdAt = new Date().toISOString(),
   updatedAt = new Date().toISOString(),
 ): StoredTacticScenario {
-  return { ...normalizeTacticScenario(scenario), id, createdAt, updatedAt };
+  return { ...normalizeTacticScenario(scenario, { strictActionCues: true }), id, createdAt, updatedAt };
 }
 
 function mapServerScenario(value: unknown): StoredTacticScenario {
@@ -94,7 +94,7 @@ function mapServerScenario(value: unknown): StoredTacticScenario {
   const record = value as Record<string, unknown>;
   const id = typeof record.id === 'string' ? record.id : '';
   if (!id) throw new Error('云端返回的演示数据缺少 id');
-  const scenario = normalizeTacticScenario(record);
+  const scenario = normalizeTacticScenario(record, { strictActionCues: true });
   return {
     ...scenario,
     id,
