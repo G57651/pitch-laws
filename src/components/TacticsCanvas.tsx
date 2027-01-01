@@ -2,6 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
+  createPlayerModel,
+  disposePlayerTemplate,
+  loadPlayerTemplate,
+  updatePlayerAnimations,
+  type PlayerTemplate,
+} from '@/lib/player-model';
+import {
   actorPointAt,
   clampTacticPoint,
   TACTIC_PITCHES,
@@ -65,8 +72,15 @@ function disposeMaterial(material: THREE.Material | THREE.Material[] | undefined
     material.forEach(disposeMaterial);
     return;
   }
-  const withMap = material as THREE.Material & { map?: THREE.Texture | null };
-  if (withMap.map) withMap.map.dispose();
+  if (material.userData?.keepTextures !== true) {
+    const withTextures = material as THREE.Material & Record<string, unknown>;
+    for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'alphaMap', 'emissiveMap']) {
+      const texture = withTextures[key];
+      if (texture && typeof (texture as THREE.Texture).dispose === 'function') {
+        (texture as THREE.Texture).dispose();
+      }
+    }
+  }
   material.dispose();
 }
 
@@ -76,7 +90,7 @@ function disposeTree(root: THREE.Object3D) {
       geometry?: THREE.BufferGeometry;
       material?: THREE.Material | THREE.Material[];
     };
-    renderable.geometry?.dispose();
+    if (renderable.geometry?.userData?.shared !== true) renderable.geometry?.dispose();
     disposeMaterial(renderable.material);
   });
   root.clear();
@@ -412,7 +426,57 @@ function drawNumberTexture(number: number, color: string): THREE.CanvasTexture {
   return texture;
 }
 
-function createPlayerToken(actor: TacticActor, scale: number, accent: string): THREE.Group {
+function addPlayerOverlay(
+  group: THREE.Group,
+  actor: TacticActor,
+  scale: number,
+  accent: string,
+) {
+  const teamColor = tacticTeamColor(actor.team);
+  const hitProxy = new THREE.Mesh(
+    new THREE.CylinderGeometry(scale * 0.5, scale * 0.5, scale * 2.25, 8),
+    new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      colorWrite: false,
+    }),
+  );
+  hitProxy.position.y = scale * 1.12;
+  hitProxy.userData.hitProxy = true;
+  group.add(hitProxy);
+
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(scale * 0.55, scale * 0.68, 48),
+    new THREE.MeshBasicMaterial({
+      color: accent,
+      transparent: true,
+      opacity: 0.95,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.075;
+  ring.visible = false;
+  ring.renderOrder = 3;
+  group.add(ring);
+  group.userData.selectionRing = ring;
+
+  const labelMaterial = new THREE.SpriteMaterial({
+    map: drawNumberTexture(actor.number, teamColor),
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const label = new THREE.Sprite(labelMaterial);
+  label.scale.set(scale * 0.88, scale * 0.88, 1);
+  label.position.y = scale * 2.55;
+  label.renderOrder = 8;
+  group.add(label);
+}
+
+function createPrimitivePlayerToken(actor: TacticActor, scale: number, accent: string): THREE.Group {
   const group = new THREE.Group();
   group.userData.actorId = actor.id;
   group.userData.kind = actor.kind;
@@ -576,47 +640,24 @@ function createPlayerToken(actor: TacticActor, scale: number, accent: string): T
     [0.94, 1, 0.98],
   );
 
-  const hitProxy = new THREE.Mesh(
-    new THREE.CylinderGeometry(scale * 0.5, scale * 0.5, scale * 2.25, 8),
-    new THREE.MeshBasicMaterial({
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      colorWrite: false,
-    }),
-  );
-  hitProxy.position.y = scale * 1.12;
-  hitProxy.userData.hitProxy = true;
-  group.add(hitProxy);
+  addPlayerOverlay(group, actor, scale, accent);
+  return group;
+}
 
-  const ring = new THREE.Mesh(
-    new THREE.RingGeometry(scale * 0.55, scale * 0.68, 48),
-    new THREE.MeshBasicMaterial({
-      color: accent,
-      transparent: true,
-      opacity: 0.95,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    }),
-  );
-  ring.rotation.x = -Math.PI / 2;
-  ring.position.y = 0.075;
-  ring.visible = false;
-  ring.renderOrder = 3;
-  group.add(ring);
-  group.userData.selectionRing = ring;
-
-  const labelMaterial = new THREE.SpriteMaterial({
-    map: drawNumberTexture(actor.number, teamColor),
-    transparent: true,
-    depthTest: false,
-    depthWrite: false,
-  });
-  const label = new THREE.Sprite(labelMaterial);
-  label.scale.set(scale * 0.88, scale * 0.88, 1);
-  label.position.y = scale * 2.55;
-  label.renderOrder = 8;
-  group.add(label);
+function createPlayerToken(
+  actor: TacticActor,
+  scale: number,
+  accent: string,
+  template: PlayerTemplate | null,
+): THREE.Group {
+  if (!template) return createPrimitivePlayerToken(actor, scale, accent);
+  const group = new THREE.Group();
+  group.userData.actorId = actor.id;
+  group.userData.kind = actor.kind;
+  const model = createPlayerModel(actor, scale, template);
+  group.add(model.root);
+  group.userData.animator = model.animator;
+  addPlayerOverlay(group, actor, scale, accent);
   return group;
 }
 
@@ -840,6 +881,7 @@ export default function TacticsCanvas({
   const pathsGroupRef = useRef<THREE.Group | null>(null);
   const actorObjectsRef = useRef<Map<string, THREE.Group>>(new Map());
   const waypointHandlesRef = useRef<WaypointHandle[]>([]);
+  const playerTemplateRef = useRef<PlayerTemplate | null>(null);
   const resetCameraRef = useRef<(() => void) | null>(null);
   const draggingRef = useRef<DragState | null>(null);
   const dragPointRef = useRef<TacticPoint | null>(null);
@@ -847,6 +889,7 @@ export default function TacticsCanvas({
   const stateRef = useRef({ scenario, currentTime, selectedId, tool });
   const [ready, setReady] = useState(false);
   const [sceneError, setSceneError] = useState<string | null>(null);
+  const [playerTemplateStatus, setPlayerTemplateStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
 
   handlersRef.current = { onSelectActor, onMoveActor, onMoveWaypoint, onAddAt };
   stateRef.current = { scenario, currentTime, selectedId, tool };
@@ -858,6 +901,33 @@ export default function TacticsCanvas({
         .join('|')}`,
     [scenario.mode, scenario.actors],
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    loadPlayerTemplate()
+      .then((template) => {
+        if (cancelled) {
+          disposePlayerTemplate(template);
+          return;
+        }
+        const previous = playerTemplateRef.current;
+        playerTemplateRef.current = template;
+        if (previous) disposePlayerTemplate(previous);
+        setPlayerTemplateStatus('ready');
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setPlayerTemplateStatus('failed');
+          console.warn('球员模型加载失败，继续使用简化人形。', error);
+        }
+      });
+    return () => {
+      cancelled = true;
+      const template = playerTemplateRef.current;
+      playerTemplateRef.current = null;
+      if (template) disposePlayerTemplate(template);
+    };
+  }, []);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -1158,6 +1228,11 @@ export default function TacticsCanvas({
       frameId = requestAnimationFrame(render);
       if (!inView) return;
       controls.update();
+      updatePlayerAnimations(
+        stateRef.current.scenario.actors,
+        actorObjectsRef.current,
+        stateRef.current.currentTime,
+      );
       renderer.render(scene, camera);
     };
     render();
@@ -1208,10 +1283,16 @@ export default function TacticsCanvas({
     const accent = scenario.mode === 'futsal' ? '#2FB8A6' : '#F2C230';
     const scale = TACTIC_PITCHES[scenario.mode].tokenScale;
     for (const actor of scenario.actors) {
-      const group =
-        actor.kind === 'ball'
-          ? createBallToken(actor, scale, accent)
-          : createPlayerToken(actor, scale, accent);
+      let group: THREE.Group;
+      if (actor.kind === 'ball') {
+        group = createBallToken(actor, scale, accent);
+      } else if (playerTemplateRef.current) {
+        group = createPlayerToken(actor, scale, accent, playerTemplateRef.current);
+      } else if (playerTemplateStatus === 'failed') {
+        group = createPlayerToken(actor, scale, accent, null);
+      } else {
+        continue;
+      }
       actorsGroup.add(group);
       actorObjectsRef.current.set(actor.id, group);
     }
@@ -1225,7 +1306,7 @@ export default function TacticsCanvas({
       const ring = group.userData.selectionRing as THREE.Object3D | undefined;
       if (ring) ring.visible = id === selectedId;
     }
-  }, [ready, actorSignature, scenario.mode]);
+  }, [ready, actorSignature, scenario.mode, playerTemplateStatus]);
 
   useEffect(() => {
     if (!ready) return;
@@ -1264,7 +1345,7 @@ export default function TacticsCanvas({
 
   return (
     <div className="relative h-full w-full overflow-hidden rounded-[18px]" style={{ background: 'radial-gradient(circle at 50% 22%, var(--theme-primary) 0%, var(--theme-primary-deep) 74%)' }}>
-      <div ref={hostRef} className="h-full w-full" role="img" aria-label="可交互的 3D 足球战术沙盘：拖拽棋子调整站位，拖动轨迹圆点修改路径，旋转或缩放球场查看空间关系" />
+      <div ref={hostRef} className="h-full w-full" role="img" aria-label="可交互的 3D 足球战术沙盘：拖拽球员调整站位，拖动轨迹圆点修改路径，旋转或缩放球场查看空间关系" />
       {!ready && !sceneError && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#06150f]/50 text-sm font-medium text-cream/80">
           正在加载 3D 球场…
@@ -1277,6 +1358,11 @@ export default function TacticsCanvas({
       )}
       {ready && !sceneError && (
         <>
+          {playerTemplateStatus === 'loading' && (
+            <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-cream/15 bg-black/35 px-3 py-1.5 text-[11.5px] text-cream/75 backdrop-blur">
+              正在加载球员模型…
+            </div>
+          )}
           <button
             type="button"
             onClick={() => resetCameraRef.current?.()}
@@ -1290,7 +1376,7 @@ export default function TacticsCanvas({
             重置视角
           </button>
           <div className="pointer-events-none absolute bottom-3 left-3 hidden rounded-full border border-cream/15 bg-black/25 px-3 py-1.5 text-[11.5px] text-cream/70 backdrop-blur sm:block">
-            拖动旋转 · 双指/滚轮缩放 · 点击棋子拖动站位
+            拖动旋转 · 双指/滚轮缩放 · 点击球员拖动站位
           </div>
         </>
       )}

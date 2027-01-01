@@ -246,7 +246,7 @@ function TacticsWorkspace() {
       setScenario(result.scenario);
       setSelectedId(result.actor.id);
       setTool('select');
-      showNotice('info', '足球已放置在球场上；拖动棋子可以在当前时间记录新位置。');
+      showNotice('info', '足球已放置在球场上；拖动对象可以在当前时间记录新位置。');
       return;
     }
     const team = nextTool === 'add-attack' ? 'attack' : 'defense';
@@ -260,7 +260,7 @@ function TacticsWorkspace() {
     setTool('select');
     showNotice(
       'info',
-      `已添加${team === 'attack' ? '进攻' : '防守'} ${result.actor.number} 号。可直接拖动棋子调整站位，再次选择工具可继续添加。`,
+      `已添加${team === 'attack' ? '进攻' : '防守'} ${result.actor.number} 号。可直接拖动球员调整站位，再次选择工具可继续添加。`,
     );
   };
 
@@ -569,10 +569,10 @@ function TacticsWorkspace() {
               </div>
               <p className="mt-2.5 text-[12px] leading-snug text-muted sm:text-[12.5px] sm:leading-relaxed">
                 {tool === 'select'
-                  ? '选择工具下：拖动棋子会记录当前时间的位置；拖动带光环的轨迹圆点可直接修改已有路径；空白处拖动可旋转视角。'
+                  ? '选择工具下：拖动球员或足球会记录当前时间的位置；拖动带光环的轨迹圆点可直接修改已有路径；空白处拖动可旋转视角。'
                   : tool === 'add-ball'
                     ? '点击球场放置足球；如果场上已有足球，会在当前时间记录它的新位置。'
-                    : '点击球场放置球员；放置后会自动回到选择工具，可直接拖动棋子，再次点击按钮可继续添加。'}
+                    : '点击球场放置球员；放置后会自动回到选择工具，可直接拖动球员，再次点击按钮可继续添加。'}
               </p>
             </div>
           </div>
@@ -650,7 +650,7 @@ function TacticsWorkspace() {
                     )}
                   </div>
                   <p className="mt-2 text-[12px] leading-relaxed text-muted">
-                    当前有 {selectedActor.waypoints.length} 个关键帧。点击时间标签可跳到该时刻；拖动球场上带光环的轨迹圆点可直接改路径，也可以停好时间后拖动棋子记录新位置。
+                    当前有 {selectedActor.waypoints.length} 个关键帧。点击时间标签可跳到该时刻；拖动球场上带光环的轨迹圆点可直接改路径，也可以停好时间后拖动球员或足球记录新位置。
                   </p>
                   <div className="mt-2.5 flex flex-wrap gap-1.5">
                     {selectedActor.waypoints.map((waypoint) => (
@@ -699,7 +699,7 @@ function TacticsWorkspace() {
                 </div>
               ) : (
                 <p className="mt-3 text-[13px] leading-relaxed text-muted">
-                  在球场上点击一个棋子，或者从下面的对象列表中选择，即可编辑它的号码、位置和轨迹。
+                  在球场上点击一个对象，或者从下面的对象列表中选择，即可编辑它的号码、位置和轨迹。
                 </p>
               )}
 
@@ -934,13 +934,13 @@ function TacticsWorkspace() {
           <div className="card-flat p-4">
             <p className="eyebrow text-grass">01 · 摆位</p>
             <p className="mt-2 text-[13px] leading-relaxed text-muted">
-              点击工具后在球场上放置进攻球员、防守球员和足球。每个棋子都有自己的号码与颜色，便于辨认。
+              点击工具后在球场上放置进攻球员、防守球员和足球。每个对象都有自己的号码与颜色，便于辨认。
             </p>
           </div>
           <div className="card-flat p-4">
             <p className="eyebrow text-grass">02 · 记录轨迹</p>
             <p className="mt-2 text-[13px] leading-relaxed text-muted">
-              把时间轴停在某个时刻并拖动棋子可记录新位置；选中对象后，也可直接拖动球场上的轨迹圆点调整已有路径。
+              把时间轴停在某个时刻并拖动球员或足球可记录新位置；选中对象后，也可直接拖动球场上的轨迹圆点调整已有路径。
             </p>
           </div>
           <div className="card-flat p-4">
