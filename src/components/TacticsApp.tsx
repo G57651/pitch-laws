@@ -245,9 +245,10 @@ function TacticsWorkspace() {
     }
     setScenario(result.scenario);
     setSelectedId(result.actor.id);
+    setTool('select');
     showNotice(
       'info',
-      `已添加${team === 'attack' ? '进攻' : '防守'} ${result.actor.number} 号。继续点击球场可添加同队球员。`,
+      `已添加${team === 'attack' ? '进攻' : '防守'} ${result.actor.number} 号。可直接拖动棋子调整站位，再次选择工具可继续添加。`,
     );
   };
 
@@ -551,7 +552,7 @@ function TacticsWorkspace() {
                   ? '选择工具下：拖动棋子会在当前时间插入或更新关键帧；在球场空白处拖动可旋转视角。'
                   : tool === 'add-ball'
                     ? '点击球场放置足球；如果场上已有足球，会在当前时间记录它的新位置。'
-                    : '点击球场放置球员；保持当前工具可以连续添加，切换到「选择 / 移动」后即可拖动棋子。'}
+                    : '点击球场放置球员；放置后会自动回到选择工具，可直接拖动棋子，再次点击按钮可继续添加。'}
               </p>
             </div>
           </div>
