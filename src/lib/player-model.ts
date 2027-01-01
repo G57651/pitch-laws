@@ -2,11 +2,18 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import {
+  LOCOMOTION_ANCHORS,
+  LOCOMOTION_NATIVE_STRIDE,
   actorGaitPhase,
+  actorLocomotionSpeed,
   actorMotionSpeed,
   actorTurnRate,
-  gaitPoseForSpeed,
-  type GaitPoseParameters,
+  bodySpeedForSpeed,
+  footStanceWeightsForPhase,
+  locomotionWeightsForSpeed,
+  mapGaitPhaseToClip,
+  strideScaleForBodySpeed,
+  type LocomotionWeights,
 } from './player-motion';
 import { tacticTeamColor, type TacticActor } from './tactics';
 
@@ -14,30 +21,46 @@ export const PLAYER_MODEL_URL = '/models/players/player-athlete.glb';
 
 type BaseKitPiece = 'shirt' | 'shorts' | 'socks' | 'boots';
 type KitPiece = BaseKitPiece | 'gloves' | 'collar';
-type AxisName = 'x' | 'y' | 'z';
-type RotationSpec = [AxisName, number];
+type LocomotionKind = 'idle' | 'walk' | 'jog' | 'sprint';
 
-interface BonePose {
-  bone: THREE.Bone;
-  restLocal: THREE.Quaternion;
-  restModelQ: THREE.Quaternion;
+interface TrackData {
+  times: ArrayLike<number>;
+  values: ArrayLike<number>;
+}
+
+interface PreparedLocomotionClip {
+  duration: number;
+  rotations: Map<string, TrackData>;
+  pelvisPosition: TrackData | null;
+}
+
+interface PreparedLocomotion {
+  clips: (PreparedLocomotionClip | null)[];
+  boneNames: string[];
+}
+
+interface BoneTrackSlot {
+  bone: THREE.Bone | null;
+  tracks: (TrackData | undefined)[];
 }
 
 export interface PlayerTemplate {
   scene: THREE.Group;
   body: THREE.SkinnedMesh;
   clothing: Record<KitPiece, THREE.BufferGeometry | null>;
+  animations: THREE.AnimationClip[];
 }
 
 export interface PlayerAnimator {
   modelRoot: THREE.Group;
-  bones: Map<string, BonePose>;
-  restLocalByUuid: Map<string, THREE.Quaternion>;
-  jointOrder: string[];
-  restDirections: Map<string, THREE.Vector3>;
-  basePosition: THREE.Vector3;
-  bobAmplitude: number;
-  unitScale: number;
+  visual: THREE.Object3D;
+  prepared: PreparedLocomotion | null;
+  slots: BoneTrackSlot[];
+  pelvisPosTracks: (TrackData | null)[];
+  bones: Map<string, THREE.Bone>;
+  pelvisRestLocal: THREE.Vector3;
+  pelvisUpLocal: THREE.Vector3;
+  pelvisUpModelVertical: number;
   tokenScale: number;
 }
 
@@ -50,31 +73,24 @@ export const GOALKEEPER_KIT = {
 
 const BODY_HEIGHT = 1.79;
 const WORLD_X = new THREE.Vector3(1, 0, 0);
-const WORLD_Y = new THREE.Vector3(0, 1, 0);
 const WORLD_Z = new THREE.Vector3(0, 0, 1);
-const AXIS_VECTORS: Record<AxisName, THREE.Vector3> = { x: WORLD_X, y: WORLD_Y, z: WORLD_Z };
 
-const POSE_BONE_NAMES = [
+const LOCOMOTION_CLIP_NAMES: Record<LocomotionKind, string> = {
+  idle: 'Idle_Loop',
+  walk: 'Walk_Loop',
+  jog: 'Jog_Fwd_Loop',
+  sprint: 'Sprint_Loop',
+};
+
+const HELPER_BONE_NAMES = [
   'pelvis',
   'spine_01',
-  'spine_02',
-  'spine_03',
-  'neck_01',
-  'Head',
-  'upperarm_l',
-  'upperarm_r',
-  'lowerarm_l',
-  'lowerarm_r',
-  'hand_l',
-  'hand_r',
   'thigh_l',
   'thigh_r',
   'calf_l',
   'calf_r',
   'foot_l',
   'foot_r',
-  'ball_l',
-  'ball_r',
 ];
 
 function findSkinnedBody(scene: THREE.Object3D): THREE.SkinnedMesh | null {
@@ -214,7 +230,7 @@ export async function loadPlayerTemplate(url = PLAYER_MODEL_URL): Promise<Player
     if (geometry) geometry.userData.shared = true;
   }
 
-  return { scene, body, clothing };
+  return { scene, body, clothing, animations: gltf.animations };
 }
 
 function hashSeed(value: string): number {
@@ -238,82 +254,198 @@ function findBone(root: THREE.Object3D, name: string): THREE.Bone | null {
   return bone.isBone ? bone : null;
 }
 
-function hierarchyDepth(object: THREE.Object3D, stopAt: THREE.Object3D): number {
-  let depth = 0;
-  let current: THREE.Object3D | null = object;
-  while (current && current !== stopAt) {
-    depth += 1;
+const NODE_CHAIN: THREE.Object3D[] = [];
+
+function modelQuaternionRelative(visual: THREE.Object3D, obj: THREE.Object3D, out: THREE.Quaternion): THREE.Quaternion {
+  NODE_CHAIN.length = 0;
+  let current: THREE.Object3D | null = obj;
+  while (current && current !== visual) {
+    NODE_CHAIN.push(current);
     current = current.parent;
   }
-  return depth;
+  out.identity();
+  for (let i = NODE_CHAIN.length - 1; i >= 0; i -= 1) out.multiply(NODE_CHAIN[i].quaternion);
+  return out.normalize();
+}
+
+const LOCOMOTION_KINDS: LocomotionKind[] = ['idle', 'walk', 'jog', 'sprint'];
+
+const PREPARED_LOCOMOTION_CACHE = new WeakMap<THREE.AnimationClip[], PreparedLocomotion>();
+
+function prepareLocomotionClips(animations: THREE.AnimationClip[]): PreparedLocomotion | null {
+  const cached = PREPARED_LOCOMOTION_CACHE.get(animations);
+  if (cached) return cached;
+
+  const clips: (PreparedLocomotionClip | null)[] = LOCOMOTION_KINDS.map((kind) => {
+    const clip = animations.find((item) => item.name === LOCOMOTION_CLIP_NAMES[kind]);
+    if (!clip) return null;
+    const rotations = new Map<string, TrackData>();
+    let pelvisPosition: TrackData | null = null;
+    for (const track of clip.tracks) {
+      const dot = track.name.lastIndexOf('.');
+      if (dot <= 0) continue;
+      const nodeName = track.name.slice(0, dot);
+      const prop = track.name.slice(dot + 1);
+      if (prop === 'quaternion') rotations.set(nodeName, { times: track.times, values: track.values });
+      else if (prop === 'position' && nodeName === 'pelvis') pelvisPosition = { times: track.times, values: track.values };
+    }
+    return { duration: clip.duration, rotations, pelvisPosition };
+  });
+  if (clips.every((c) => !c)) return null;
+
+  const boneSet = new Set<string>();
+  for (const c of clips) {
+    if (c) for (const name of c.rotations.keys()) boneSet.add(name);
+  }
+  const prepared: PreparedLocomotion = { clips, boneNames: Array.from(boneSet).sort() };
+  PREPARED_LOCOMOTION_CACHE.set(animations, prepared);
+  return prepared;
+}
+
+function findKeyframeIndex(times: ArrayLike<number>, t: number): number {
+  let lo = 0;
+  let hi = times.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (times[mid] <= t) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+const SLERP_NEXT_Q = new THREE.Quaternion();
+
+function sampleRotationTrack(track: TrackData, duration: number, time: number, out: THREE.Quaternion): THREE.Quaternion {
+  const times = track.times;
+  const values = track.values;
+  const last = times.length - 1;
+  if (last <= 0) {
+    out.set(values[0], values[1], values[2], values[3]);
+    return out.normalize();
+  }
+  const t = Math.max(0, Math.min(duration, time));
+  const i0 = Math.min(last - 1, findKeyframeIndex(times, t));
+  const i1 = Math.min(last, i0 + 1);
+  const t0 = times[i0];
+  const t1 = times[i1];
+  const alpha = Math.max(0, Math.min(1, (t - t0) / Math.max(1e-8, t1 - t0)));
+  out.set(values[i0 * 4], values[i0 * 4 + 1], values[i0 * 4 + 2], values[i0 * 4 + 3]);
+  SLERP_NEXT_Q.set(values[i1 * 4], values[i1 * 4 + 1], values[i1 * 4 + 2], values[i1 * 4 + 3]);
+  return out.slerp(SLERP_NEXT_Q, alpha).normalize();
+}
+
+function samplePositionTrack(track: TrackData, duration: number, time: number, out: THREE.Vector3): THREE.Vector3 {
+  const times = track.times;
+  const values = track.values;
+  const last = times.length - 1;
+  if (last <= 0) return out.set(values[0], values[1], values[2]);
+  const t = Math.max(0, Math.min(duration, time));
+  const i0 = Math.min(last - 1, findKeyframeIndex(times, t));
+  const i1 = i0 + 1;
+  const t0 = times[i0];
+  const t1 = i1 < times.length ? times[i1] : duration;
+  const alpha = Math.max(0, Math.min(1, (t - t0) / Math.max(1e-8, t1 - t0)));
+  const i1Safe = i1 <= last ? i1 : 0;
+  const x0 = values[i0 * 3];
+  const y0 = values[i0 * 3 + 1];
+  const z0 = values[i0 * 3 + 2];
+  return out.set(
+    x0 + (values[i1Safe * 3] - x0) * alpha,
+    y0 + (values[i1Safe * 3 + 1] - y0) * alpha,
+    z0 + (values[i1Safe * 3 + 2] - z0) * alpha,
+  );
+}
+
+function modelPositionRelative(visual: THREE.Object3D, obj: THREE.Object3D, out: THREE.Vector3): THREE.Vector3 {
+  obj.getWorldPosition(out);
+  return visual.worldToLocal(out);
+}
+
+const SAMPLE_Q: THREE.Quaternion[] = [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()];
+const ACC_Q = new THREE.Quaternion();
+const SAMPLE_V: THREE.Vector3[] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+
+function blendTrackSamples(weights: number[], times: number[], durations: number[], clipTracks: (TrackData | null | undefined)[], isPosition: boolean, targetQ?: THREE.Quaternion, targetV?: THREE.Vector3): void {
+  if (isPosition && targetV) {
+    // Position tracks are linearly interpolated and weighted-averaged.
+    targetV.set(0, 0, 0);
+    let sumW = 0;
+    for (let c = 0; c < 4; c += 1) {
+      const w = weights[c];
+      const track = clipTracks[c];
+      if (!track || w <= 1e-6) continue;
+      samplePositionTrack(track, durations[c], times[c], SAMPLE_V[c]);
+      targetV.addScaledVector(SAMPLE_V[c], w);
+      sumW += w;
+    }
+    if (sumW > 1e-6) targetV.multiplyScalar(1 / sumW);
+    return;
+  }
+  if (!targetQ) return;
+  ACC_Q.identity();
+  let accW = 0;
+  for (let c = 0; c < 4; c += 1) {
+    const w = weights[c];
+    const track = clipTracks[c];
+    if (!track || w <= 1e-6) continue;
+    sampleRotationTrack(track, durations[c], times[c], SAMPLE_Q[c]);
+    if (accW <= 1e-9) {
+      ACC_Q.copy(SAMPLE_Q[c]);
+      accW = w;
+    } else {
+      ACC_Q.slerp(SAMPLE_Q[c], w / (accW + w));
+      accW += w;
+    }
+  }
+  targetQ.copy(ACC_Q).normalize();
 }
 
 function createPlayerAnimator(
   modelRoot: THREE.Group,
   visual: THREE.Object3D,
-  targetHeight: number,
+  animations: THREE.AnimationClip[],
   tokenScale: number,
 ): PlayerAnimator {
-  modelRoot.updateMatrixWorld(true);
-  const rootWorldPosition = modelRoot.getWorldPosition(new THREE.Vector3());
-  const rootWorldQuaternion = modelRoot.getWorldQuaternion(new THREE.Quaternion());
-  const rootWorldInverse = rootWorldQuaternion.clone().invert();
-
-  const bones = new Map<string, BonePose>();
-  for (const name of POSE_BONE_NAMES) {
+  const bones = new Map<string, THREE.Bone>();
+  for (const name of HELPER_BONE_NAMES) {
     const bone = findBone(visual, name);
-    if (!bone) continue;
-    const boneWorldQuaternion = bone.getWorldQuaternion(new THREE.Quaternion());
-    bones.set(name, {
-      bone,
-      restLocal: bone.quaternion.clone(),
-      restModelQ: rootWorldInverse.clone().multiply(boneWorldQuaternion).normalize(),
-    });
+    if (bone) bones.set(name, bone);
+  }
+  const prepared = prepareLocomotionClips(animations);
+  const slots: BoneTrackSlot[] = [];
+  const pelvisPosTracks: (TrackData | null)[] = [];
+  if (prepared) {
+    for (const boneName of prepared.boneNames) {
+      slots.push({
+        bone: findBone(visual, boneName),
+        tracks: prepared.clips.map((clip) => clip?.rotations.get(boneName)),
+      });
+    }
+    for (const clip of prepared.clips) pelvisPosTracks.push(clip?.pelvisPosition ?? null);
   }
 
-  const modelPosition = (name: string): THREE.Vector3 | null => {
-    const object = visual.getObjectByName(name);
-    if (!object) return null;
-    const world = object.getWorldPosition(new THREE.Vector3());
-    return world.sub(rootWorldPosition).applyQuaternion(rootWorldInverse);
-  };
-  const directionBetween = (fromName: string, toName: string): THREE.Vector3 | undefined => {
-    const from = modelPosition(fromName);
-    const to = modelPosition(toName);
-    if (!from || !to || from.distanceToSquared(to) < 1e-8) return undefined;
-    return to.sub(from).normalize();
-  };
-
-  const restDirections = new Map<string, THREE.Vector3>();
-  for (const [side, upper, lower, hand, thigh, calf, foot, ball] of [
-    ['l', 'upperarm_l', 'lowerarm_l', 'hand_l', 'thigh_l', 'calf_l', 'foot_l', 'ball_l'],
-    ['r', 'upperarm_r', 'lowerarm_r', 'hand_r', 'thigh_r', 'calf_r', 'foot_r', 'ball_r'],
-  ] as const) {
-    const upperDir = directionBetween(upper, lower);
-    const foreDir = directionBetween(lower, hand);
-    const thighDir = directionBetween(thigh, calf);
-    const calfDir = directionBetween(calf, foot);
-    const footDir = directionBetween(foot, ball);
-    if (upperDir) restDirections.set(`upperarm_${side}`, upperDir);
-    if (foreDir) restDirections.set(`lowerarm_${side}`, foreDir);
-    if (thighDir) restDirections.set(`thigh_${side}`, thighDir);
-    if (calfDir) restDirections.set(`calf_${side}`, calfDir);
-    if (footDir) restDirections.set(`foot_${side}`, footDir);
+  const pelvis = bones.get('pelvis');
+  const pelvisRestLocal = pelvis ? pelvis.position.clone() : new THREE.Vector3();
+  let pelvisUpLocal = new THREE.Vector3(0, 0, 1);
+  let pelvisUpModelVertical = 1;
+  if (pelvis?.parent) {
+    visual.updateMatrixWorld(true);
+    const parentWorldQ = pelvis.parent.getWorldQuaternion(new THREE.Quaternion());
+    pelvisUpLocal = new THREE.Vector3(0, 1, 0).applyQuaternion(parentWorldQ.clone().invert()).normalize();
+    const parentModelQ = modelQuaternionRelative(visual, pelvis.parent, new THREE.Quaternion());
+    pelvisUpModelVertical = Math.max(0.2, pelvisUpLocal.clone().applyQuaternion(parentModelQ).y);
   }
-
-  const jointOrder = Array.from(bones.keys()).sort(
-    (a, b) => hierarchyDepth(bones.get(a)!.bone, modelRoot) - hierarchyDepth(bones.get(b)!.bone, modelRoot),
-  );
 
   return {
     modelRoot,
+    visual,
+    prepared,
+    slots,
+    pelvisPosTracks,
     bones,
-    restLocalByUuid: new Map(Array.from(bones.values()).map((entry) => [entry.bone.uuid, entry.restLocal])),
-    jointOrder,
-    restDirections,
-    basePosition: modelRoot.position.clone(),
-    bobAmplitude: targetHeight * 0.03,
-    unitScale: targetHeight / BODY_HEIGHT,
+    pelvisRestLocal,
+    pelvisUpLocal,
+    pelvisUpModelVertical,
     tokenScale,
   };
 }
@@ -379,7 +511,7 @@ export function createPlayerModel(
   const resolvedBody = bodyMesh as THREE.SkinnedMesh | null;
   if (!resolvedBody) {
     root.add(visual);
-    return { root, animator: createPlayerAnimator(root, visual, targetHeight, scale) };
+    return { root, animator: createPlayerAnimator(root, visual, template.animations, scale) };
   }
 
   const teamColor = tacticTeamColor(actor.team);
@@ -416,178 +548,112 @@ export function createPlayerModel(
   root.add(visual);
   root.updateMatrixWorld(true);
   root.userData.kitRole = isGoalkeeper ? 'goalkeeper' : 'outfield';
-  return { root, animator: createPlayerAnimator(root, visual, targetHeight, scale) };
+  return { root, animator: createPlayerAnimator(root, visual, template.animations, scale) };
 }
 
-/**
- * 纯数学姿态求解：不改动场景骨骼，返回各关节的局部四元数，便于站立/跑动两支平滑 slerp。
- */
-function solvePose(
+const Q_MODEL_A = new THREE.Quaternion();
+const Q_MODEL_B = new THREE.Quaternion();
+const Q_PARENT = new THREE.Quaternion();
+const Q_CORR = new THREE.Quaternion();
+const Q_TARGET = new THREE.Quaternion();
+const Q_FOOT_SAVED = new THREE.Quaternion();
+const P_PELVIS_TMP = new THREE.Vector3();
+const V_FOOT = new THREE.Vector3();
+const V_FOOT_R = new THREE.Vector3();
+const V_HIP = new THREE.Vector3();
+const V_KNEE = new THREE.Vector3();
+
+function applyStrideAndTurnAdjustments(
   animator: PlayerAnimator,
-  compute: (api: {
-    setLocal: (name: string, specs: RotationSpec[]) => void;
-    setLimbDirection: (name: string, direction: THREE.Vector3) => void;
-    modelQuaternion: (name: string) => THREE.Quaternion;
-  }) => void,
-): Map<string, THREE.Quaternion> {
-  const overrides = new Map<string, THREE.Quaternion>();
-  const memo = new Map<string, THREE.Quaternion>();
-  const modelRoot = animator.modelRoot;
-
-  const modelQuaternionForObject = (object: THREE.Object3D): THREE.Quaternion => {
-    if (object === modelRoot || !object.parent) return new THREE.Quaternion();
-    const cached = memo.get(object.uuid);
-    if (cached) return cached.clone();
-    const local = overrides.get(object.uuid) ?? animator.restLocalByUuid.get(object.uuid) ?? object.quaternion;
-    const result = modelQuaternionForObject(object.parent).multiply(local).normalize();
-    memo.set(object.uuid, result.clone());
-    return result;
-  };
-
-  const api = {
-    setLocal: (name: string, specs: RotationSpec[]) => {
-      const entry = animator.bones.get(name);
-      if (!entry) return;
-      const parentQ = modelQuaternionForObject(entry.bone.parent ?? modelRoot);
-      const follow = parentQ.clone().multiply(entry.restLocal);
-      const delta = new THREE.Quaternion();
-      for (const [axis, angle] of specs) {
-        if (Math.abs(angle) < 1e-5) continue;
-        delta.multiply(new THREE.Quaternion().setFromAxisAngle(AXIS_VECTORS[axis], angle));
-      }
-      const targetModel = delta.multiply(follow).normalize();
-      const local = parentQ.invert().multiply(targetModel).normalize();
-      overrides.set(entry.bone.uuid, local);
-      memo.clear();
-    },
-    setLimbDirection: (name: string, direction: THREE.Vector3) => {
-      const entry = animator.bones.get(name);
-      const restDir = animator.restDirections.get(name);
-      if (!entry || !restDir || direction.lengthSq() < 1e-8) return;
-      const parentQ = modelQuaternionForObject(entry.bone.parent ?? modelRoot);
-      const align = new THREE.Quaternion().setFromUnitVectors(restDir, direction.clone().normalize());
-      const targetModel = align.multiply(entry.restModelQ).normalize();
-      const local = parentQ.invert().multiply(targetModel).normalize();
-      overrides.set(entry.bone.uuid, local);
-      memo.clear();
-    },
-    modelQuaternion: (name: string) => {
-      const entry = animator.bones.get(name);
-      return entry ? modelQuaternionForObject(entry.bone) : new THREE.Quaternion();
-    },
-  };
-
-  compute(api);
-
-  const result = new Map<string, THREE.Quaternion>();
-  for (const name of animator.jointOrder) {
-    const entry = animator.bones.get(name)!;
-    result.set(entry.bone.uuid, (overrides.get(entry.bone.uuid) ?? entry.restLocal).clone());
-  }
-  return result;
-}
-
-const wrapAngle = (value: number) => Math.atan2(Math.sin(value), Math.cos(value));
-
-function idleBranch(animator: PlayerAnimator, time: number, isGoalkeeper: boolean, seed: number) {
-  return solvePose(animator, ({ setLocal, setLimbDirection }) => {
-    const breath = Math.sin(time * 1.8 + (seed % 7));
-    const stanceAsymmetry = (((seed >> 3) % 100) / 100 - 0.5) * 0.04;
-    if (isGoalkeeper) {
-      setLocal('pelvis', [['x', 0.04], ['y', 0.02 * breath], ['z', 0.012 * breath]]);
-      setLocal('spine_01', [['x', 0.06]]);
-      setLocal('spine_02', [['x', 0.035], ['y', 0.025 * breath]]);
-      setLocal('spine_03', [['x', 0.015]]);
-      setLocal('neck_01', [['x', -0.06]]);
-      setLocal('Head', [['x', -0.035]]);
-    } else {
-      setLocal('pelvis', [['x', 0.015], ['y', 0.015 * breath], ['z', 0.008 * breath]]);
-      setLocal('spine_01', [['x', 0.018 + 0.006 * breath]]);
-      setLocal('spine_02', [['x', 0.016 + 0.008 * breath], ['y', 0.012 * breath]]);
-      setLocal('spine_03', [['x', 0.01]]);
-      setLocal('neck_01', [['x', -0.025]]);
-      setLocal('Head', [['x', -0.015]]);
-    }
-
-    for (const [side, sgn] of [['l', 1], ['r', -1]] as const) {
-      const offset = side === 'l' ? stanceAsymmetry : -stanceAsymmetry;
-      const hipAngle = isGoalkeeper ? 0.14 + offset : 0.025 + offset;
-      const kneeFlex = isGoalkeeper ? 0.42 : 0.11 + Math.abs(offset);
-      const thighDir = new THREE.Vector3(sgn * (isGoalkeeper ? 0.13 : 0.045), -1, Math.sin(hipAngle)).normalize();
-      setLimbDirection(`thigh_${side}`, thighDir);
-      const kneeAxis = new THREE.Vector3().crossVectors(WORLD_Z, thighDir).normalize();
-      const calfDir = thighDir.clone().applyAxisAngle(kneeAxis, kneeFlex).normalize();
-      setLimbDirection(`calf_${side}`, calfDir);
-      const footRest = animator.restDirections.get(`foot_${side}`)!;
-      const footDir = footRest ? footRest.clone().applyAxisAngle(WORLD_X, isGoalkeeper ? 0.04 : 0) : new THREE.Vector3(0, -0.2, 1);
-      setLimbDirection(`foot_${side}`, footDir);
-
-      const upperX = sgn * (isGoalkeeper ? 0.34 : 0.17);
-      const upperZ = isGoalkeeper ? 0.06 : 0.02 + offset;
-      const upperY = -Math.sqrt(Math.max(0.2, 1 - upperX * upperX - upperZ * upperZ));
-      const upperDir = new THREE.Vector3(upperX, upperY, upperZ).normalize();
-      setLimbDirection(`upperarm_${side}`, upperDir);
-      const elbowFlex = isGoalkeeper ? 0.88 + 0.03 * breath : 0.3 + 0.02 * breath;
-      const elbowAxis = new THREE.Vector3().crossVectors(upperDir, WORLD_Z).normalize();
-      setLimbDirection(`lowerarm_${side}`, upperDir.clone().applyAxisAngle(elbowAxis, elbowFlex));
-      setLocal(`hand_${side}`, [['x', isGoalkeeper ? -0.08 : -0.03]]);
-    }
-  });
-}
-
-function runBranch(
-  animator: PlayerAnimator,
-  phase: number,
-  params: GaitPoseParameters,
+  speed: number,
+  weights: LocomotionWeights,
+  moveWeight: number,
   turnRate: number,
-) {
-  return solvePose(animator, ({ setLocal, setLimbDirection }) => {
-    const s = Math.sin(phase);
-    const u = wrapAngle(phase);
-    const hipAmplitude = params.hipSwing;
-    const shoulderYawTotal = params.shoulderYaw * s;
-    const shoulderTurnQ = new THREE.Quaternion().setFromAxisAngle(WORLD_Y, shoulderYawTotal);
-    const shoulderForward = WORLD_Z.clone().applyQuaternion(shoulderTurnQ).normalize();
-    const headYaw = Math.max(-0.2, Math.min(0.2, -turnRate * 0.04));
+  uGlobal: number,
+): void {
+  const { visual, bones } = animator;
+  const bodySpeed = bodySpeedForSpeed(speed, animator.tokenScale);
+  // Stride scale per active clip blended smoothly by locomotion weights.
+  const movingSum = Math.max(1e-5, weights.walk + weights.jog + weights.sprint);
+  const kWalk = strideScaleForBodySpeed(bodySpeed, LOCOMOTION_NATIVE_STRIDE.walk);
+  const kJog = strideScaleForBodySpeed(bodySpeed, LOCOMOTION_NATIVE_STRIDE.jog);
+  const kSprint = strideScaleForBodySpeed(bodySpeed, LOCOMOTION_NATIVE_STRIDE.sprint);
+  const kBlend = (weights.walk * kWalk + weights.jog * kJog + weights.sprint * kSprint) / movingSum;
 
-    setLocal('pelvis', [['y', -params.pelvisYaw * s], ['z', 0.035 * s + params.turnLean * 0.7]]);
-    setLocal('spine_01', [['x', params.torsoLean * 0.55], ['z', params.turnLean * 0.5]]);
-    setLocal('spine_02', [['x', params.torsoLean * 0.45], ['y', shoulderYawTotal * 0.6]]);
-    setLocal('spine_03', [['y', shoulderYawTotal * 0.4], ['z', params.turnLean * 0.3]]);
-    setLocal('neck_01', [['x', -params.torsoLean * 0.58]]);
-    setLocal('Head', [['x', -params.torsoLean * 0.35], ['y', headYaw]]);
+  visual.updateMatrixWorld(true);
 
-    for (const [side, sgn] of [['l', 1], ['r', -1]] as const) {
-      const legS = side === 'l' ? s : -s;
-      const sidePhase = side === 'l' ? u : wrapAngle(phase + Math.PI);
-      // 左臂与左腿反向：左腿前摆（legS>0）时左臂后摆（armAngle<0）。
-      const armAngle = -params.armSwing * legS;
-      const upperX = sgn * (0.21 + 0.03 * params.blend);
-      const upperZ = Math.sin(armAngle);
-      const upperY = -Math.sqrt(Math.max(0.2, 1 - upperX * upperX - upperZ * upperZ));
-      const upperDir = new THREE.Vector3(upperX, upperY, upperZ).normalize().applyQuaternion(shoulderTurnQ);
-      setLimbDirection(`upperarm_${side}`, upperDir);
-      const elbowFlex = params.elbowBase + params.elbowSwing * Math.sin(armAngle);
-      const elbowAxis = new THREE.Vector3().crossVectors(upperDir, shoulderForward).normalize();
-      setLimbDirection(`lowerarm_${side}`, upperDir.clone().applyAxisAngle(elbowAxis, elbowFlex));
-      setLocal(`hand_${side}`, [['x', -0.08]]);
+  // Horizontal swing amplitude scale is uniform across the whole cycle (smooth in speed only),
+  // so stance foot velocity is never jerked by height-threshold transitions and mocap knee timing stays intact.
+  const scaleFactor = 1 + (kBlend - 1) * moveWeight;
+  const footL = bones.get('foot_l');
+  const footR = bones.get('foot_r');
+  const stanceWeights = footStanceWeightsForPhase(uGlobal, weights);
 
-      const hipAngle = hipAmplitude * legS;
-      const thighDir = new THREE.Vector3(sgn * 0.025, -Math.cos(hipAngle), Math.sin(hipAngle)).normalize();
-      setLimbDirection(`thigh_${side}`, thighDir);
-      // 前摆恢复相屈膝抬脚，支撑相保持较小弯曲，落地缓冲后推进。
-      const kneePulse = Math.pow(Math.max(0, Math.cos(sidePhase * 0.86)), 1.4);
-      const kneeFlex = 0.2 + params.kneeSwing * kneePulse + 0.08 * Math.max(0, Math.cos(2 * phase));
-      const kneeAxis = new THREE.Vector3().crossVectors(WORLD_Z, thighDir).normalize();
-      setLimbDirection(`calf_${side}`, thighDir.clone().applyAxisAngle(kneeAxis, kneeFlex).normalize());
+  for (const side of ['l', 'r'] as const) {
+    const thigh = bones.get(`thigh_${side}`);
+    const calf = bones.get(`calf_${side}`);
+    const foot = bones.get(`foot_${side}`);
+    if (!thigh || !calf || !foot) continue;
 
-      // 踝关节：支撑相脚掌趋平，蹬地时跖屈，前摆时背屈避免脚尖拖地。
-      const footPitch = 0.2 * Math.sin(sidePhase - 0.3) - 0.06 * Math.max(0, Math.cos(sidePhase * 0.86));
-      const footRest = animator.restDirections.get(`foot_${side}`) ?? new THREE.Vector3(0, -0.39, 0.92);
-      setLimbDirection(`foot_${side}`, footRest.clone().applyAxisAngle(WORLD_X, footPitch));
-      setLocal(`ball_${side}`, [['x', 0.05 * Math.sin(sidePhase)]]);
+    modelQuaternionRelative(visual, foot, Q_FOOT_SAVED);
+    modelPositionRelative(visual, thigh, V_HIP);
+    modelPositionRelative(visual, calf, V_KNEE);
+    const dz = V_KNEE.z - V_HIP.z;
+    const dy = V_KNEE.y - V_HIP.y;
+    const hipPitchAngle = Math.atan2(dz, -dy);
+    // Rotating a downward leg around +X by positive angle moves its foot toward -Z (backward).
+    const deltaAngle = -(scaleFactor - 1) * hipPitchAngle;
+
+    if (Math.abs(deltaAngle) > 1e-5) {
+      modelQuaternionRelative(visual, thigh, Q_MODEL_A);
+      Q_CORR.setFromAxisAngle(WORLD_X, deltaAngle);
+      Q_TARGET.copy(Q_CORR).multiply(Q_MODEL_A).normalize();
+      modelQuaternionRelative(visual, thigh.parent ?? visual, Q_PARENT);
+      thigh.quaternion.copy(Q_PARENT.invert()).multiply(Q_TARGET).normalize();
+
+      // Calf keeps mocap knee flexion; foot restores mocap ground-relative pitch (heel/toe roll).
+      modelQuaternionRelative(visual, calf, Q_MODEL_B);
+      foot.quaternion.copy(Q_MODEL_B.invert()).multiply(Q_FOOT_SAVED).normalize();
     }
-  });
+  }
+
+  // Gentle lean into turns from smoothed turn rate (pure function of timeline time).
+  const spine = bones.get('spine_01');
+  if (spine) {
+    const bank = Math.max(-0.1, Math.min(0.1, -turnRate * 0.06));
+    if (Math.abs(bank) > 1e-5) {
+      modelQuaternionRelative(visual, spine, Q_MODEL_A);
+      Q_CORR.setFromAxisAngle(WORLD_Z, bank);
+      Q_TARGET.copy(Q_CORR).multiply(Q_MODEL_A).normalize();
+      modelQuaternionRelative(visual, spine.parent ?? visual, Q_PARENT);
+      spine.quaternion.copy(Q_PARENT.invert()).multiply(Q_TARGET).normalize();
+    }
+  }
+
+  // Tame exaggerated cartoon hip bob around its rest height so the head stays composed (no bouncy stage-run).
+  const pelvis = bones.get('pelvis');
+  if (pelvis) {
+    const bounceScale = 1 - 0.55 * moveWeight;
+    P_PELVIS_TMP.copy(pelvis.position).sub(animator.pelvisRestLocal);
+    const verticalOffset = P_PELVIS_TMP.dot(animator.pelvisUpLocal);
+    pelvis.position.addScaledVector(animator.pelvisUpLocal, verticalOffset * (bounceScale - 1));
+  }
+
+  // Gently plant the stance foot at ground ankle height (~0.064m model) after hip amplitude scaling.
+  if (pelvis && footL && footR) {
+    visual.updateMatrixWorld(true);
+    const flY = modelPositionRelative(visual, footL, V_FOOT).y;
+    const frY = modelPositionRelative(visual, footR, V_FOOT_R).y;
+    const stanceSum = stanceWeights.left + stanceWeights.right;
+    if (stanceSum > 1e-4) {
+      const targetAnkleY = 0.064;
+      const weightedError = ((flY - targetAnkleY) * stanceWeights.left + (frY - targetAnkleY) * stanceWeights.right) / stanceSum;
+      let dy = Math.max(-0.08, Math.min(0.08, -weightedError * moveWeight));
+      // Never push either ankle below its ground rest clearance (~0.058m model) when support weight is active.
+      dy = Math.max(dy, (0.058 - Math.min(flY, frY)) * moveWeight);
+      pelvis.position.addScaledVector(animator.pelvisUpLocal, dy / animator.pelvisUpModelVertical);
+    }
+  }
 }
 
 export function updatePlayerAnimations(
@@ -600,35 +666,43 @@ export function updatePlayerAnimations(
     const group = groups.get(actor.id);
     const animator = group?.userData.animator as PlayerAnimator | undefined;
     if (!group || !animator) continue;
+
     const tokenScale = animator.tokenScale;
-    const speed = actorMotionSpeed(actor, time);
+    const motionSpeed = actorMotionSpeed(actor, time);
+    const blendSpeed = actorLocomotionSpeed(actor, time);
     const turnRate = actorTurnRate(actor, time);
+    const weights = locomotionWeightsForSpeed(blendSpeed, tokenScale);
+    const moveWeight = 1 - weights.idle;
     const phase = actorGaitPhase(actor, time, tokenScale);
-    const params = gaitPoseForSpeed(speed, phase, tokenScale, turnRate);
-    const isGoalkeeper = actor.isGoalkeeper === true;
-    const seed = hashSeed(`${actor.id}:${actor.number}`);
+    const uGlobal = (((phase / (Math.PI * 2)) % 1) + 1) % 1;
 
-    const idleLocal = idleBranch(animator, time, isGoalkeeper, seed);
-    const runLocal = runBranch(animator, phase, params, turnRate);
-    const weight = params.blend;
+    if (animator.prepared) {
+      const clips = animator.prepared.clips;
+      const durations = [clips[0]?.duration ?? 1, clips[1]?.duration ?? 1, clips[2]?.duration ?? 1, clips[3]?.duration ?? 1];
+      const idleDur = durations[0];
+      const sampleTimes = [
+        ((time % idleDur) + idleDur) % idleDur,
+        mapGaitPhaseToClip(uGlobal, LOCOMOTION_ANCHORS.walk) * durations[1],
+        mapGaitPhaseToClip(uGlobal, LOCOMOTION_ANCHORS.jog) * durations[2],
+        mapGaitPhaseToClip(uGlobal, LOCOMOTION_ANCHORS.sprint) * durations[3],
+      ];
+      const wList = [weights.idle, weights.walk, weights.jog, weights.sprint];
 
-    for (const name of animator.jointOrder) {
-      const entry = animator.bones.get(name)!;
-      const from = idleLocal.get(entry.bone.uuid) ?? entry.restLocal;
-      const to = runLocal.get(entry.bone.uuid) ?? entry.restLocal;
-      entry.bone.quaternion.copy(from).slerp(to, weight).normalize();
+      // Deterministic pure-time sampling: unconditionally writes every driven bone every update.
+      for (const slot of animator.slots) {
+        if (!slot.bone) continue;
+        blendTrackSamples(wList, sampleTimes, durations, slot.tracks, false, slot.bone.quaternion);
+      }
+      const pelvis = animator.bones.get('pelvis');
+      if (pelvis) blendTrackSamples(wList, sampleTimes, durations, animator.pelvisPosTracks, true, undefined, pelvis.position);
+
+      if (moveWeight > 1e-4) {
+        applyStrideAndTurnAdjustments(animator, blendSpeed, weights, moveWeight, turnRate, uGlobal);
+      }
     }
 
-    // 重心起伏与周期相位同步，只使用场景时间；暂停或拖动时位置与姿态完全冻结。
-    const bobWave = Math.cos(2 * (phase - Math.PI * 0.72));
-    const verticalOffset = (-0.018 - 0.026 * bobWave) * animator.unitScale * weight;
-    animator.modelRoot.position.set(
-      animator.basePosition.x,
-      animator.basePosition.y + verticalOffset,
-      animator.basePosition.z,
-    );
-    group.userData.motionSpeed = speed;
-    group.userData.runBlend = weight;
+    group.userData.motionSpeed = motionSpeed;
+    group.userData.runBlend = moveWeight;
     group.userData.gaitPhase = phase;
   }
 }

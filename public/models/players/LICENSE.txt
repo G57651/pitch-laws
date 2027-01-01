@@ -8,8 +8,45 @@ Download: https://quaternius.itch.io/universal-base-characters
 License: CC0 1.0 Universal (Public Domain Dedication)
 https://creativecommons.org/publicdomain/zero/1.0/
 
-The distributed GLB was resized and recompressed for this website.
-Football kit meshes (with fixed jersey cut for all players; goalkeepers use
-their own kit colours, gloves and team-coloured collar), team colors,
-skin/hair variants and procedural motion are applied at runtime by the
-website. Goal frames, nets and football textures are procedurally generated.
+Locomotion animation clips (baked into this GLB)
+================================================
+
+Pack: Universal Animation Library (Standard free edition)
+Author: Quaternius
+Official pack page: https://quaternius.com/packs/universalanimationlibrary.html
+Official distribution: https://quaternius.itch.io/universal-animation-library
+GLTF reference mirror used to obtain the free Standard files:
+https://github.com/J-Ponzo/gltf-universal-animation-library
+(file glTF/AnimationLibrary_Godot_Standard.gltf with LICENSE CC0 1.0)
+License: CC0 1.0 Universal (Public Domain Dedication) - permits commercial use,
+modification and redistribution without attribution requirements.
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Baked clips (duration, original Rigify DEF-* bone naming):
+- Idle_Loop (2.50s) - relaxed standing idle
+- Walk_Loop (1.3333s) - forward walk with heel-to-toe roll
+- Jog_Fwd_Loop (0.9167s) - forward run/jog with full knee fold
+- Sprint_Loop (0.6667s) - fast running / sprint cycle
+
+Offline retargeting and modifications:
+- Source Rigify DEF-* bones were retargeted to the target Quaternius Base Character
+  bones (pelvis, spine_01..03, neck_01, Head, clavicle_*, upperarm_*, lowerarm_*,
+  hand_*, thigh_*, calf_*, foot_*, ball_* and finger bones) by applying each source
+  bone's world-space rotation delta relative its T-pose rest orientation to the
+  target T-pose rest orientation, plus scaled pelvis vertical bounce translation.
+- Forward root drift was removed (clips are in-place loops). Curves were resampled
+  at ~30 intervals per second with exact loop-closure endpoints and baked into
+  player-athlete.glb by scripts/bake-player-locomotion.mjs.
+- Only local bone quaternion tracks and the pelvis local translation track were
+  appended; character meshes, textures and skins are unchanged.
+
+Website runtime notes
+=====================
+
+The distributed base GLB was resized and recompressed for this website.
+Football kit meshes (fixed shared jersey cut for every player including
+goalkeepers; goalkeepers use distinct kit colours, gloves and team-coloured
+collar), team colours, skin/hair variants, and runtime distance-driven phase
+mixing of the baked CC0 clips (with speed-dependent hip swing scaling and subtle
+turn bank) are applied by the website. No sleeve-length field or UI exists.
+Goal frames, nets and football textures are procedurally generated.
