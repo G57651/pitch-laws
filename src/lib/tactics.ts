@@ -1975,7 +1975,7 @@ export function normalizeTacticScenario(
   options: { strictActionCues?: boolean } = {},
 ): TacticScenario {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new Error('演示文件格式错误：需要包含场景 JSON 对象');
+    throw new Error('场景数据格式错误：期望一个有效的场景对象');
   }
   const value = input as Record<string, unknown>;
   const mode: LawMode = value.mode === 'futsal' ? 'futsal' : value.mode === '11' ? '11' : (() => {
@@ -2193,7 +2193,7 @@ export function parseTacticScenarioJson(text: string): TacticScenario {
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new Error('无法读取该文件：不是有效的 JSON 文件');
+    throw new Error('场景数据格式错误：内容无法解析为有效的场景数据');
   }
   return normalizeTacticScenario(parsed, { strictActionCues: true });
 }

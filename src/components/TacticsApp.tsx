@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useCallback, useState } from 'react';
 import {
   CircleDot,
   CloudUpload,
@@ -6,7 +6,6 @@ import {
   Hand,
   History,
   ListPlus,
-  LogIn,
   MousePointer2,
   Pause,
   Play,
@@ -15,11 +14,11 @@ import {
   SkipBack,
   Swords,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './AuthProvider';
-import TacticsCanvas, { type TacticsFocusRequest, type TacticsTool } from './TacticsCanvas';
+import TacticsCanvas, { type TacticsFocusRequest, type TacticsOfflineReplayController, type TacticsTool } from './TacticsCanvas';
+import AccountGateDialog from './AccountGateDialog';
 import type { CueContactReport } from '@/lib/action-contact';
 import { BackendBadge, DemoStrip } from './ui';
 import { backendMode } from '@/lib/backend';
@@ -51,7 +50,6 @@ import {
   resolveDiveDirection,
   rescaleScenario,
   resetActorPath,
-  serializeTacticScenario,
   setActorFacing,
   setActionCueDiveTarget,
   setActorGoalkeeper,
@@ -83,6 +81,14 @@ import {
   listCloudTactics,
   updateCloudTactic,
 } from '@/lib/tactics-backend';
+import {
+  defaultReplayVideoDimensions,
+  downloadReplayBlob,
+  exportReplayMp4,
+  isAccountProtectedActionAllowed,
+  type AccountProtectedAction,
+  ReplayExportCancelledError,
+} from '@/lib/replay-export';
 
 type NoticeType = 'success' | 'error' | 'info';
 
@@ -110,10 +116,6 @@ function noticeClass(type: NoticeType): string {
   if (type === 'success') return 'notice-success';
   if (type === 'error') return 'notice-error';
   return 'notice-info';
-}
-
-function safeFileTitle(title: string): string {
-  return (title.trim() || 'tactics-demo').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 48);
 }
 
 function actorName(actor: TacticActor): string {
@@ -310,7 +312,15 @@ function TacticsWorkspace() {
   const focusSeqRef = useRef(0);
   const markerTrackRef = useRef<HTMLDivElement>(null);
   const [markerTrackWidth, setMarkerTrackWidth] = useState(560);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const offlineReplayRef = useRef<TacticsOfflineReplayController | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
+  const [exportProgress, setExportProgress] = useState<number | null>(null);
+  const [authGateAction, setAuthGateAction] = useState<AccountProtectedAction | null>(null);
+  const authGateReturnFocusRef = useRef<HTMLElement | null>(null);
+  const saveCloudBtnRef = useRef<HTMLButtonElement | null>(null);
+  const exportVideoBtnRef = useRef<HTMLButtonElement | null>(null);
+  const exportProgressFillRef = useRef<HTMLDivElement | null>(null);
+  const exportProgressBtnLabelRef = useRef<HTMLSpanElement | null>(null);
   const previousUserIdRef = useRef<string | null>(null);
 
   const selectedActor = useMemo(
@@ -1055,8 +1065,9 @@ function TacticsWorkspace() {
   };
 
   const handleSaveCloud = async () => {
-    if (!user) {
-      showNotice('info', '请先登录，登录后可以把演示保存到云端；当前修改仍会自动保存在本机。');
+    if (!isAccountProtectedActionAllowed(Boolean(user)) || !user) {
+      authGateReturnFocusRef.current = saveCloudBtnRef.current;
+      setAuthGateAction('cloud-save');
       return;
     }
     setCloudBusy(true);
@@ -1128,44 +1139,109 @@ function TacticsWorkspace() {
     }
   };
 
-  const handleExport = () => {
+  useEffect(() => {
+    return () => {
+      exportAbortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    // 另一标签完成登录后跨标签会话同步更新 user → 门槛解除，收起门槛弹窗（不自动执行任何保存/导出）
+    if (user) setAuthGateAction(null);
+  }, [user]);
+
+  const closeAuthGate = useCallback(() => {
+    setAuthGateAction(null);
+  }, []);
+
+  const syncDraftBeforeAuthNavigation = useCallback(() => {
+    // 跳转登录/注册前仅同步落盘当前最新场景到本机草稿，不写入任何“登录后自动执行”标记
     try {
-      const blob = new Blob([serializeTacticScenario(scenario)], { type: 'application/json;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = `${safeFileTitle(scenario.title)}.tactics.json`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showNotice('success', '已导出 JSON 文件。');
+      writeScenarioDraftToStorage(window.localStorage, TACTIC_DRAFT_STORAGE_KEY, scenarioRef.current);
+    } catch {
+      // 本机草稿写入失败不阻断用户前往登录/注册
+    }
+  }, []);
+
+  const handleExportVideo = async () => {
+    if (exportAbortRef.current || exportProgress !== null) return;
+    if (!isAccountProtectedActionAllowed(Boolean(user)) || !user) {
+      authGateReturnFocusRef.current = exportVideoBtnRef.current;
+      setAuthGateAction('mp4-export');
+      return;
+    }
+    const controller = offlineReplayRef.current;
+    if (!controller) {
+      showNotice('error', '3D 场景尚未就绪，请稍候再点击导出视频。');
+      return;
+    }
+
+    // 点击导出瞬间读取时长与标题快照；导出固定覆盖 0 → duration 完整一遍，忽略循环勾选与播放头位置
+    const duration = scenarioRef.current.duration;
+    const title = scenarioRef.current.title;
+    const dims = defaultReplayVideoDimensions({
+      isCompactViewport: window.innerWidth < 768,
+      isMobileUserAgent: /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || ''),
+      hardwareConcurrency: navigator.hardwareConcurrency,
+    });
+
+    // 记录导出前播放位置与暂停状态（不触碰场景数据与撤销栈）
+    const savedTime = currentTime;
+    const savedPlaying = playing;
+    const abortController = new AbortController();
+    exportAbortRef.current = abortController;
+
+    // 暂停实时播放推进，防止与离线逐帧渲染并发改动骨骼
+    setPlaying(false);
+    setExportProgress(0);
+
+    try {
+      const session = controller.startOfflineReplayRender(dims);
+      let result: Awaited<ReturnType<typeof exportReplayMp4>>;
+      try {
+        result = await exportReplayMp4({
+          duration,
+          title,
+          dimensions: dims,
+          signal: abortController.signal,
+          onProgress: (p) => {
+            // 直接更新进度 DOM，不在逐帧过程中触发 React 整树重渲染（仅开始/结束切换面板各一次）
+            const pct = Math.min(100, Math.max(0, Math.floor(p * 100)));
+            if (exportProgressBtnLabelRef.current) exportProgressBtnLabelRef.current.textContent = `导出中… ${pct}%`;
+            if (exportProgressFillRef.current) exportProgressFillRef.current.style.width = `${pct}%`;
+          },
+          renderFrame: (timeSeconds) => session.renderAtTime(timeSeconds),
+        });
+      } finally {
+        session.dispose();
+      }
+
+      // 导出结束后恢复原播放位置与暂停状态
+      setCurrentTime(savedTime);
+      setPlaying(savedPlaying);
+
+      if (abortController.signal.aborted) {
+        showNotice('info', '已取消视频导出，已恢复导出前的播放位置与暂停状态。');
+      } else {
+        downloadReplayBlob(result.blob, result.fileName);
+        showNotice('success', `已导出 ${result.fileName}`);
+      }
     } catch (error) {
-      showNotice('error', `导出失败，数据未通过严格校验：${error instanceof Error ? error.message : '请检查动作与球路参数'}`);
+      setCurrentTime(savedTime);
+      setPlaying(savedPlaying);
+      if (error instanceof ReplayExportCancelledError || abortController.signal.aborted) {
+        showNotice('info', '已取消视频导出，已恢复导出前的播放位置与暂停状态。');
+      } else {
+        showNotice('error', `视频导出失败：${error instanceof Error ? error.message : '发生未知错误，请稍后重试。'}`);
+      }
+    } finally {
+      exportAbortRef.current = null;
+      setExportProgress(null);
     }
   };
 
-  const handleImportFile = async (file: File | undefined) => {
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const imported = parseTacticScenarioJson(text);
-      setPlaying(false);
-      setCurrentTime(0);
-      clearDestructiveConfirm();
-      setFocusRequest(null);
-      setScenario({ ...imported, id: undefined });
-      setSelectedId(imported.actors[0]?.id ?? null);
-      setSelectedCueId(null);
-      setExpandedCueId(null);
-      setCurrentSavedId(null);
-      setTool('select');
-      showNotice('success', `已导入「${imported.title}」。确认无误后可保存到云端。`);
-    } catch (error) {
-      showNotice('error', error instanceof Error ? error.message : '导入失败：文件格式不正确。');
-    } finally {
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
+  const handleCancelExport = () => {
+    exportAbortRef.current?.abort();
   };
 
   const playbackButtonClass =
@@ -1284,6 +1360,7 @@ function TacticsWorkspace() {
                   onPreviewTime={handleScrub}
                   selectedBallSegmentIndex={activeSegIndex}
                   onSetFlightArcHeight={handleFlightArcHeightLive}
+                  offlineReplayRef={offlineReplayRef}
                 />
               </div>
             </div>
@@ -2202,63 +2279,65 @@ function TacticsWorkspace() {
               </div>
             </section>
 
-            <section className="card order-4 p-4">
+            <section className="card order-4 p-4" data-testid="save-export-section">
               <div className="flex items-center justify-between gap-3">
-                <p className="eyebrow text-grass">CLOUD &amp; FILE · 保存与导入</p>
+                <p className="eyebrow text-grass">CLOUD &amp; FILE · 保存与导出</p>
                 {user && <span className="chip chip-forest">{user.displayName}</span>}
               </div>
-              {authLoading ? (
-                <p className="mt-3 text-[12.5px] text-muted">正在读取登录状态…</p>
-              ) : user ? (
-                <div className="mt-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => void handleSaveCloud()}
-                      disabled={cloudBusy}
-                    >
-                      <CloudUpload size={14} />
-                      {cloudBusy ? '保存中…' : currentSavedId ? '更新云端保存' : '保存到云端'}
-                    </button>
-                    {currentSavedId && <span className="text-[12px] text-muted">已关联云端演示</span>}
-                  </div>
-                </div>
-              ) : (
-                <div className="mt-3">
-                  <p className="notice notice-info">
-                    <span>
-                      当前未登录，修改会自动保存在本机浏览器；登录后可以把演示保存到云端，并在不同设备载入。
-                    </span>
-                  </p>
-                  <a href="/login?no_intro=1&next=%2Ftactics%3Fno_intro%3D1" className="btn btn-primary btn-sm mt-2.5">
-                    <LogIn size={14} />
-                    登录后保存
-                  </a>
-                </div>
-              )}
+              <p className="mt-2 text-[12px] leading-relaxed text-muted">
+                修改会自动保存在本机草稿；保存到云端或导出 MP4 需先登录账户（导出完整播放一遍）。
+              </p>
+              {authLoading && <p className="mt-3 text-[12.5px] text-muted">正在读取登录状态…</p>}
 
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" className={secondaryButtonClass} onClick={handleExport}>
-                  <Download size={14} />
-                  导出 JSON
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  ref={saveCloudBtnRef}
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => void handleSaveCloud()}
+                  disabled={cloudBusy || exportProgress !== null}
+                  data-testid="save-cloud-button"
+                >
+                  <CloudUpload size={14} />
+                  {cloudBusy ? '保存中…' : '保存到云端'}
                 </button>
                 <button
+                  ref={exportVideoBtnRef}
                   type="button"
                   className={secondaryButtonClass}
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={() => void handleExportVideo()}
+                  disabled={exportProgress !== null || cloudBusy}
+                  data-testid="export-video-button"
                 >
-                  <Upload size={14} />
-                  导入 JSON
+                  <Download size={14} />
+                  {exportProgress !== null ? <span ref={exportProgressBtnLabelRef}>导出中…</span> : '导出视频（MP4）'}
                 </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="application/json,.json"
-                  className="hidden"
-                  onChange={(event) => void handleImportFile(event.target.files?.[0])}
-                />
+                {user && currentSavedId && <span className="text-[12px] text-muted">已关联云端演示</span>}
               </div>
+
+              {exportProgress !== null && (
+                <div className="mt-2.5 space-y-1.5" role="status" aria-live="polite" data-testid="export-progress-panel">
+                  <div className="flex items-center justify-between gap-2 text-[12px] text-muted">
+                    <span>正在生成 MP4 视频，可随时取消</span>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={handleCancelExport}
+                      aria-label="取消视频导出"
+                      data-testid="cancel-export-button"
+                    >
+                      取消
+                    </button>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-mist" aria-hidden="true">
+                    <div
+                      ref={exportProgressFillRef}
+                      className="h-full rounded-full bg-[var(--theme-primary)] transition-all duration-150"
+                      style={{ width: '0%' }}
+                    />
+                  </div>
+                </div>
+              )}
 
               {user && (
                 <div className="mt-4 border-t border-line pt-3">
@@ -2307,6 +2386,13 @@ function TacticsWorkspace() {
                   )}
                 </div>
               )}
+              <AccountGateDialog
+                open={authGateAction !== null}
+                action={authGateAction}
+                onClose={closeAuthGate}
+                returnFocusRef={authGateReturnFocusRef}
+                onNavigateToAuth={syncDraftBeforeAuthNavigation}
+              />
             </section>
           </aside>
         </div>
@@ -2327,7 +2413,7 @@ function TacticsWorkspace() {
           <div className="card-flat p-4">
             <p className="eyebrow text-grass">03 · 回放与保存</p>
             <p className="mt-2 text-[13px] leading-relaxed text-muted">
-              调整速度、循环播放或拖动时间轴复现场景。未登录也可本机自动保存与导出 JSON；登录后可云端保存。
+              调整速度、循环播放或拖动时间轴复现场景。本机自动保存照常可用；保存到云端或导出 MP4 需先登录账户。
             </p>
           </div>
         </section>

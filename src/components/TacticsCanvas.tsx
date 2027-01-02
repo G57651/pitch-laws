@@ -19,6 +19,7 @@ import {
   actorPointAt,
   clampTacticPoint,
   defaultFlightArcHeight,
+  normalizeTacticScenario,
   resolveDiveDirection,
   TACTIC_PITCHES,
   tacticTeamColor,
@@ -29,8 +30,20 @@ import {
   type TacticPoint,
   type TacticScenario,
 } from '@/lib/tactics';
+import type { ReplayVideoDimensions } from '@/lib/replay-export';
 
 export type TacticsTool = 'select' | 'add-attack' | 'add-defense' | 'add-goalkeeper' | 'add-ball';
+
+export interface TacticsOfflineReplaySession {
+  /** 按固定场景时间 t（秒）渲染一帧干净回放画面到共享 2D canvas（含球员号码牌，不含任何编辑手柄）。 */
+  renderAtTime: (timeSeconds: number) => HTMLCanvasElement;
+  /** 恢复编辑辅助物可见性、主相机控制与主场景时间同步，释放离屏 GPU 缓冲（幂等）。 */
+  dispose: () => void;
+}
+
+export interface TacticsOfflineReplayController {
+  startOfflineReplayRender: (options: ReplayVideoDimensions) => TacticsOfflineReplaySession;
+}
 
 interface TacticsCanvasProps {
   scenario: TacticScenario;
@@ -50,6 +63,8 @@ interface TacticsCanvasProps {
   onPreviewTime?: (time: number) => void;
   selectedBallSegmentIndex?: number;
   onSetFlightArcHeight?: (segmentIndex: number, arcHeight: number) => void;
+  /** 外部持有以调用离线逐帧视频导出（不触发 React 重渲染或修改场景状态）。 */
+  offlineReplayRef?: { current: TacticsOfflineReplayController | null };
 }
 
 export interface TacticsFocusRequest {
@@ -1247,6 +1262,7 @@ export default function TacticsCanvas({
   onPreviewTime,
   selectedBallSegmentIndex = 0,
   onSetFlightArcHeight,
+  offlineReplayRef,
 }: TacticsCanvasProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -1882,6 +1898,7 @@ export default function TacticsCanvas({
 
     let frameId = 0;
     let inView = true;
+    let offlineRenderActive = false;
     const intersectionObserver =
       typeof IntersectionObserver !== 'undefined'
         ? new IntersectionObserver((entries) => {
@@ -1891,7 +1908,7 @@ export default function TacticsCanvas({
     intersectionObserver?.observe(host);
     const render = () => {
       frameId = requestAnimationFrame(render);
-      if (!inView) return;
+      if (!inView || offlineRenderActive) return;
       controls.update();
       updatePlayerAnimations(
         stateRef.current.scenario.actors,
@@ -1911,6 +1928,152 @@ export default function TacticsCanvas({
     };
     render();
     setReady(true);
+
+    const offlineReplayController: TacticsOfflineReplayController = {
+      startOfflineReplayRender: (dims) => {
+        const width = Math.round(dims.width);
+        const height = Math.round(dims.height);
+        if (!Number.isFinite(width) || !Number.isFinite(height) || width < 16 || height < 16) {
+          throw new Error('导出视频分辨率无效。');
+        }
+        // 使用点击导出瞬间的规范化场景快照，导出过程中外部场景变化不影响本次视频
+        const scSnapshot = normalizeTacticScenario(stateRef.current.scenario, { strictActionCues: true });
+        if (!scSnapshot.actors.some((a) => a.kind === 'player') && scSnapshot.actors.length === 0) {
+          throw new Error('当前场景没有可导出的回放内容。');
+        }
+
+        // 锁定点击导出瞬间的镜头视角（位置 + 完整朝向四元数 + 垂直视场角），画幅固定为 width:height 不拉伸
+        controls.update();
+        camera.updateMatrixWorld(true);
+        const exportCamera = new THREE.PerspectiveCamera(camera.fov, width / height, camera.near, camera.far);
+        exportCamera.position.copy(camera.position);
+        exportCamera.quaternion.copy(camera.quaternion);
+        exportCamera.up.copy(camera.up);
+        exportCamera.aspect = width / height;
+        exportCamera.updateProjectionMatrix();
+        exportCamera.updateMatrixWorld(true);
+
+        // 导出期间锁定主沙盘交互控制并挂起主画布重复绘制，避免与离屏渲染争 GPU
+        offlineRenderActive = true;
+        const previousControlsEnabled = controls.enabled;
+        controls.enabled = false;
+
+        // 会话开始时一次收集所有需隐藏的编辑器覆盖物根组及初始 visible；导出逐帧零分配置 false，结束时原样还原
+        const overlayTargets: Array<{ obj: THREE.Object3D; visible: boolean }> = [];
+        const overlaySet = new Set<THREE.Object3D>();
+        const collectOverlay = (obj: THREE.Object3D | undefined | null) => {
+          if (!obj || overlaySet.has(obj)) return;
+          overlaySet.add(obj);
+          overlayTargets.push({ obj, visible: obj.visible });
+          obj.visible = false;
+        };
+        collectOverlay(pathsGroup);
+        collectOverlay(facingGizmo.group);
+        collectOverlay(diveGizmo.group);
+        collectOverlay(flightArcGizmo.group);
+        for (const group of actorObjectsRef.current.values()) {
+          collectOverlay(group.userData.selectionRing as THREE.Object3D | undefined);
+          collectOverlay(group.userData.ballDropLine as THREE.Object3D | undefined);
+          collectOverlay(group.userData.ballGroundHalo as THREE.Object3D | undefined);
+          // 保留号码牌 Sprite（正常回放标识）与地面柔和投影 ballShadow
+        }
+        const hideEditorOverlays = () => {
+          for (let i = 0; i < overlayTargets.length; i++) overlayTargets[i].obj.visible = false;
+        };
+        hideEditorOverlays();
+
+        // 消除静止球员自动朝向的 fallback 残留（使任意时刻姿态只取决于时间 t）
+        for (const actor of scSnapshot.actors) {
+          if (actor.kind !== 'player') continue;
+          const g = actorObjectsRef.current.get(actor.id);
+          if (g) g.rotation.y = actorBodyFacingAt(actor, 0, 0);
+        }
+
+        const target = new THREE.WebGLRenderTarget(width, height, {
+          samples: 4,
+          depthBuffer: true,
+          stencilBuffer: false,
+        });
+        target.texture.colorSpace = THREE.SRGBColorSpace;
+
+        const canvas2d = document.createElement('canvas');
+        canvas2d.width = width;
+        canvas2d.height = height;
+        const ctx = canvas2d.getContext('2d', { alpha: false });
+        if (!ctx) {
+          target.dispose();
+          controls.enabled = previousControlsEnabled;
+          throw new Error('当前浏览器无法创建视频帧画布。');
+        }
+        const imageData = ctx.createImageData(width, height);
+        const pixels = new Uint8Array(width * height * 4);
+        const rowBytes = width * 4;
+        const pitchSpec = TACTIC_PITCHES[scSnapshot.mode];
+
+        let disposed = false;
+        const renderAtTime = (timeSeconds: number) => {
+          if (disposed) throw new Error('导出会话已结束。');
+          const t = Math.max(0, Math.min(scSnapshot.duration, timeSeconds));
+          syncActorPositions(scSnapshot.actors, actorObjectsRef.current, t, null);
+          updateBallRolling(scSnapshot.actors, actorObjectsRef.current, t, pitchSpec.ballVisualRadius, null);
+          updatePlayerAnimations(scSnapshot.actors, actorObjectsRef.current, t, scSnapshot.actionCues);
+          scene.updateMatrixWorld(true);
+
+          // 每次渲染前在同一同步块内重新隐藏辅助物，杜绝主 RAF 循环中途改回 visible
+          hideEditorOverlays();
+
+          const previousToneMapping = renderer.toneMapping;
+          renderer.setRenderTarget(target);
+          renderer.render(scene, exportCamera);
+          renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels);
+          renderer.setRenderTarget(null);
+          renderer.toneMapping = previousToneMapping;
+
+          for (let y = 0; y < height; y++) {
+            const srcRow = (height - 1 - y) * rowBytes;
+            imageData.data.set(pixels.subarray(srcRow, srcRow + rowBytes), y * rowBytes);
+          }
+          ctx.putImageData(imageData, 0, 0);
+          return canvas2d;
+        };
+
+        let restoreDone = false;
+        const dispose = () => {
+          if (restoreDone) return;
+          restoreDone = true;
+          disposed = true;
+          offlineRenderActive = false;
+          try {
+            renderer.setRenderTarget(null);
+            target.dispose();
+          } catch { /* 忽略释放阶段异常 */ }
+          // 恢复辅助物各自的原始 visible 值
+          for (let i = 0; i < overlayTargets.length; i++) {
+            overlayTargets[i].obj.visible = overlayTargets[i].visible;
+          }
+          overlayTargets.length = 0;
+          controls.enabled = previousControlsEnabled;
+          // 立即按当前主状态同步主场景一次，屏幕画面无缝回到原时刻
+          const live = stateRef.current;
+          const liveTime = live.currentTime;
+          syncActorPositions(live.scenario.actors, actorObjectsRef.current, liveTime, draggingRef.current?.kind === 'actor' ? draggingRef.current.actorId : null);
+          updateBallRolling(live.scenario.actors, actorObjectsRef.current, liveTime, TACTIC_PITCHES[live.scenario.mode].ballVisualRadius, null);
+          updatePlayerAnimations(live.scenario.actors, actorObjectsRef.current, liveTime, live.scenario.actionCues);
+          syncDirectionGizmos(liveTime);
+          for (const [id, group] of actorObjectsRef.current) {
+            const ring = group.userData.selectionRing as THREE.Object3D | undefined;
+            if (ring) ring.visible = id === live.selectedId;
+          }
+          scene.updateMatrixWorld(true);
+          controls.update();
+          camera.updateMatrixWorld(true);
+          renderer.render(scene, camera);
+        };
+
+        return { renderAtTime, dispose };
+      },
+    };
+    if (offlineReplayRef) offlineReplayRef.current = offlineReplayController;
 
     const debugWindow = window as unknown as {
       __tacticsDebug?: {
@@ -2285,6 +2448,7 @@ export default function TacticsCanvas({
     }
 
     return () => {
+      if (offlineReplayRef) offlineReplayRef.current = null;
       if (import.meta.env.DEV && debugWindow.__tacticsDebug) delete debugWindow.__tacticsDebug;
       cancelAnimationFrame(frameId);
             facingGizmo.group.removeFromParent();
