@@ -55,7 +55,7 @@ export interface PlayerKitPalette {
 export interface PlayerTemplate {
   scene: THREE.Group;
   body: THREE.SkinnedMesh;
-  /** 每个身体顶点唯一归属的外观区域（单网格顶点色方案，从几何上杜绝双层叠色与穿模）；可惰性计算。 */
+  /** 中性身体基底（皮肤/球袜/球鞋/手套）顶点区域；球衣与短裤由独立蒙皮服装层渲染。 */
   kitZones?: Uint8Array;
   baseVertexColors?: Float32Array;
   animations: THREE.AnimationClip[];
@@ -132,8 +132,6 @@ function findSkinnedBody(scene: THREE.Object3D): THREE.SkinnedMesh | null {
 }
 
 const ZONE_SKIN = 0;
-const ZONE_SHIRT = 1;
-const ZONE_SHORTS = 2;
 const ZONE_SOCKS = 3;
 const ZONE_BOOTS = 4;
 const ZONE_GLOVES = 5;
@@ -152,13 +150,13 @@ function classifyBoneGroup(boneName: string): 'hand' | 'foot' | 'calf' | 'thigh'
 }
 
 /**
- * 基于骨骼蒙皮权重与静止解剖坐标为每个身体顶点计算唯一球衣区域。
- * 顶点只被着色一次，不生成任何膨胀外层壳或领口拼片，因此弯腰、屈膝、摆臂、侧扑都不会出现双层叠色或皮肤戳破衣片。
+ * 中性身体基底（皮肤/球袜/球鞋/手套）的顶点区域划分：
+ * 被独立上衣与短裤覆盖的胸腹/骨盆/上臂肌肉三角形已在离线 GLB 中物理删除，剩余开口过渡环与颈/臂/腿均为自然肤色，
+ * 身体基底不刷任何上衣或短裤颜色（不与独立服装层重叠染色）。
  */
-function computeBodyKitZones(
+function computeBodyBaseZones(
   geometry: THREE.BufferGeometry,
   boneNames: string[],
-  _bindLocalByBone: Map<string, THREE.Vector3>,
 ): Uint8Array {
   const pos = geometry.getAttribute('position');
   const si = geometry.getAttribute('skinIndex');
@@ -177,30 +175,14 @@ function computeBodyKitZones(
       const group = classifyBoneGroup(bn);
       if (group) w[keys.indexOf(group)] += weight;
     }
-    const [, footW, calfW, thighW, , , uaW, laW] = w;
+    const [, footW, calfW] = w;
     const x = pos.getX(i), y = pos.getY(i);
     const ax = Math.abs(x);
 
-    // 以下切点全部落在身体顶点环之间的空隙正中，保证水平环线干净连续：
-    // 1. 头颅、颈部全部纯肤色（颈线起点 1.516，肩顶结束 1.508，切点 1.512）。
-    if (y >= 1.512) { zones[i] = ZONE_SKIN; continue; }
-    // 2. 手腕与整只手：腕口环间空隙 0.652–0.706，取切点 0.679（手套色或肤色唯一归属）。
-    if (y > 1.2 && ax >= 0.679) { zones[i] = ZONE_GLOVES; continue; }
-    // 3. 上臂固定短袖袖口：袖环切点 0.365（0.345–0.384 空隙正中），肘与下臂为肤色。
-    if (ax > 0.15 && y > 1.24 && (uaW + laW) > 0.28) {
-      zones[i] = ax <= 0.365 ? ZONE_SHIRT : ZONE_SKIN;
-      continue;
-    }
-    // 4. 下腿球鞋（切点 0.099 在 0.090 与 0.108 环间空隙）。
     if (y < 0.099 || footW > 0.5) { zones[i] = ZONE_BOOTS; continue; }
-    // 5. 球袜（切点 0.34 在 0.324 与 0.357 环间空隙）。
     if (y < 0.34 && (calfW > 0.2 || ax < 0.22)) { zones[i] = ZONE_SOCKS; continue; }
-    // 6. 裸露大腿/膝盖肤色段（切点 0.622 在 0.570 与 0.674 环间空隙，以上归短裤）。
-    if (y < 0.622 && (thighW + calfW > 0.2 || ax < 0.23)) { zones[i] = ZONE_SKIN; continue; }
-    // 7. 短裤段（切点 0.975 在 0.970 与 0.980 环间空隙；裤腰以下为短裤，包含裤脚环 0.679）。
-    if (y < 0.975 && (thighW > 0.15 || ax < 0.23)) { zones[i] = ZONE_SHORTS; continue; }
-    // 8. 其余躯干与肩胸全部为球衣色。
-    zones[i] = ZONE_SHIRT;
+    if (y > 1.2 && ax >= 0.679) { zones[i] = ZONE_GLOVES; continue; }
+    zones[i] = ZONE_SKIN;
   }
   return zones;
 }
@@ -225,78 +207,56 @@ export async function loadPlayerTemplate(url = PLAYER_MODEL_URL): Promise<Player
   });
 
   const boneNames = body.skeleton.bones.map((b) => b.name);
-  const bindLocalByBone = new Map<string, THREE.Vector3>();
-  body.updateMatrixWorld(true);
-  for (const bone of body.skeleton.bones) {
-    const worldP = bone.getWorldPosition(new THREE.Vector3());
-    bindLocalByBone.set(bone.name, body.worldToLocal(worldP));
-  }
-  const kitZones = computeBodyKitZones(body.geometry, boneNames, bindLocalByBone);
+  const kitZones = computeBodyBaseZones(body.geometry, boneNames);
   const colorAttr = body.geometry.getAttribute('color');
   const vCount0 = body.geometry.getAttribute('position').count;
   const baseVertexColors = new Float32Array(vCount0 * 3);
   for (let i = 0; i < vCount0; i += 1) {
-    baseVertexColors[i * 3] = colorAttr ? colorAttr.getX(i) : 1;
-    baseVertexColors[i * 3 + 1] = colorAttr ? colorAttr.getY(i) : 1;
-    baseVertexColors[i * 3 + 2] = colorAttr ? colorAttr.getZ(i) : 1;
+    const cScale = colorAttr && colorAttr.itemSize === 4 ? 1 : 1;
+    baseVertexColors[i * 3] = (colorAttr ? colorAttr.getX(i) : 1) * cScale;
+    baseVertexColors[i * 3 + 1] = (colorAttr ? colorAttr.getY(i) : 1) * cScale;
+    baseVertexColors[i * 3 + 2] = (colorAttr ? colorAttr.getZ(i) : 1) * cScale;
   }
 
   return { scene, body, kitZones, baseVertexColors, animations: gltf.animations };
 }
 
-const KIT_GEOMETRY_CACHE = new WeakMap<PlayerTemplate, Map<string, THREE.BufferGeometry>>();
+const BODY_GEOMETRY_CACHE = new WeakMap<PlayerTemplate, Map<string, THREE.BufferGeometry>>();
 const LAZY_KIT_DATA_CACHE = new WeakMap<PlayerTemplate, { kitZones: Uint8Array; baseVertexColors: Float32Array }>();
+const FABRIC_MATERIAL_CACHE = new Map<string, THREE.MeshStandardMaterial>();
 
-function ensureKitZoneData(template: PlayerTemplate): { kitZones: Uint8Array; baseVertexColors: Float32Array } {
+function ensureBodyZoneData(template: PlayerTemplate): { kitZones: Uint8Array; baseVertexColors: Float32Array } {
   if (template.kitZones && template.baseVertexColors) {
     return { kitZones: template.kitZones, baseVertexColors: template.baseVertexColors };
   }
   const cached = LAZY_KIT_DATA_CACHE.get(template);
   if (cached) return cached;
   const body = template.body ?? findSkinnedBody(template.scene)!;
-  body.skeleton.pose();
-  body.updateMatrixWorld(true);
-  const parentObj = body.parent ?? template.scene;
-  parentObj.updateMatrixWorld(true);
-  const invParent = parentObj.matrixWorld.clone().invert();
-  const bindLocalByBone = new Map<string, THREE.Vector3>();
   const boneNames = body.skeleton.bones.map((b) => b.name);
-  for (const bone of body.skeleton.bones) {
-    const worldP = bone.getWorldPosition(new THREE.Vector3()).applyMatrix4(invParent);
-    bindLocalByBone.set(bone.name, body.worldToLocal(worldP));
-  }
-  const kitZones = computeBodyKitZones(body.geometry, boneNames, bindLocalByBone);
-  const colorAttr = body.geometry.getAttribute('color');
+  const kitZones = computeBodyBaseZones(body.geometry, boneNames);
   const vCount = body.geometry.getAttribute('position').count;
-  const baseVertexColors = colorAttr ? new Float32Array(vCount * 3) : new Float32Array(vCount * 3).fill(1);
-  if (colorAttr) {
-    for (let i = 0; i < vCount; i += 1) {
-      baseVertexColors[i * 3] = colorAttr.getX(i);
-      baseVertexColors[i * 3 + 1] = colorAttr.getY(i);
-      baseVertexColors[i * 3 + 2] = colorAttr.getZ(i);
-    }
-  }
+  const baseVertexColors = new Float32Array(vCount * 3).fill(1);
   const result = { kitZones, baseVertexColors };
   LAZY_KIT_DATA_CACHE.set(template, result);
   return result;
 }
 
-/** 生成（并缓存）某套配色的单表面球衣几何：所有非颜色属性与原身体蒙皮共享，只有颜色缓冲独立。 */
-function kitGeometryForPalette(template: PlayerTemplate, palette: PlayerKitPalette): THREE.BufferGeometry {
-  let cache = KIT_GEOMETRY_CACHE.get(template);
+/** 生成（并缓存）身体基底几何：只包含皮肤/球袜/球鞋/手套顶点色，绝不包含球衣或短裤颜色。 */
+function bodyBaseGeometryForKit(template: PlayerTemplate, palette: PlayerKitPalette): THREE.BufferGeometry {
+  let cache = BODY_GEOMETRY_CACHE.get(template);
   if (!cache) {
     cache = new Map();
-    KIT_GEOMETRY_CACHE.set(template, cache);
+    BODY_GEOMETRY_CACHE.set(template, cache);
   }
-  const key = `${palette.shirt}|${palette.shorts}|${palette.socks}|${palette.boots}|${palette.gloves}|${palette.skin}`;
+  const key = `${palette.socks}|${palette.boots}|${palette.gloves}`;
   const cached = cache.get(key);
   if (cached) return cached;
 
   const srcBody = template.body ?? findSkinnedBody(template.scene)!;
   const src = srcBody.geometry;
-  const { kitZones, baseVertexColors } = ensureKitZoneData(template);
+  const { kitZones, baseVertexColors } = ensureBodyZoneData(template);
   const geo = new THREE.BufferGeometry();
-  for (const name of ['position', 'normal', 'uv', 'skinIndex', 'skinWeight']) {
+  for (const name of ['position', 'normal', 'skinIndex', 'skinWeight']) {
     const attr = src.getAttribute(name);
     if (attr) geo.setAttribute(name, attr);
   }
@@ -305,42 +265,45 @@ function kitGeometryForPalette(template: PlayerTemplate, palette: PlayerKitPalet
 
   const count = kitZones.length;
   const colors = new Float32Array(count * 3);
-  const cShirt = new THREE.Color(palette.shirt);
-  const cShorts = new THREE.Color(palette.shorts);
   const cSocks = new THREE.Color(palette.socks);
   const cBoots = new THREE.Color(palette.boots);
   const cGloves = palette.gloves ? new THREE.Color(palette.gloves) : null;
-    // 皮肤固定自然暖肤色（底模 COLOR_0 在皮肤区为纯白 1,1,1，直接乘阳光会惨白）
   const cSkin = new THREE.Color('#C88E6A');
-  const base = baseVertexColors;
-  const hasBase = base.length >= count * 3;
+  const hasBase = baseVertexColors.length >= count * 3;
 
   for (let i = 0; i < count; i += 1) {
     const z = kitZones[i];
     let r = cSkin.r, g = cSkin.g, b = cSkin.b;
-    if (z === ZONE_SHIRT) { r = cShirt.r; g = cShirt.g; b = cShirt.b; }
-    else if (z === ZONE_SHORTS) { r = cShorts.r; g = cShorts.g; b = cShorts.b; }
-    else if (z === ZONE_SOCKS) { r = cSocks.r; g = cSocks.g; b = cSocks.b; }
+    if (z === ZONE_SOCKS) { r = cSocks.r; g = cSocks.g; b = cSocks.b; }
     else if (z === ZONE_BOOTS) { r = cBoots.r; g = cBoots.g; b = cBoots.b; }
     else if (z === ZONE_GLOVES && cGloves) { r = cGloves.r; g = cGloves.g; b = cGloves.b; }
-    if (z === ZONE_SKIN || (z === ZONE_GLOVES && !cGloves)) {
-      // 保留原底模细微明暗/唇色信息，仅叠加肤色 tint。
-      const mr = hasBase ? base[i * 3] : 1;
-      const mg = hasBase ? base[i * 3 + 1] : 1;
-      const mb = hasBase ? base[i * 3 + 2] : 1;
-      r *= mr; g *= mg; b *= mb;
-    }
+    // 中性身体基底皮肤统一使用纯肤色，不乘原模型 COLOR_0（原 COLOR_0 在原内裤/护具区含深色烘焙块，会污染皮肤形成斑块）。
+    void hasBase; void baseVertexColors;
     colors[i * 3] = r;
     colors[i * 3 + 1] = g;
     colors[i * 3 + 2] = b;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  if (src.boundingBox) geo.boundingBox = src.boundingBox.clone();
-  if (src.boundingSphere) geo.boundingSphere = src.boundingSphere.clone();
   geo.userData.shared = true;
-  geo.userData.kitKey = key;
   cache.set(key, geo);
   return geo;
+}
+
+/** 独立服装层专用哑光布料材质：纯色、高粗糙度、双面渲染，绝不带皮肤贴图或肌肉法线贴图。 */
+function getFabricMaterial(hexColor: string, layerKind: 'jersey' | 'shorts'): THREE.MeshStandardMaterial {
+  const key = `${layerKind}|${hexColor}`;
+  const cached = FABRIC_MATERIAL_CACHE.get(key);
+  if (cached) return cached;
+  const material = new THREE.MeshStandardMaterial({
+    name: `MatteFabric_${layerKind}_${hexColor}`,
+    color: new THREE.Color(hexColor),
+    roughness: 0.92,
+    metalness: 0,
+    vertexColors: false,
+    side: THREE.DoubleSide,
+  });
+  FABRIC_MATERIAL_CACHE.set(key, material);
+  return material;
 }
 
 function hashSeed(value: string): number {
@@ -632,32 +595,45 @@ export function createPlayerModel(
   visual.scale.setScalar(targetHeight / BODY_HEIGHT);
 
   let bodyMesh: THREE.SkinnedMesh | null = null;
+  let jerseyMesh: THREE.SkinnedMesh | null = null;
+  let shortsMesh: THREE.SkinnedMesh | null = null;
   visual.traverse((object) => {
     const mesh = object as THREE.SkinnedMesh;
     if (!mesh.isSkinnedMesh) return;
-    if (mesh.name.includes('M_Human_Body') || mesh.name.includes('Human_Male_Body')) {
-      bodyMesh = mesh;
-    }
     mesh.frustumCulled = false;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
+    if (mesh.name === 'Jersey_Top') { jerseyMesh = mesh; return; }
+    if (mesh.name === 'Shorts_Pants') { shortsMesh = mesh; return; }
+    if (mesh.name.includes('M_Human_Body') || mesh.name.includes('Human_Male_Body')) {
+      bodyMesh = mesh;
+    }
     const sourceMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const clonedMaterials = sourceMaterials.map((material) => {
       const clone = cloneSharedMaterial(material);
       const standard = clone as THREE.MeshStandardMaterial;
       if (standard.color) {
         if (mesh.name.includes('M_Human_Body') || mesh.name.includes('Human_Male_Body')) {
-          // 肤色与全部球衣配色统一写入顶点色缓冲，材质本色保持纯白避免二次相乘变暗。
+          // 身体基底仅保留皮肤/球袜/球鞋/手套顶点色；彻底清除皮肤贴图与肌肉凹凸法线贴图。
           standard.color.set('#ffffff');
           standard.vertexColors = true;
-          // 移除原底模皮肤贴图（胸腹 UV 画的是肤色，会把黄色球衣顶点色调成肉色），
-          // 统一由干净的顶点色表现球衣、短裤、球袜、球靴、手套与肤色；眼/眉为独立网格不受影响。
-          if (standard.map) {
-            standard.map = null;
-            standard.needsUpdate = true;
-          }
+          // DoubleSide keeps the pruned leg-skin tube interior clean skin-toned if viewed from very low grazing angles:
+          standard.side = THREE.DoubleSide;
+          standard.map = null;
+          standard.normalMap = null;
+          standard.normalScale.set(0, 0);
+          standard.roughnessMap = null;
+          standard.metalnessMap = null;
+          standard.aoMap = null;
+          standard.aoMapIntensity = 0;
+          standard.emissiveMap = null;
+          standard.emissive.set(0, 0, 0);
+          standard.bumpMap = null;
+          standard.displacementMap = null;
+          standard.alphaMap = null;
           standard.roughness = 0.76;
           standard.metalness = 0;
+          standard.needsUpdate = true;
         } else if (mesh.name.toLowerCase().includes('hair')) {
           standard.color.multiply(new THREE.Color(hairTints[(seed >> 2) % hairTints.length]));
         }
@@ -667,12 +643,7 @@ export function createPlayerModel(
     mesh.material = Array.isArray(mesh.material) ? clonedMaterials : clonedMaterials[0];
   });
   const resolvedBody = bodyMesh as THREE.SkinnedMesh | null;
-  if (!resolvedBody) {
-    root.add(visual);
-    return { root, animator: createPlayerAnimator(root, visual, template.animations, scale) };
-  }
 
-  // 单表面顶点色球衣：身体蒙皮网格本身就是球衣/短裤/球袜/球靴/手套/肤色，绝不叠加第二层 Kit 壳或领口拼片。
   const teamColor = tacticTeamColor(actor.team);
   const kitPalette: PlayerKitPalette = {
     shirt: isGoalkeeper ? GOALKEEPER_KIT.shirt : teamColor,
@@ -682,11 +653,22 @@ export function createPlayerModel(
     gloves: isGoalkeeper ? GOALKEEPER_KIT.gloves : '',
     skin: skinTintHex,
   };
-  resolvedBody.geometry = kitGeometryForPalette(template, kitPalette);
-  resolvedBody.name = 'Player_SingleSurface_Body';
-  resolvedBody.userData.kitPart = 'body-kit';
+  if (resolvedBody) {
+    resolvedBody.geometry = bodyBaseGeometryForKit(template, kitPalette);
+    resolvedBody.name = 'Player_Body_Base';
+    resolvedBody.userData.kitPart = 'body-kit';
+  }
+  if (jerseyMesh) {
+    (jerseyMesh as THREE.SkinnedMesh).material = getFabricMaterial(kitPalette.shirt, 'jersey');
+    (jerseyMesh as THREE.SkinnedMesh).userData.kitPart = 'jersey-top';
+  }
+  if (shortsMesh) {
+    (shortsMesh as THREE.SkinnedMesh).material = getFabricMaterial(kitPalette.shorts, 'shorts');
+    (shortsMesh as THREE.SkinnedMesh).userData.kitPart = 'shorts-pants';
+  }
   root.userData.kitPalette = { ...kitPalette };
-  root.userData.singleSurfaceKit = true;
+  root.userData.singleSurfaceKit = false;
+  root.userData.independentKitLayers = Boolean(jerseyMesh && shortsMesh);
 
   root.add(visual);
   root.updateMatrixWorld(true);
@@ -850,10 +832,12 @@ export function disposePlayerTemplate(template: PlayerTemplate) {
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     materials.forEach(disposeTexturedMaterial);
   });
-  const cache = KIT_GEOMETRY_CACHE.get(template);
+  const cache = BODY_GEOMETRY_CACHE.get(template);
   if (cache) {
     for (const geo of cache.values()) geo.dispose();
     cache.clear();
-    KIT_GEOMETRY_CACHE.delete(template);
+    BODY_GEOMETRY_CACHE.delete(template);
   }
+  for (const mat of FABRIC_MATERIAL_CACHE.values()) mat.dispose();
+  FABRIC_MATERIAL_CACHE.clear();
 }

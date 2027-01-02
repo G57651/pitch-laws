@@ -25,6 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
+import { sampleDiveSequence, loadDiveReferenceBank } from './dive-bake-core.mjs';
 
 
 const ACTION_BONE_NAMES = [
@@ -42,12 +43,12 @@ const CLIP_SPECS = [
   { name: 'Slide_Right', duration: 2.2, contactU: 0.42, fps: 20 },
   { name: 'Header_Jump', duration: 1.6, contactU: 0.44, fps: 25 },
   { name: 'Header_Contest_Alt', duration: 1.6, contactU: 0.44, fps: 20 },
-  { name: 'Dive_Left_High', duration: 2.0, contactU: 0.42, fps: 20 },
-  { name: 'Dive_Left_Mid', duration: 2.0, contactU: 0.42, fps: 20 },
-  { name: 'Dive_Left_Low', duration: 2.0, contactU: 0.42, fps: 20 },
-  { name: 'Dive_Right_High', duration: 2.0, contactU: 0.42, fps: 20 },
-  { name: 'Dive_Right_Mid', duration: 2.0, contactU: 0.42, fps: 20 },
-  { name: 'Dive_Right_Low', duration: 2.0, contactU: 0.42, fps: 20 },
+  { name: 'Dive_Left_High', duration: 2.0, contactU: 0.42, fps: 40 },
+  { name: 'Dive_Left_Mid', duration: 2.0, contactU: 0.42, fps: 40 },
+  { name: 'Dive_Left_Low', duration: 2.0, contactU: 0.42, fps: 40 },
+  { name: 'Dive_Right_High', duration: 2.0, contactU: 0.42, fps: 40 },
+  { name: 'Dive_Right_Mid', duration: 2.0, contactU: 0.42, fps: 40 },
+  { name: 'Dive_Right_Low', duration: 2.0, contactU: 0.42, fps: 40 },
 ];
 
 const FLOOR_CLEARANCES = {
@@ -667,17 +668,12 @@ async function bake() {
   ctx.bones.get('upperarm_r').obj.userData.ikSpec.poleRef = armRefR.ref;
   const poleRefMins = { legL: +legRefL.minCrossSin.toFixed(3), legR: +legRefR.minCrossSin.toFixed(3), armL: +armRefL.minCrossSin.toFixed(3), armR: +armRefR.minCrossSin.toFixed(3) };
 
+  const diveBank = loadDiveReferenceBank();
   const sampleGenerators = {
     Slide_Left: (u) => { applyPoseParams(ctx, evalPoseParams(makeSlideKeys(1), u)); return capturePoseLocal(ctx); },
     Slide_Right: (u) => { applyPoseParams(ctx, evalPoseParams(makeSlideKeys(-1), u)); return capturePoseLocal(ctx); },
     Header_Jump: (u) => { applyPoseParams(ctx, evalPoseParams(makeHeaderKeys(), u)); return capturePoseLocal(ctx); },
     Header_Contest_Alt: (u) => { applyPoseParams(ctx, evalPoseParams(makeHeaderAltKeys(), u)); return capturePoseLocal(ctx); },
-    Dive_Left_High: (u) => { applyPoseParams(ctx, evalPoseParams(makeDiveKeys(1, 'high'), u)); return capturePoseLocal(ctx); },
-    Dive_Left_Mid: (u) => { applyPoseParams(ctx, evalPoseParams(makeDiveKeys(1, 'mid'), u)); return capturePoseLocal(ctx); },
-    Dive_Left_Low: (u) => { applyPoseParams(ctx, evalPoseParams(makeDiveKeys(1, 'low'), u)); return capturePoseLocal(ctx); },
-    Dive_Right_High: (u) => { applyPoseParams(ctx, evalPoseParams(makeDiveKeys(-1, 'high'), u)); return capturePoseLocal(ctx); },
-    Dive_Right_Mid: (u) => { applyPoseParams(ctx, evalPoseParams(makeDiveKeys(-1, 'mid'), u)); return capturePoseLocal(ctx); },
-    Dive_Right_Low: (u) => { applyPoseParams(ctx, evalPoseParams(makeDiveKeys(-1, 'low'), u)); return capturePoseLocal(ctx); },
   };
 
   const nodeIndexByName = new Map();
@@ -690,19 +686,34 @@ async function bake() {
     const count = intervals + 1;
     const times = new Float32Array(count);
     for (let i = 0; i < count; i += 1) times[i] = (i / intervals) * spec.duration;
-    const quatValues = new Map(ACTION_BONE_NAMES.map((n) => [n, new Float32Array(count * 4)]));
+    const isDiveClip = spec.name.startsWith('Dive_');
+    const quatValues = new Map(ACTION_BONE_NAMES.map((n) => [n, isDiveClip ? new Int16Array(count * 4) : new Float32Array(count * 4)]));
     const pelvisPos = new Float32Array(count * 3);
     let prevLocal = null;
     let minAnkleY = Infinity;
     let minHandY = Infinity;
     let contactMetrics = null;
 
+    const precomputed = spec.name.startsWith('Dive_')
+      ? sampleDiveSequence(ctx, diveBank, spec.name.includes('Left') ? 'left' : 'right', spec.name.endsWith('High') ? 'high' : spec.name.endsWith('Mid') ? 'mid' : 'low', spec.duration, spec.contactU, spec.fps)
+      : null;
     for (let i = 0; i < count; i += 1) {
       const u = i / intervals;
-      const pose = sampleGenerators[spec.name](u);
+      const pose = precomputed ? precomputed[i] : sampleGenerators[spec.name](u);
       ensureQuaternionHemisphere(prevLocal?.quats ?? null, pose.quats);
       prevLocal = pose;
-      for (const name of ACTION_BONE_NAMES) pose.quats.get(name).toArray(quatValues.get(name), i * 4);
+      for (const name of ACTION_BONE_NAMES) {
+        const qv = pose.quats.get(name);
+        const arr = quatValues.get(name);
+        if (isDiveClip) {
+          arr[i * 4] = Math.round(Math.max(-1, Math.min(1, qv.x)) * 32767);
+          arr[i * 4 + 1] = Math.round(Math.max(-1, Math.min(1, qv.y)) * 32767);
+          arr[i * 4 + 2] = Math.round(Math.max(-1, Math.min(1, qv.z)) * 32767);
+          arr[i * 4 + 3] = Math.round(Math.max(-1, Math.min(1, qv.w)) * 32767);
+        } else {
+          qv.toArray(arr, i * 4);
+        }
+      }
       pose.pelvisPos.toArray(pelvisPos, i * 3);
 
       applyBaseLocalPose(ctx, pose);
@@ -731,7 +742,7 @@ async function bake() {
         };
       }
     }
-    bakedClips.push({ name: spec.name, duration: spec.duration, count, times, quatValues, pelvisPos });
+    bakedClips.push({ name: spec.name, duration: spec.duration, count, times, quatValues, pelvisPos, quantized: isDiveClip });
     summaries.push({ name: spec.name, duration: spec.duration, samples: count, contactU: spec.contactU, minAnkleY: +minAnkleY.toFixed(3), minHandY: +minHandY.toFixed(3), contact: contactMetrics });
   }
 
@@ -790,7 +801,9 @@ async function bake() {
     const channels = [];
     ACTION_BONE_NAMES.forEach((boneName, idx) => {
       const outAcc = appendedAccessors.length + targetJson.accessors.length;
-      appendedAccessors.push({ bufferView: viewIndex, byteOffset: qOffs[idx], componentType: 5126, count: clip.count, type: 'VEC4' });
+      appendedAccessors.push(clip.quantized
+        ? { bufferView: viewIndex, byteOffset: qOffs[idx], componentType: 5122, normalized: true, count: clip.count, type: 'VEC4' }
+        : { bufferView: viewIndex, byteOffset: qOffs[idx], componentType: 5126, count: clip.count, type: 'VEC4' });
       const nodeIdx = nodeIndexByName.get(boneName);
       if (nodeIdx === undefined) throw new Error(`GLB 缺少节点 ${boneName}`);
       samplers.push({ input: inputAccessorIdx, output: outAcc, interpolation: 'LINEAR' });

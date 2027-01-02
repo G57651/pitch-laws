@@ -1509,19 +1509,19 @@ const ACTION_DEMO_LAYOUT = {
       },
       {
         "t": 5,
-        "x": -1.488,
-        "y": 2.579,
-        "height": 0.22,
+        "x": -1.5299,
+        "y": 2.4839,
+        "height": 0.3592,
         "flight": true,
-        "arcHeight": 2.57
+        "arcHeight": 2.8
       },
       {
         "t": 7.6,
-        "x": -6.909,
-        "y": 1.378,
-        "height": 1.72,
+        "x": -6.8122,
+        "y": 1.6391,
+        "height": 1.725,
         "flight": true,
-        "arcHeight": 2.07
+        "arcHeight": 2.6
       },
       {
         "t": 8.8,
@@ -1804,19 +1804,19 @@ const ACTION_DEMO_LAYOUT = {
       },
       {
         "t": 5,
-        "x": -1.489,
-        "y": 2.603,
-        "height": 0.22,
+        "x": -1.5256,
+        "y": 2.5044,
+        "height": 0.3686,
         "flight": true,
-        "arcHeight": 2.57
+        "arcHeight": 2.8
       },
       {
         "t": 7.6,
-        "x": -6.912,
-        "y": 1.405,
-        "height": 1.72,
+        "x": -6.8149,
+        "y": 1.6613,
+        "height": 1.7284,
         "flight": true,
-        "arcHeight": 2.07
+        "arcHeight": 2.6
       },
       {
         "t": 8.8,

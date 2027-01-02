@@ -262,8 +262,11 @@ test('players use cloned rigged models with fixed shared shirt cut, gloves and c
   assert.match(modelSource, /cloneSkeleton/);
   assert.match(modelSource, /\.isSkinnedMesh/);
   assert.match(modelSource, /\.slerp\(/);
-  assert.match(modelSource, /kitGeometryForPalette/);
-  assert.match(modelSource, /singleSurfaceKit = true/);
+  assert.match(modelSource, /bodyBaseGeometryForKit/);
+  assert.match(modelSource, /getFabricMaterial/);
+  assert.match(modelSource, /Jersey_Top/);
+  assert.match(modelSource, /Shorts_Pants/);
+  assert.doesNotMatch(modelSource, /kitGeometryForPalette|singleSurfaceKit = true/);
   assert.doesNotMatch(modelSource, /Kit_collar|Kit_shorts|Kit_shirt/);
   assert.doesNotMatch(modelSource, /shirtLong|sleeveLength/);
   assert.match(modelSource, /GOALKEEPER_KIT\.gloves/);

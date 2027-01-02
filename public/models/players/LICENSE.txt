@@ -1,5 +1,8 @@
-Player athlete model source
-===========================
+Player athlete model, independent kit layers and baked animation sources
+==========================================================================
+
+1. Base character model
+=======================
 
 Model: Universal Base Characters (Standard) - Male
 Author: Quaternius
@@ -7,9 +10,10 @@ Source: https://quaternius.com/packs/universalbasecharacters.html
 Download: https://quaternius.itch.io/universal-base-characters
 License: CC0 1.0 Universal (Public Domain Dedication)
 https://creativecommons.org/publicdomain/zero/1.0/
+CC0 1.0 permits commercial use, modification and redistribution.
 
-Locomotion animation clips (baked into this GLB)
-================================================
+2. Locomotion animation clips (baked into this GLB)
+==================================================
 
 Pack: Universal Animation Library (Standard free edition)
 Author: Quaternius
@@ -18,96 +22,161 @@ Official distribution: https://quaternius.itch.io/universal-animation-library
 GLTF reference mirror used to obtain the free Standard files:
 https://github.com/J-Ponzo/gltf-universal-animation-library
 (file glTF/AnimationLibrary_Godot_Standard.gltf with LICENSE CC0 1.0)
-License: CC0 1.0 Universal (Public Domain Dedication) - permits commercial use,
-modification and redistribution without attribution requirements.
+License: CC0 1.0 Universal (Public Domain Dedication).
 https://creativecommons.org/publicdomain/zero/1.0/
 
-Baked clips (duration, original Rigify DEF-* bone naming):
+Baked locomotion clips (duration, original Rigify DEF-* bone naming):
 - Idle_Loop (2.50s) - relaxed standing idle
 - Walk_Loop (1.3333s) - forward walk with heel-to-toe roll
 - Jog_Fwd_Loop (0.9167s) - forward run/jog with full knee fold
 - Sprint_Loop (0.6667s) - fast running / sprint cycle
 
-Action cue animation clips (baked into this GLB)
-===============================================
+3. Reference mocap for staged goalkeeper dives (offline reference only)
+=======================================================================
 
-Added by scripts/bake-player-actions.mjs (2027-01). GLB total size after baking:
-967,348 bytes (was 950,652 bytes before this header revision; +16,696 bytes, 0 external
-runtime animation requests). All 10 action clips carry 22 major bone local-quaternion tracks
-and 1 pelvis local-translation track; root node transform is never animated or moved
-by Action Cues at runtime.
+Source pack: Universal Animation Library (Standard free edition) by Quaternius.
+License: CC0 1.0 Universal (same license as section 2; commercial use, modification
+and redistribution in compiled assets are permitted without attribution).
+Official pack page: https://quaternius.com/packs/universalanimationlibrary.html
+Free GLB mirror fetched for offline reference extraction:
+https://raw.githubusercontent.com/norio/vrm-game-starter/main/src/assets/AnimationLibrary.glb
+Repository file path: https://github.com/norio/vrm-game-starter/blob/main/src/assets/AnimationLibrary.glb
 
-1. Header_Jump, Header_Contest_Alt (1.60s canonical duration, contact anchor at u=0.44)
+Only local bone rotation quaternions (retargeted to the target Quaternius skeleton)
+and joint timing inspiration were extracted into the repository-local offline
+reference JSON:
+  scripts/data/ual-dive-reference.json (56,859 bytes)
+  (extracted via scripts/extract-ual-dive-reference.mjs)
+Reference source clips used:
+- Idle_Loop, Crouch_Idle_Loop: standing and low-stance knee-bend preparation
+- Jump_Start: coiled load, explosive push-off and asymmetric airborne leg tuck
+- Jump_Land: knee/elbow landing shock absorption and push-up rise
+- Roll: lateral tuck/shoulder-hip roll absorption and recovery
+- Punch_Jab (lead left hand) and Punch_Cross (trail right hand context): shoulder-girdle
+  protraction, staggered lead/trail arm drive and bent-elbow guard posture
+- Swim_Fwd_Loop: streamlined full-body extension reach reference
+
+No Mixamo game-ripped or personal-use-only clips were used. The large source GLB is
+NOT shipped in public/ and is never fetched at runtime.
+
+4. Action cue animation clips (all 10 baked into this GLB)
+==========================================================
+
+Added by scripts/bake-player-actions.mjs (2027-01). GLB total size after all kit and
+action baking:
+966,968 bytes (966968 bytes; well below the 1,000,000 byte budget).
+Zero external runtime animation or model requests are added. All 10 action clips carry
+22 major bone local-quaternion tracks and 1 pelvis local-translation track; the outer
+trajectory root node transform is never animated or moved by Action Cues at runtime.
+
+1) Header_Jump and Header_Contest_Alt (1.60s canonical duration, contact anchor u=0.44)
    - Source: original full-skeleton keyframe animation authored for this repository
-     (no third-party mocap in this clip), solved on the CC0 Quaternius skeleton.
-   - Two distinct clips: Header_Jump (designated header toucher) and Header_Contest_Alt
-     (non-designated contesting partner). Header_Jump: standing gaze -> deep knee-loaded
-     crouch with arms swung back -> drive and push-off -> back-arch chest-opening coil
-     -> contact at u=0.44 with torso leaning from back-arch into a compact forward nod
-     (spine pitch ~13 deg, head pitch ~8 deg) and active forehead strike, asymmetric bent-elbow arms (left forearm shield ~100 deg
-     flexion, right whip arm ~90 deg, both below forehead height) and non-mirror staggered
-     knee heights (lead knee ~92 deg, trailing knee ~65 deg) -> staggered landing (right
-     foot touches down while left ankle remains airborne) and deep knee-cushion recovery.
-     Header_Contest_Alt: boxing-style bent-elbow chest/temple guard, opposite pelvis-vs-
-     torso yaw twist (pelvisYaw vs torsoYaw counter-rotation), right-knee-led drive and
-     left-foot-first staggered landing, giving an unmistakably non-clone contest silhouette. Ankles solved by hinge-basis 2-bone IK (per-limb direction-cone reference
-     axes for mirrored elbow/knee bending, monotone cubic Hermite PCHIP on non-uniform
-     keyframes, local ankle hinge pitch) and per-sample floor clearance guard baked in.
+     (no third-party mocap in these two clips), solved on the CC0 Quaternius skeleton.
+   - Header_Jump (designated header toucher): standing gaze -> knee-loaded crouch with
+     arms swung back -> drive and push-off -> back-arch chest-opening coil -> contact
+     at u=0.44 with forward nod and active forehead strike, asymmetric bent-elbow arms
+     and staggered knee heights -> staggered landing and deep knee-cushion recovery.
+   - Header_Contest_Alt (contesting partner): bent-elbow chest/temple guard, opposite
+     pelvis-vs-torso yaw twist, right-knee-led drive and left-foot-first staggered
+     landing. Hinge-basis 2-bone IK and monotone PCHIP curves.
 
-2. Slide_Left and Slide_Right (2.20s canonical duration, contact anchor at u=0.42)
+2) Slide_Left and Slide_Right (2.20s canonical duration, contact anchor u=0.42)
    - Source: original full-skeleton keyframe animation authored for this repository
-     (no third-party mocap), retargeted onto the CC0 Quaternius skeleton.
-   - Keyframe curve interpolation (monotone cubic Hermite PCHIP on anatomical pose
-     parameters, non-uniform time spacing, no overshoot), hinge-frame 2-bone IK with
-     direction-cone reference axes (no pole flips) and local ankle hinge pitch, explicit left/right slide
-     leg extension with opposite knee fold, trunk recline, arm balance, support-hand
-     near-turf placement, push-up and athletic ready recovery; per-sample grass floor
-     clearance guard baked into pelvis local translation. Left/right variants are
-     generated by IK from mirrored side parameters, not naive quaternion flips.
+     (no third-party mocap), baked onto the CC0 Quaternius skeleton.
+   - Approach and support-foot plant, center-of-mass drop into slide, extended touch leg
+     (left/right variant) with opposite folded knee, balancing arms, trunk recline,
+     ground slide, control and push-up recovery to athletic stance.
 
-3. Dive_Left_High / Dive_Left_Mid / Dive_Left_Low and Dive_Right_High / Dive_Right_Mid / Dive_Right_Low
-   (2.00s canonical duration each, contact anchor at u=0.42)
-   - Source: original full-skeleton keyframe animation authored for this repository
-     (no third-party mocap). Six explicit direction x height clips encode
-     left/right side combined with high/mid/low reach height semantics.
-   - Phases: athletic keeper ready crouch, gather/step load, lateral push-off and body
-     tilt into a tilted airborne line (body tilt ~42/58/74 deg for high/mid/low), legs
-     extending along the tilted hip axis (no asymmetric floor-guard lift; left/right
-     contact hip heights match within ~3 mm), two gloves reaching together toward the
-     side-height target, cushioned side/hip ground landing and push-up recovery;
-     per-limb direction-cone IK reference axes and grass floor guard baked in.
-     Goalkeeper visuals remain the fixed purple kit and gloves.
+3) Dive_Left_High / Dive_Left_Mid / Dive_Left_Low and Dive_Right_High / Dive_Right_Mid / Dive_Right_Low
+   (2.00s canonical duration each, contact anchor u=0.42; rebuilt 2027-01 to replace
+   the former rigid 20fps whole-body plank-lean curves)
+   - Source: staged retarget-blended composition of the CC0 1.0 UAL reference poses in
+     section 3 (Crouch_Idle_Loop, Jump_Start, Jump_Land, Roll, Punch_Jab, Swim_Fwd_Loop,
+     Idle_Loop) + explicit anatomical pelvis orientation curves + original continuous
+     pole-vector 2-bone IK refinement authored in scripts/dive-bake-core.mjs.
+   - Key modifications from raw mocap / previous version:
+     * Pelvis position and orientation are explicitly controlled per height level via
+       an orthonormal body basis: body long axis (pelvis-to-head) aimed along the dive
+       sector (high ~28 deg upward elevation, mid ~8 deg near-horizontal lateral flight,
+       low ~24 deg low-descent dive after dropping center of mass first), chest normal
+       facing the incoming play so the head does not get cranked into the chest or ball.
+     * Per-part phase staggering: hips lower/push/roll first, spine opens sequentially
+       (26% / 34% / 40% share), lead clavicle and lead hand accelerate ~0.03u before
+       trail clavicle/hand (lead/trail palm spacing ~17-20cm, under-hand scoop vs
+       top-hand cover instead of symmetric V-arms), asymmetric leg tuck vs push-off.
+     * Continuous pole-vector analytical 2-bone IK: bend poleDir is actively projected
+       perpendicular to the limb axis (no longer ignored), hinge normal is computed as
+       cross(pProj, u) of strictly orthogonal unit vectors so it never degenerates near
+       straight-arm extension and never flips forearm roll.
+     * Baked at 40 fps (81 samples per 2.0s clip). Offline zero-phase Gaussian filter
+       (14 passes, hemisphere-aligned) smooths local quaternion tracks, followed by a
+       narrow Gaussian restoration of the exact unsmoothed contact IK pose at u=0.42.
+     * Fixed-count soft ankle, wrist and elbow floor clearance keeps feet, gloves and
+       forearm cuffs above grass throughout side landing and recovery.
+     * Right-side dives are exact bilateral mirrors of left-side poses computed by
+       reflecting each bone's model-space rotation DELTA relative its own rest model
+       orientation and applying it to the mirrored side's own rest model orientation
+       (preserves lead/trail asymmetry and prevents forearm axial twist mismatch).
+     * Quaternion tracks stored as glTF core SHORT (componentType 5122) normalized:true
+       Int16 values (round(q*32767)); pelvis translation stays Float32 (5126) per spec.
+   - Runtime playback uses pure deterministic time sampling; fade in/out blends with
+     Idle / Walk / Jog / Sprint are computed by src/lib/action-motion.ts. Goalkeeper
+     visuals remain the fixed purple kit and fluorescent gloves.
 
-Action clips 1-3 are fully offline reproducible via:
+Offline reproducible commands (order matters: kit baking preserves animations, action
+baking replaces same-name action clips; bake kit before actions on a base GLB):
+  node scripts/bake-player-kits.mjs
   node scripts/bake-player-actions.mjs
-(no external source download or network access needed; baking is byte-identical across
-repeated runs via GLB orphan compaction and shared per-clip bufferViews). Source files
-are never shipped in public/ or fetched at runtime.
+Reference JSON regeneration (only needed if reference library changes):
+  node scripts/extract-ual-dive-reference.mjs --source /path/to/AnimationLibrary.glb
 
+5. Independent skinned kit geometry modifications (section 1 model)
+===================================================================
 
-Offline retargeting and modifications:
-- Source Rigify DEF-* bones were retargeted to the target Quaternius Base Character
-  bones (pelvis, spine_01..03, neck_01, Head, clavicle_*, upperarm_*, lowerarm_*,
-  hand_*, thigh_*, calf_*, foot_*, ball_* and finger bones) by applying each source
-  bone's world-space rotation delta relative its T-pose rest orientation to the
-  target T-pose rest orientation, plus scaled pelvis vertical bounce translation.
-- Forward root drift was removed (clips are in-place loops). Curves were resampled
-  at ~30 intervals per second with exact loop-closure endpoints and baked into
-  player-athlete.glb by scripts/bake-player-locomotion.mjs.
-- Only local bone quaternion tracks and the pelvis local translation track were
-  appended; character meshes, textures and skins are unchanged.
+Added offline by scripts/bake-player-kits.mjs (2027-01). Mesh, material and weight
+modifications only; skeleton hierarchy and bone node names are unchanged:
+
+- Added independent SkinnedMesh "Jersey_Top" (node name Jersey_Top, jersey top outer
+  layer covering chest, back, shoulders and upper arms down to fixed short-sleeve cuffs;
+  smooth, slightly relaxed chest/abdomen surface with no anatomical muscle shading or
+  sculpted pec/ab/rib relief exposed; hem overlaps and covers the shorts waistband;
+  integrated crew collar loop with rib collar whose vertex weights copy the parent
+  collar-loop weights). Triangle count: 2,924; vertex count: 1,548.
+- Added independent SkinnedMesh "Shorts_Pants" (node name Shorts_Pants, outer shorts
+  from waist to mid-thigh with continuous waistband, two separate relaxed leg tubes
+  and leg openings). Triangle count: 2,150; vertex count: 1,147 (continuous closed crotch gusset bridge at y~0.79m with an open-bottom rounded U leg-separation channel down to hem; analytic smooth weights: pelvis-suspended crotch seat + narrow +-3cm thigh blend so legs never tear the gusset).
+- Body base geometry pruning: covered anatomical torso muscle skin (chest, abdomen,
+  back, upper arms beneath sleeves, thighs beneath shorts) removed in bake so skin is
+  never drawn coincident with or underneath clothing shells; retains head/neck (via a
+  flaring conical neck-column half-space so the top neck seam is uncut and step-free),
+  lower forearms, hands/fingers and lower legs. Body base mesh strips UV / texture slots
+  and uses plain skin tone with no jersey vertex-painting.
+- Materials (applied at runtime by src/lib/player-model.ts):
+  * Jersey_Top and Shorts_Pants: matte fabric MeshStandardMaterial (roughness 0.92,
+    metalness 0, vertexColors false, DoubleSide), solid kit colors, no textures, shared
+    cached materials across players; independent layers replace the old single-surface
+    vertex-colour painting of the muscle body (singleSurfaceKit removed).
+  * Goalkeeper fixed palette: shirt #6D3DF5, shorts #241B46, socks #5A30D8 and
+    fluorescent gloves #E4F75A. Field players use fixed team kit colors with dark shorts.
+    All players including goalkeepers share the exact same jersey cut and fixed short
+    sleeve length; no long/short sleeve switch field or UI exists.
+
+License compatibility summary
+=============================
+
+Base character and all motion reference material are Quaternius CC0 1.0 works. Original
+authored keyframe curves, IK/baking scripts, derived meshes and extracted retargeted
+reference JSON are redistributed under this repository's terms with CC0 1.0 provenance
+preserved. All meshes and animations are baked into this single GLB file.
 
 Website runtime notes
 =====================
 
-The distributed base GLB was resized and recompressed for this website.
-Kit rendering uses a single-surface vertex-colour material on the shared
-M_Human_Body skinned mesh (no overlay clothing shells, fixed shared jersey cut
-and sleeve length for every player including goalkeepers; goalkeepers use fixed
-purple shirt/shorts/socks and fluorescent gloves, no team-coloured collar panels).
-Runtime locomotion blends the four baked CC0 mocap clips directly using pure
-distance-driven phase integration and smooth speed weights, without post-layer
-hip swing scaling, pelvis bounce compression or turn-bank overlays. Player
-orientation supports explicit fixed facing plus world-space dive target vectors.
-No sleeve-length field or UI exists.
-Goal frames, nets and football textures are procedurally generated.
+Player height in the sandbox uses a unified physical metric (~1.86m), ball visual radius
+uses official physical radius, and fixed goals follow IFAB dimensions. Locomotion uses
+pure mocap baselines (Idle_Loop, Walk_Loop, Jog_Fwd_Loop, Sprint_Loop) with distance-driven
+phase integration and smooth speed weights, without procedural spine bank, pelvis bounce
+scaling or ground-plant pelvis lift overlays. Player facing supports explicit fixed facing
+plus world-space dive target vectors decoupled from movement heading. No sleeve-length
+field, toggle or UI exists anywhere. Goal frames, nets and football textures are
+procedurally generated.
