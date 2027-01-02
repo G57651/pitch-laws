@@ -277,7 +277,7 @@ test('players use cloned rigged models with fixed shared shirt cut, gloves and c
   assert.match(canvasSource, /loadPlayerTemplate\(\)/);
 });
 
-test('real player model rig: pure mocap gait has strong knee fold, natural elbow flexion and speed-linked lean without extra layers', async () => {
+test('real player model rig: natural flexion only from mocap tracks without squat-cushion or bounce layers', async () => {
   const { modelMod, motionMod, template } = await createAnimationRig();
   const tokenScale = 2.3;
   const unit = motionMod.unitScaleForTokenScale(tokenScale);
@@ -296,44 +296,53 @@ test('real player model rig: pure mocap gait has strong knee fold, natural elbow
     group.add(modelRoot);
     const groups = new Map([[actor.id, group]]);
 
-    // 完整采样一个纯函数周期（时长由步幅模型决定）
     const period = 1 / motionMod.gaitCycleFrequencyForBodySpeed(bodySpeed);
-    const tStart = 1.0;
     const samples = [];
     for (let i = 0; i <= 96; i += 1) {
-      const t = tStart + (i / 96) * period;
-      const sceneSpeed = bodySpeed * unit;
-      group.position.set((sceneSpeed * t), 0.015, 0);
+      const t = 1.0 + (i / 96) * period;
+      group.position.set((bodySpeed * unit * t), 0.015, 0);
       modelMod.updatePlayerAnimations([actor], groups, t);
       group.updateMatrixWorld(true);
       const wp = (n) => group.getObjectByName(n).getWorldPosition(new THREE.Vector3());
-      const flex = (a, b, c) => THREE.MathUtils.radToDeg(wp(b).sub(wp(a)).normalize().angleTo(wp(c).sub(wp(b)).normalize()));
+      // Angle between thigh->knee and knee->ankle vectors: 0 deg = straight leg, larger = knee flexion.
+      const jointAngle = (a, b, c) => {
+        const u = wp(b).sub(wp(a)).normalize();
+        const v = wp(c).sub(wp(b)).normalize();
+        return THREE.MathUtils.radToDeg(u.angleTo(v));
+      };
       const visual = animator.visual;
+      const neckLocal = visual.worldToLocal(wp('neck_01'));
+      const pelLocal = visual.worldToLocal(wp('pelvis'));
       samples.push({
-        kl: flex('thigh_l', 'calf_l', 'foot_l'),
-        kr: flex('thigh_r', 'calf_r', 'foot_r'),
-        elbowL: flex('upperarm_l', 'lowerarm_l', 'hand_l'),
-        kneeLiftRelHipZ: wp('calf_l').z - wp('thigh_l').z,
-        torsoLeanForward: wp('neck_01').z - wp('pelvis').z,
+        kl: jointAngle('thigh_l', 'calf_l', 'foot_l'),
+        kr: jointAngle('thigh_r', 'calf_r', 'foot_r'),
+        elbowL: jointAngle('upperarm_l', 'lowerarm_l', 'hand_l'),
+        elbowR: jointAngle('upperarm_r', 'lowerarm_r', 'hand_r'),
+        torsoLeanLocalZ: neckLocal.z - pelLocal.z,
         headModelY: visual.worldToLocal(wp('Head')).y,
-        flWorldX: wp('foot_l').x,
-        flY: wp('foot_l').y,
+        pelvisModelY: visual.worldToLocal(wp('pelvis')).y,
       });
     }
     const rng = (k) => [Math.min(...samples.map((s) => s[k])), Math.max(...samples.map((s) => s[k]))];
-    if (label !== 'walk') {
-      assert.ok(rng('kl')[1] > 105, `${label} 左腿摆动屈膝峰值应 >105°（纯动捕不压缩膝屈），实测 ${rng('kl')}`);
-      assert.ok(rng('kr')[1] > 100, `${label} 右腿摆动屈膝峰值应 >100°，实测 ${rng('kr')}`);
-      assert.ok(rng('kl')[0] < 20 && rng('kr')[0] < 20, `${label} 支撑蹬伸阶段应有伸膝过渡: ${rng('kl')}`);
-      assert.ok(rng('kneeLiftRelHipZ')[1] > 0.35, `${label} 摆动腿应有明显向前抬膝: ${rng('kneeLiftRelHipZ')}`);
+    const kRange = rng('kl'), rRange = rng('kr');
+    // Anti-squat / no extra cushioning: stance minimum knee flexion must stay in natural 12–32 deg micro-flexion band
+    // (not 0 deg knee lock, and never 40–85 deg deep-squat absorption on landing).
+    if (label === 'walk') {
+      assert.ok(kRange[1] > 55 && kRange[0] < 12, `walk 自然步行摆动屈膝与支撑伸膝: ${kRange}`);
+      assert.ok(rng('elbowL')[0] >= 0 && rng('elbowL')[1] < 35, `walk 自然垂臂微屈肘: ${rng('elbowL')}`);
     } else {
-      assert.ok(rng('kl')[1] > 70 && rng('kl')[0] < 15, `walk 应有自然步行屈膝与伸膝: ${rng('kl')}`);
+      assert.ok(kRange[0] >= 12 && kRange[0] <= 32, `${label} 支撑腿单纯微屈、无深蹲缓冲也不锁死（12–32°），实测最小 ${kRange[0].toFixed(1)}°`);
+      assert.ok(rRange[0] >= 12 && rRange[0] <= 32, `${label} 右支撑腿单纯微屈（12–32°），实测最小 ${rRange[0].toFixed(1)}°`);
+      const peakMin = label === 'sprint' ? 100 : 82;
+      assert.ok(kRange[1] >= peakMin && rRange[1] >= peakMin, `${label} 摆动腿有清楚抬膝折腿（>=${peakMin}°）：L=${kRange[1].toFixed(1)}, R=${rRange[1].toFixed(1)}`);
+      assert.ok(Math.abs(kRange[1] - rRange[1]) < 14, `${label} 左右摆动屈膝峰值应对称，实测 L=${kRange[1].toFixed(1)}, R=${rRange[1].toFixed(1)}`);
+      assert.ok(rng('elbowL')[0] >= 65 && rng('elbowL')[1] <= 152, `${label} 跑步摆臂自然屈肘包络: ${rng('elbowL')}`);
     }
-    assert.ok(rng('elbowL')[0] > 32 && rng('elbowL')[1] < 115, `${label} 肘部应保持纯动捕自然屈曲范围: ${rng('elbowL')}`);
-    assert.ok(rng('torsoLeanForward')[0] > 0.03, `${label} 躯干应有自然前倾: ${rng('torsoLeanForward')}`);
-    // 头部起伏不做人为压缩或放大：落在纯动捕原始包络内（步行很小、慢跑自然约 0.15–0.25m 模型尺度）
+    // Torso gentle forward lean (no extreme bowing or backward lean):
+    assert.ok(rng('torsoLeanLocalZ')[0] > 0.025 && rng('torsoLeanLocalZ')[1] < 0.18, `${label} 适度自然前倾: ${rng('torsoLeanLocalZ')}`);
+    // No artificial bounce / squat-cushion vertical oscillation: keep natural mocap envelope under 15cm (old squat-jog exceeded 0.22m).
     const headRange = rng('headModelY')[1] - rng('headModelY')[0];
-    assert.ok(headRange > 0.03 && headRange < 0.28, `${label} 头部起伏保持原生动捕自然包络（不缩放骨盆弹跳），实测 ${headRange.toFixed(3)}`);
+    assert.ok(headRange > 0.025 && headRange < 0.15, `${label} 重心/头部起伏仅为动捕自然起伏、无落地缓冲下压弹跳: ${headRange.toFixed(3)}`);
   }
 });
 

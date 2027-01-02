@@ -15,21 +15,57 @@ CC0 1.0 permits commercial use, modification and redistribution.
 2. Locomotion animation clips (baked into this GLB)
 ==================================================
 
-Pack: Universal Animation Library (Standard free edition)
-Author: Quaternius
-Official pack page: https://quaternius.com/packs/universalanimationlibrary.html
-Official distribution: https://quaternius.itch.io/universal-animation-library
-GLTF reference mirror used to obtain the free Standard files:
-https://github.com/J-Ponzo/gltf-universal-animation-library
-(file glTF/AnimationLibrary_Godot_Standard.gltf with LICENSE CC0 1.0)
-License: CC0 1.0 Universal (Public Domain Dedication).
-https://creativecommons.org/publicdomain/zero/1.0/
+Idle_Loop (2.50s) and all action clips (Slide_*, Header_*, Dive_*):
+- Source pack: Universal Animation Library (Standard free edition), Author: Quaternius, License: CC0 1.0
+  Official pack page: https://quaternius.com/packs/universalanimationlibrary.html
+  License: CC0 1.0 Universal (Public Domain Dedication) https://creativecommons.org/publicdomain/zero/1.0/
+  Mirror used: https://github.com/J-Ponzo/gltf-universal-animation-library (CC0 1.0)
+  Action clips were custom staged full-body keyframes referencing Quaternius UAL CC0 reference poses.
 
-Baked locomotion clips (duration, original Rigify DEF-* bone naming):
-- Idle_Loop (2.50s) - relaxed standing idle
-- Walk_Loop (1.3333s) - forward walk with heel-to-toe roll
-- Jog_Fwd_Loop (0.9167s) - forward run/jog with full knee fold
-- Sprint_Loop (0.6667s) - fast running / sprint cycle
+Walk_Loop (human walking mocap, CC BY 4.0):
+- Source dataset: 100STYLE human locomotion mocap dataset (https://www.ianxmason.com/100style/)
+- Creators: Ian Mason, Sebastian Starke, Taku Komura (CC BY 4.0, https://doi.org/10.1145/3522618)
+- BVH retarget distribution used: Daniel Holden — https://github.com/orangeduck/100style-retarget (BVH data under CC BY 4.0)
+- Source file and window: bvh/Neutral_FW.bvh, frames 2074–2154 (one steady forward walking cycle)
+- Modifications: extracted a single steady walking cycle, removed root motion & yaw (in-place), retargeted
+  joint directions to the Quaternius skeleton with a side-axis rigid reference transport, refined wrist/forearm
+  phase smoothness, closed the loop by linear seam-drift distribution and baked normalized Int16 quaternion
+  tracks. Natural knee flexion comes purely from the source joint tracks (no procedural cushioning layer).
+  No mesh from 100STYLE (e.g. non-commercial Geno mesh) is included or used.
+- Offline restoration script (never alters Jog/Sprint or action tracks):
+  scripts/bake-walk-100style.mjs with scripts/data/locomotion-walk-100style-track.json
+- License: Creative Commons Attribution 4.0 International (CC BY 4.0) https://creativecommons.org/licenses/by/4.0/
+  Full license text and attribution notice: see LICENSE-100STYLE-CC-BY-4.0.txt in this directory.
+
+Jog_Fwd_Loop and Sprint_Loop (human running mocap, CMU free-for-commercial-use license):
+- Source database: CMU Graphics Lab Motion Capture Database (https://mocap.cs.cmu.edu)
+- Official license statement from mocap.cs.cmu.edu:
+  "This data is free for use in research and commercial projects worldwide"
+  (Permission granted to use, modify and redistribute in commercial projects; source must not be sold as raw database copies.)
+- Official attribution sentence requested by CMU:
+  "The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217."
+- BVH format conversion: Bruce Hahne (www.cgspeed.com,
+  https://sites.google.com/a/cgspeed.com/cgspeed/motion-capture/cmu-bvh-conversion),
+  who states the BVH conversions are free to use for any purpose.
+- GitHub mirror used for BVH download: https://github.com/una-dinosauria/cmu-mocap
+  * Jog_Fwd_Loop: data/035/35_17.bvh, frames 12–101 (duration 0.7417s at 120fps, 32 samples)
+  * Sprint_Loop:  data/035/35_24.bvh, frames 18–106 (duration 0.7333s at 120fps, 32 samples)
+- Retargeting modifications (scripts/mocap-retarget-core.mjs + scripts/bake-cmu-run.mjs):
+  * Removed horizontal root translation and yaw drift (in-place playback; root trajectory is driven by scenario waypoints).
+  * Rotation-direction basis mapping using the target GLB initial T-pose and CMU frame 0 T-pose (both arms out, facing +Z).
+  * Strict depth-topological parent-before-child evaluation; source lateral reference axis rigidly transported
+    with the upper-limb bone to avoid parallel-axis degeneracy (177 deg flip) on local X-aligned bones.
+  * Clavicles and wrists fixed to Idle_Loop reference local rotations during retarget to remove end-chain roll jitter.
+  * Linear seam-drift loop closure (q'_k = q_k * slerp(I, q_M^-1 * q_0, k/M)) and one constant offline foot-height bias.
+  * Stored as glTF SHORT (componentType 5122) normalized:true quaternion tracks + Float32 pelvis translation.
+  * NO procedural knee-cushion / pelvis-bounce / ground-lift overlay is added at runtime.
+- Offline reproducible source & bake script:
+  scripts/data/locomotion-cmu-run-cycles.json (self-contained source windows, no network needed)
+  node scripts/bake-cmu-run.mjs
+- File size and mobile runtime cost:
+  All three mocap clips are pre-baked inside this single GLB (exact total GLB size in section 4).
+  Zero extra runtime network requests, zero extra draw calls and zero extra skinning cost; only standard mixer
+  weights interpolate the existing baked tracks.
 
 3. Reference mocap for staged goalkeeper dives (offline reference only)
 =======================================================================
@@ -64,7 +100,7 @@ NOT shipped in public/ and is never fetched at runtime.
 
 Added by scripts/bake-player-actions.mjs (2027-01). GLB total size after all kit and
 action baking:
-966,968 bytes (966968 bytes; well below the 1,000,000 byte budget).
+937,992 bytes (937992 bytes; well below the 1,000,000 byte budget).
 Zero external runtime animation or model requests are added. All 10 action clips carry
 22 major bone local-quaternion tracks and 1 pelvis local-translation track; the outer
 trajectory root node transform is never animated or moved by Action Cues at runtime.
@@ -127,6 +163,8 @@ Offline reproducible commands (order matters: kit baking preserves animations, a
 baking replaces same-name action clips; bake kit before actions on a base GLB):
   node scripts/bake-player-kits.mjs
   node scripts/bake-player-actions.mjs
+  node scripts/bake-cmu-run.mjs          # bakes CMU Jog_Fwd_Loop and Sprint_Loop (preserves Walk_Loop)
+  node scripts/bake-walk-100style.mjs    # restores exact approved 100STYLE Walk_Loop track
 Reference JSON regeneration (only needed if reference library changes):
   node scripts/extract-ual-dive-reference.mjs --source /path/to/AnimationLibrary.glb
 
@@ -141,10 +179,10 @@ modifications only; skeleton hierarchy and bone node names are unchanged:
   smooth, slightly relaxed chest/abdomen surface with no anatomical muscle shading or
   sculpted pec/ab/rib relief exposed; hem overlaps and covers the shorts waistband;
   integrated crew collar loop with rib collar whose vertex weights copy the parent
-  collar-loop weights). Triangle count: 2,924; vertex count: 1,548.
+  collar-loop weights). Triangle count: 2,878; vertex count: 1,525 (relaxed shoulder slope, natural crew collar, short-sleeve cuffs of ~14cm diameter).
 - Added independent SkinnedMesh "Shorts_Pants" (node name Shorts_Pants, outer shorts
   from waist to mid-thigh with continuous waistband, two separate relaxed leg tubes
-  and leg openings). Triangle count: 2,150; vertex count: 1,147 (continuous closed crotch gusset bridge at y~0.79m with an open-bottom rounded U leg-separation channel down to hem; analytic smooth weights: pelvis-suspended crotch seat + narrow +-3cm thigh blend so legs never tear the gusset).
+  and leg openings). Triangle count: 2,149; vertex count: 1,150 (anatomical crotch bridge at y~0.843m with an open-bottom rounded U leg-separation channel down to hem; analytic smooth weights: pelvis-suspended crotch seat + narrow +-3cm thigh blend so legs never tear the gusset).
 - Body base geometry pruning: covered anatomical torso muscle skin (chest, abdomen,
   back, upper arms beneath sleeves, thighs beneath shorts) removed in bake so skin is
   never drawn coincident with or underneath clothing shells; retains head/neck (via a
@@ -174,7 +212,7 @@ Website runtime notes
 
 Player height in the sandbox uses a unified physical metric (~1.86m), ball visual radius
 uses official physical radius, and fixed goals follow IFAB dimensions. Locomotion uses
-pure mocap baselines (Idle_Loop, Walk_Loop, Jog_Fwd_Loop, Sprint_Loop) with distance-driven
+pure mocap baselines (Idle_Loop Quaternius CC0, Walk_Loop 100STYLE CC BY 4.0, Jog_Fwd_Loop & Sprint_Loop CMU mocap) with distance-driven
 phase integration and smooth speed weights, without procedural spine bank, pelvis bounce
 scaling or ground-plant pelvis lift overlays. Player facing supports explicit fixed facing
 plus world-space dive target vectors decoupled from movement heading. No sleeve-length

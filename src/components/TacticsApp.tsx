@@ -515,12 +515,6 @@ function TacticsWorkspace() {
     if (id) setTool('select');
   };
 
-  const handleSelectActorFromList = (actor: TacticActor) => {
-    handleSelectActor(actor.id);
-    const pt = actorPointAt(actor, currentTime);
-    if (pt) triggerFocusRegion([{ x: pt.x, y: pt.y }], actor.kind === 'ball' ? 4.2 : 4.6);
-  };
-
   const applyPositionScenarioIfValid = (nextScenario: TacticScenario, successText?: string): boolean => {
     const issue = validateScenarioInvariants(nextScenario);
     if (issue) {
@@ -2048,49 +2042,16 @@ function TacticsWorkspace() {
                     </div>
                   )}
                 </div>
-              ) : (
+              ) : scenario.actors.length === 0 ? (
                 <p className="mt-3 text-[13px] leading-relaxed text-muted">
-                  在球场上点击一个对象，或者从下面的对象列表中选择，即可编辑它的号码、位置和轨迹。
+                  当前场上还没有对象。使用上方「添加进攻球员」「添加守门员」或「添加 / 移动足球」开始摆位。
+                </p>
+              ) : (
+                <p className="mt-3 text-[13px] leading-relaxed text-muted" data-testid="pitch-select-hint">
+                  在球场上点击一个球员或足球，即可选中并编辑它的号码、位置和轨迹。
                 </p>
               )}
 
-              <div className="mt-4 border-t border-line pt-3">
-                <p className="label !mb-2">场上对象</p>
-                {scenario.actors.length === 0 ? (
-                  <p className="rounded-xl border border-dashed border-line px-3 py-4 text-center text-[12.5px] text-muted">
-                    场上还没有对象。使用上方「添加进攻球员」「添加防守球员」「添加守门员」「添加 / 移动足球」开始摆位。
-                  </p>
-                ) : (
-                  <div className="max-h-[190px] space-y-1.5 overflow-y-auto pr-1 2xl:max-h-[300px]">
-                    {scenario.actors.map((actor) => {
-                      const active = actor.id === selectedId;
-                      return (
-                        <button
-                          key={actor.id}
-                          type="button"
-                          onClick={() => handleSelectActorFromList(actor)}
-                          className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[12.5px] transition-colors ${
-                            active
-                              ? 'border-[var(--theme-primary)] bg-[var(--theme-accent-soft)] font-semibold text-ink'
-                              : 'border-transparent bg-mist/50 text-ink hover:border-line hover:bg-mist'
-                          }`}
-                          aria-pressed={active}
-                        >
-                          <span
-                            className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
-                            style={{ background: tacticTeamColor(actor.team) }}
-                            aria-hidden="true"
-                          />
-                          <span className="truncate">{actorName(actor)}</span>
-                          <span className="ml-auto shrink-0 text-[11px] font-normal text-muted">
-                            {actor.waypoints.length} 个位置
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
             </section>
 
             <section className="card order-1 p-4">

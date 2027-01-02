@@ -104,3 +104,16 @@ test('渐进式交互源码契约：撤销、默认摘要芯片、高级折叠�
     assert.doesNotMatch(src, /shirtLong|sleeveLength|sleeveSwitch/);
   }
 });
+
+test('移除右侧「场上对象」列表模块，保留轻量计数与球场上直接点击选中编辑结构', () => {
+  const appSrc = readFileSync(path.join(root, 'src/components/TacticsApp.tsx'), 'utf8');
+  assert.ok(!appSrc.includes('handleSelectActorFromList'), '列表点击处理函数应已删除');
+  assert.ok(!appSrc.includes('从下面的对象列表中选择'), '引用对象列表的旧提示文案应已删除');
+  assert.ok(appSrc.includes('data-testid="pitch-select-hint"'), '未选中时提示在球场直接点击对象的引导保留');
+  assert.ok(appSrc.includes('在球场上点击一个球员或足球，即可选中并编辑它的号码、位置和轨迹。'));
+  assert.ok(appSrc.includes('个对象') && appSrc.includes('scenario.actors.length'), '保留轻量对象计数');
+  assert.ok(appSrc.includes('aria-label="球员号码"'), '选中球员后仍可编辑号码');
+  assert.ok(appSrc.includes('selectedActor'), '选中对象编辑卡片逻辑保留');
+  // Ensure no button list rendering of all scenario.actors inside the panel (except known segment/waypoint chips):
+  assert.ok(!appSrc.includes('scenario.actors.map((actor) => (\n'), '不得存在常驻 scenario.actors 全量按钮列表渲染');
+});

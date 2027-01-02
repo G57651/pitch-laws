@@ -148,20 +148,21 @@ const COLLAR_CUT_Y = 1.522;
 const NECK_HOLE_RX = 0.057;
 const NECK_HOLE_RZ = 0.063;
 const NECK_BOWL_BOTTOM_Y = 1.486;
-const JERSEY_HEM_Y = 0.926;
+const JERSEY_HEM_Y = 0.910;
 const SHORTS_WAIST_Y = 0.988;
-const SHORTS_LEG_HEM_Y = 0.665;
+const SHORTS_LEG_HEM_Y = 0.635;
 
 const JERSEY_TORSO_PROFILE = [
-  { y: 0.840, rx: 0.208, rz: 0.164, cz: -0.012 },
-  { y: 0.960, rx: 0.202, rz: 0.158, cz: -0.013 },
-  { y: 1.020, rx: 0.196, rz: 0.152, cz: -0.014 },
-  { y: 1.100, rx: 0.180, rz: 0.136, cz: -0.016 },
-  { y: 1.200, rx: 0.174, rz: 0.126, cz: -0.020 },
-  { y: 1.300, rx: 0.180, rz: 0.134, cz: -0.025 },
-  { y: 1.390, rx: 0.194, rz: 0.144, cz: -0.028 },
-  { y: 1.470, rx: 0.194, rz: 0.138, cz: -0.031 },
-  { y: 1.550, rx: 0.186, rz: 0.132, cz: -0.031 },
+  { y: 0.840, rx: 0.218, rz: 0.174, cz: -0.012 },
+  { y: 0.910, rx: 0.214, rz: 0.168, cz: -0.012 },
+  { y: 0.960, rx: 0.208, rz: 0.162, cz: -0.012 },
+  { y: 1.020, rx: 0.203, rz: 0.158, cz: -0.014 },
+  { y: 1.100, rx: 0.199, rz: 0.152, cz: -0.016 },
+  { y: 1.200, rx: 0.198, rz: 0.146, cz: -0.020 },
+  { y: 1.300, rx: 0.202, rz: 0.151, cz: -0.025 },
+  { y: 1.390, rx: 0.196, rz: 0.152, cz: -0.028 },
+  { y: 1.470, rx: 0.178, rz: 0.140, cz: -0.031 },
+  { y: 1.550, rx: 0.126, rz: 0.122, cz: -0.031 },
 ];
 
 ;
@@ -183,8 +184,8 @@ const JERSEY_TORSO_PROFILE = [
 ;
 
 const ARM_AXIS_Y = 1.4252;
-const SLEEVE_L = { a: new THREE.Vector3(0.135, ARM_AXIS_Y, -0.0568), b: new THREE.Vector3(0.360, ARM_AXIS_Y, -0.0637), rA: 0.088, rB: 0.075 };
-const SLEEVE_R = { a: new THREE.Vector3(-0.135, ARM_AXIS_Y, -0.0568), b: new THREE.Vector3(-0.360, ARM_AXIS_Y, -0.0637), rA: 0.088, rB: 0.075 };
+const SLEEVE_L = { a: new THREE.Vector3(0.135, ARM_AXIS_Y, -0.0568), b: new THREE.Vector3(0.356, ARM_AXIS_Y, -0.0635), rA: 0.078, rB: 0.070 };
+const SLEEVE_R = { a: new THREE.Vector3(-0.135, ARM_AXIS_Y, -0.0568), b: new THREE.Vector3(-0.356, ARM_AXIS_Y, -0.0635), rA: 0.078, rB: 0.070 };
 
 function sleeveParams(p, S) {
   const axis = S.b.clone().sub(S.a).normalize();
@@ -204,7 +205,7 @@ function sdfJerseySolid(x, y, z) {
   const dTrunk = sdSmoothLoft(x, y, z, JERSEY_TORSO_PROFILE, 2.25);
   const dSL = sleeveParams(p, SLEEVE_L).d;
   const dSR = sleeveParams(p, SLEEVE_R).d;
-  return smin(dTrunk, smin(dSL, dSR, 0.024), 0.034);
+  return smin(dTrunk, smin(dSL, dSR, 0.034), 0.048);
 }
 
 function sdLoftRadial(x, y, z, profile) {
@@ -292,10 +293,10 @@ const SHORTS_LEG_L_PROFILE = [
 const SHORTS_LEG_R_PROFILE = SHORTS_LEG_L_PROFILE.map((r) => ({ ...r, cx: -r.cx }));
 
 const SHORTS_HIP_SMOOTH_PROFILE = [
-  { y: 0.742, rx: 0.172, rz: 0.128, cz: -0.015 },
-  { y: 0.840, rx: 0.170, rz: 0.125, cz: -0.014 },
-  { y: 0.920, rx: 0.164, rz: 0.120, cz: -0.013 },
-  { y: 0.988, rx: 0.154, rz: 0.112, cz: -0.012 },
+  { y: 0.742, rx: 0.184, rz: 0.138, cz: -0.014 },
+  { y: 0.840, rx: 0.186, rz: 0.138, cz: -0.014 },
+  { y: 0.920, rx: 0.180, rz: 0.132, cz: -0.012 },
+  { y: 0.988, rx: 0.168, rz: 0.122, cz: -0.010 },
 ];
 
 function sdfShortsOuter(x, y, z) {
@@ -314,11 +315,12 @@ function sdfShortsOuter(x, y, z) {
   // Previous code used a finite capsule whose bottom ended at y=0.672 (only 7mm above the 0.665 hem cut), creating a
   // sealed blind slot / pinhole inside the crotch. Here the air channel extends infinitely downward (no bottom cap),
   // with a wide 1.6cm rounded shoulder radius so marching-cubes + decimation keep a clean smooth bridge.
-  const yApex = 0.802, rU = 0.018, rCorner = 0.014;
+  // Anatomical crotch (perineum) height ~0.852m (was 0.802m which cut 5cm too low and split legs into a skirt-like U gap):
+  const yApex = 0.852, rU = 0.011, rCorner = 0.010;
   const qx = Math.abs(x) - (rU - rCorner);
   const qy = y - (yApex - rCorner);
   const dChannelAir = Math.min(Math.max(qx, qy), 0) + Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) - rCorner;
-  return smax(dBase, -dChannelAir, 0.010);
+  return smax(dBase, -dChannelAir, 0.007);
 }
 
 function catmullRom(p0, p1, p2, p3, t) {
@@ -330,17 +332,13 @@ function shoulderArchTopY(x, z) {
   const cx = x, dz = z - (-0.028);
   const theta = Math.atan2(cx, dz); // 0 front (+Z), ±PI/2 sides, ±PI back
   const rNorm = Math.hypot(cx / 0.064, dz / 0.068);
-  const yRim = 1.5485 - 0.0065 * Math.cos(theta);
-  const yPeak = 1.546 - 0.007 * Math.cos(theta);
+  const yRim = 1.533 - 0.006 * Math.cos(theta);
   if (rNorm <= 1.0) return yRim;
-  if (rNorm <= 2.0) {
-    const u = (rNorm - 1.0) / 1.0;
-    const su = u * u * (3 - 2 * u);
-    return yRim + (yPeak - yRim) * su;
-  }
-  const uOut = clamp((rNorm - 2.0) / 2.1, 0, 1);
-  const suOut = uOut * uOut * (3 - 2 * uOut);
-  return yPeak + (1.492 - yPeak) * suOut;
+  // Natural convex trapezius-to-acromion slope (~18°): drops ~4.5cm from neck rim (x≈0.064) to shoulder tip (x≈0.192),
+  // then rounds gently into the upper sleeve crown so shoulder-to-sleeve silhouette is continuous without square corners.
+  const u = clamp((rNorm - 1.0) / 2.0, 0, 1);
+  const su = u * u * (3 - 2 * u);
+  return yRim - 0.045 * su - 0.014 * Math.max(0, rNorm - 3.0);
 }
 
 function sdSmoothLoft(x, y, z, profile, power = 2.25) {
@@ -1322,7 +1320,7 @@ function prepareBodyEnvelopeData(json, bin) {
       for (let b = 0; b < nBins; b += 1) {
         let mx = 0;
         for (let d = -1; d <= 1; d += 1) mx = Math.max(mx, filled[(b + d + nBins) % nBins]);
-        let rad = mx + 0.014; // snug but relaxed football shorts fit (~1.4cm cloth clearance over thigh envelope)
+        let rad = mx + 0.027 + 0.008 * (1 - smoothstep(0.635, 0.78, y)); // loose football shorts drape (2.7cm thigh ease, 3.5cm flared leg hem)
         if (y < 0.764) {
           const seamFade = smoothstep(0.764, 0.735, y);
           const ang = ((b + 0.5) / nBins) * Math.PI * 2 - Math.PI;
@@ -1565,7 +1563,7 @@ function buildJerseyMesh() {
 }
 
 function buildShortsMesh() {
-  const raw = extractSurface(sdfShortsOuter, { min: [-0.22, 0.59, -0.17], max: [0.22, 1.05, 0.16] }, GRID_STEP);
+  const raw = extractSurface(sdfShortsOuter, { min: [-0.27, 0.58, -0.20], max: [0.27, 1.05, 0.20] }, GRID_STEP);
   const cuts = [
     makePlaneCut('waist', new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, SHORTS_WAIST_Y, 0), (x, y) => (y < 0.91 ? 10 : 0)),
     makePlaneCut('legL', new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, SHORTS_LEG_HEM_Y, 0), (x) => (x < 0 ? 10 : 0)),
@@ -1761,15 +1759,13 @@ function packWeights(entries, boneIdxByName, joints, weights, i) {
 // Because all three layers evaluate the EXACT SAME function in their overlap bands, their relative displacement is ~0
 // under hip rotation (shirt hem never tucks inside shorts, shorts never pull away from skin or twist into spikes):
 function sharedPelvisLegField(x, y, boneIdxByName) {
-  // Anatomically correct hip/crotch suspension: waist, seat and crotch gusset hang on the pelvis;
-  // ONLY the lower cuff band (y < 0.73, last ~6.5cm of shorts leg) follows the thigh bone strongly.
-  const wPel = 0.16
-    + 0.26 * smoothstep(0.665, 0.73, y)
-    + 0.30 * smoothstep(0.73, 0.80, y)
-    + 0.18 * smoothstep(0.80, 0.86, y); // 0.90 for y >= 0.86
+  // Waistband hangs on pelvis; leg tubes below crotch bridge follow their thigh bones strongly (0.78-0.90 thigh weight)
+  // so lifting knees, sliding or diving carries the cloth tubes with the legs instead of leaving bare thigh sticking out.
+  void boneIdxByName;
+  const wPel = 0.10 + 0.85 * smoothstep(0.83, 0.965, y);
   const rem = Math.max(0, 1 - wPel);
-  const spineShare = smoothstep(0.86, 0.92, y);
-  const tLeft = smoothstep(-0.035, 0.035, x);
+  const spineShare = 0.35 * smoothstep(0.93, 0.985, y);
+  const tLeft = smoothstep(-0.025, 0.025, x);
   return [
     ['pelvis', wPel],
     ['spine_01', rem * spineShare],
@@ -1892,13 +1888,15 @@ function readAccessor(json, bin, accIdx) {
   const compBytes = { 5126: 4, 5123: 2, 5121: 1, 5125: 4 }[acc.componentType];
   const itemSize = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[acc.type];
   const stride = view.byteStride || itemSize * compBytes;
-  const isFloat = acc.componentType === 5126;
-  const Ctor = isFloat || (acc.normalized && itemSize === 4 && acc.componentType === 5126) ? Float32Array
-    : (itemSize === 4 && acc.componentType === 5123 ? Uint16Array : (itemSize === 4 && acc.componentType === 5121 && !acc.normalized ? Uint8Array : Float32Array));
-  const out = itemSize === 4 && acc.componentType === 5126 ? new Float32Array(acc.count * 4)
-    : (itemSize === 4 && acc.componentType === 5123 ? new Uint16Array(acc.count * 4)
-    : (itemSize === 4 && acc.componentType === 5121 && !acc.normalized ? new Uint8Array(acc.count * 4) : new Float32Array(acc.count * itemSize)));
-  void Ctor;
+  // Normalized accessors (e.g. WEIGHTS_0 as uint16 normalized) produce fractional values v/65535:
+  // they MUST land in a Float32Array; writing them into Uint16Array truncates every mixed weight (<1.0) to 0,
+  // which collapses blended joints to all-zero weights and binds vertices to slot 3 (root origin).
+  const needsFloat = acc.normalized === true || acc.componentType === 5126;
+  const out = needsFloat
+    ? new Float32Array(acc.count * itemSize)
+    : (itemSize === 4 && acc.componentType === 5123
+      ? new Uint16Array(acc.count * 4)
+      : (itemSize === 4 && acc.componentType === 5121 ? new Uint8Array(acc.count * 4) : new Float32Array(acc.count * itemSize)));
   const dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
   for (let i = 0; i < acc.count; i += 1) {
     for (let k = 0; k < itemSize; k += 1) {
@@ -2027,17 +2025,10 @@ function pruneBodyMesh(json, bin, bodyMeshIdx) {
         const m = new Map();
         for (let q = 0; q < 4; q += 1) if (v.w[q] > 1e-5) m.set(v.j[q], (m.get(v.j[q]) || 0) + v.w[q] * (1 - alpha));
         const addNamed = (bn, w) => { const sl = slotByName.get(bn); if (sl !== undefined && w > 1e-6) m.set(sl, (m.get(sl) || 0) + w * alpha); };
-        const bPelS = slotByName.get('pelvis'), bSp1S = slotByName.get('spine_01'), bThLS = slotByName.get('thigh_l'), bThRS = slotByName.get('thigh_r');
-        // Evaluate exact shared field weights directly:
-        const wPel = 0.16 + 0.26 * smoothstep(0.665, 0.73, v.y) + 0.30 * smoothstep(0.73, 0.80, v.y) + 0.18 * smoothstep(0.80, 0.86, v.y);
-        const rem = Math.max(0, 1 - wPel);
-        const spineShare = smoothstep(0.86, 0.92, v.y);
-        const tLeft = smoothstep(-0.035, 0.035, v.x);
-        const addSlot = (sl, w) => { if (sl !== undefined && w > 1e-6) m.set(sl, (m.get(sl) || 0) + w * alpha); };
-        addSlot(bPelS, wPel);
-        addSlot(bSp1S, rem * spineShare);
-        addSlot(bThLS, rem * (1 - spineShare) * tLeft);
-        addSlot(bThRS, rem * (1 - spineShare) * (1 - tLeft));
+        for (const [bName, wVal] of sharedPelvisLegField(v.x, v.y, null)) {
+          const sl = slotByName.get(bName);
+          if (sl !== undefined && wVal > 1e-6) m.set(sl, (m.get(sl) || 0) + wVal * alpha);
+        }
         const top = [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
         const sum = top.reduce((acc, e) => acc + e[1], 0) || 1;
         vj = [0, 0, 0, 0]; vw = [0, 0, 0, 0];
@@ -2237,12 +2228,54 @@ function build() {
   const targetPath = targetIdx >= 0 ? process.argv[targetIdx + 1] : path.join(rootDir, 'public', 'models', 'players', 'player-athlete.glb');
   const dryRun = process.argv.includes('--dry-run');
 
-  const { json, bin } = readGlbChunks(targetPath);
+  const { json, bin: rawBin } = readGlbChunks(targetPath);
+  let bin = rawBin;
+  // Idempotency: always rebuild envelope and pruned body from the pristine unpruned body data,
+  // so re-running this baker never double-prunes skin or computes envelopes from already-pruned vertices.
+  {
+    const pristinePath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'data', 'body-base-unpruned.json');
+    if (fs.existsSync(pristinePath)) {
+      const clean = JSON.parse(fs.readFileSync(pristinePath, 'utf8'));
+      const decode = (f, Arr) => { const b = Buffer.from(f.data, 'base64'); return new Arr(b.buffer, b.byteOffset, b.byteLength / Arr.BYTES_PER_ELEMENT); };
+      const pos = decode(clean.position, Float32Array), nrm = decode(clean.normal, Float32Array), jts = decode(clean.joints, Uint8Array), wts = decode(clean.weights, Float32Array), idx = decode(clean.indices, Uint16Array);
+      const w16 = new Uint16Array(wts.length);
+      for (let i = 0; i < wts.length; i += 4) {
+        let sum = (wts[i]||0)+(wts[i+1]||0)+(wts[i+2]||0)+(wts[i+3]||0);
+        if (sum <= 1e-8) { w16[i] = 65535; continue; }
+        const a = Math.round((wts[i]/sum)*65535), b2 = Math.round((wts[i+1]/sum)*65535), c = Math.round((wts[i+2]/sum)*65535);
+        w16[i] = a; w16[i+1] = b2; w16[i+2] = c; w16[i+3] = Math.max(0, 65535 - a - b2 - c);
+      }
+      const extraParts = []; let extraLen = 0;
+      const addView = (ta, compType, type, normalized = false) => {
+        const pad = (4 - (extraLen % 4)) % 4;
+        if (pad) { extraParts.push(Buffer.alloc(pad)); extraLen += pad; }
+        const bytes = Buffer.from(ta.buffer, ta.byteOffset, ta.byteLength);
+        const viewIdx = json.bufferViews.length;
+        json.bufferViews.push({ buffer: 0, byteOffset: bin.length + extraLen, byteLength: bytes.length });
+        extraParts.push(bytes); extraLen += bytes.length;
+        const itemSize = type === 'SCALAR' ? 1 : (type === 'VEC3' ? 3 : 4);
+        const acc = { bufferView: viewIdx, componentType: compType, count: ta.length / itemSize, type };
+        if (normalized) acc.normalized = true;
+        json.accessors.push(acc);
+        return json.accessors.length - 1;
+      };
+      const bodyNodeIdx0 = json.nodes.findIndex((n) => n.name === 'M_Human_Body');
+      const bPrim = json.meshes[json.nodes[bodyNodeIdx0].mesh].primitives[0];
+      bPrim.attributes = {
+        POSITION: addView(pos, 5126, 'VEC3'),
+        NORMAL: addView(nrm, 5126, 'VEC3'),
+        JOINTS_0: addView(jts, 5121, 'VEC4'),
+        WEIGHTS_0: addView(w16, 5123, 'VEC4', true),
+      };
+      bPrim.indices = addView(idx, 5123, 'SCALAR');
+      bin = Buffer.concat([bin, ...extraParts]);
+    }
+  }
   BODY_ENV = prepareBodyEnvelopeData(json, bin);
   SLEEVE_L.a.set(0.135, ARM_AXIS_Y, BODY_ENV.sleeveAxisZ(0.135));
-  SLEEVE_L.b.set(0.360, ARM_AXIS_Y, BODY_ENV.sleeveAxisZ(0.360));
+  SLEEVE_L.b.set(0.356, ARM_AXIS_Y, BODY_ENV.sleeveAxisZ(0.356));
   SLEEVE_R.a.set(-0.135, ARM_AXIS_Y, BODY_ENV.sleeveAxisZ(0.135));
-  SLEEVE_R.b.set(-0.360, ARM_AXIS_Y, BODY_ENV.sleeveAxisZ(0.360));
+  SLEEVE_R.b.set(-0.356, ARM_AXIS_Y, BODY_ENV.sleeveAxisZ(0.356));
 
   console.time('build jersey');
   const jerseyBody = buildJerseyMesh();
@@ -2424,10 +2457,10 @@ function build() {
   for (const cz of [-0.08, -0.04, 0, 0.04, 0.08]) {
     const yMinHit = rayLowestHitY(0, cz, 0.70, 0.90);
     crotchYs.push(Number.isFinite(yMinHit) ? +yMinHit.toFixed(4) : null);
-    if (!Number.isFinite(yMinHit) || yMinHit < 0.78 || yMinHit > 0.825) crotchBridgeFailures.push({ z: cz, y: yMinHit });
+    if (!Number.isFinite(yMinHit) || yMinHit < 0.838 || yMinHit > 0.866) crotchBridgeFailures.push({ z: cz, y: yMinHit });
   }
   if (crotchBridgeFailures.length > 0) {
-    throw new Error(`短裤裆桥完整性检测失败（中线 x=0 最低交点应在 0.78–0.825m）：${JSON.stringify(crotchBridgeFailures)}`);
+    throw new Error(`短裤裆桥完整性检测失败（中线 x=0 最低交点应在 0.838–0.866m 生理会阴高度）：${JSON.stringify(crotchBridgeFailures)}`);
   }
   console.log('Shorts crotch bridge midline lowest-surface Ys:', JSON.stringify(crotchYs));
 
@@ -2543,7 +2576,7 @@ function build() {
   else console.log('Wrote', targetPath, 'size', size);
 }
 
-export { buildJerseyMesh, buildShortsMesh, extractSurface, boundaryInfo };
+export { buildJerseyMesh, buildShortsMesh, extractSurface, boundaryInfo, compactAllResources };
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {

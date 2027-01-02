@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
@@ -492,4 +492,200 @@ test('扑救动作对时间轴乱序拖动、暂停重复、倒序回放与循�
       }
     }
   }
+});
+
+test('皮肤蒙皮完整性：无任何权重绑到 root 原点，且全动作蒙皮后三角形边长无尖刺拉伸（防 readAccessor 截断回归）', async () => {
+  const glb = readGlb();
+  const bodyNode = findNode(glb, 'M_Human_Body');
+  const meshDef = glb.json.meshes[bodyNode.node.mesh];
+  const prim = meshDef.primitives[0];
+  const joints = readAccessor(glb, prim.attributes.JOINTS_0).data;
+  const weights = readAccessor(glb, prim.attributes.WEIGHTS_0).data;
+  const skinJoints = glb.json.skins[0].joints;
+  const nodeNames = skinJoints.map((ni) => glb.json.nodes[ni].name);
+  assert.equal(nodeNames[0], 'root', 'joint slot 0 is the root origin node');
+
+  let maxRootWeight = 0, badSumCount = 0, wristRootHits = 0;
+  for (let v = 0; v < joints.length / 4; v += 1) {
+    let sum = 0, rootW = 0, handRegionW = 0, handRegionRootW = 0;
+    for (let q = 0; q < 4; q += 1) {
+      const idx = v * 4 + q;
+      const jName = nodeNames[Math.round(joints[idx])];
+      const w = weights[idx];
+      sum += w;
+      if (jName === 'root') rootW += w;
+      if (/^(hand|thumb|index|middle|ring|pinky|lowerarm)/.test(jName)) {
+        handRegionW += w;
+        if (jName === 'root') handRegionRootW += w;
+      }
+    }
+    if (sum > 0.5) maxRootWeight = Math.max(maxRootWeight, rootW);
+    if (handRegionW > 0.3 && rootW > 0.05) wristRootHits += 1;
+    if (Math.abs(sum - 1) > 0.03) badSumCount += 1;
+  }
+  assert.ok(badSumCount === 0, `皮肤顶点权重和必须归一化为 1，异常顶点数=${badSumCount}`);
+  assert.ok(maxRootWeight < 1e-4, `皮肤顶点不得绑到 root 场景原点（否则运动拉伸成尖刺），实测最大 root 权重=${maxRootWeight}`);
+  assert.equal(wristRootHits, 0, `手/前臂区域顶点不得含 root 权重（手/前臂多关节混合权重被截断归零的典型症状），实测=${wristRootHits}`);
+
+  // Dynamic skinned triangle edge length checks across locomotion + slide + header + dives using Three.js SkinnedMesh.getVertexPosition:
+  const gltf = await parseModelGltf();
+  const scene = cloneSkeleton(gltf.scene);
+  scene.updateMatrixWorld(true);
+  const meshes = [];
+  scene.traverse((o) => {
+    if (o.isSkinnedMesh) {
+      o.frustumCulled = false;
+      meshes.push(o);
+    }
+  });
+  const clipNames = ['Idle_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Slide_Left', 'Header_Jump', 'Dive_Left_High', 'Dive_Right_Low'];
+  for (const name of clipNames) {
+    const clip = gltf.animations.find((c) => c.name === name);
+    assert.ok(clip, `missing animation ${name}`);
+    const mixer = new THREE.AnimationMixer(scene);
+    mixer.stopAllAction();
+    mixer.clipAction(clip).play();
+    let maxEdge = 0;
+    for (let sIdx = 0; sIdx < 12; sIdx += 1) {
+      mixer.setTime((sIdx / 12) * clip.duration);
+      scene.updateMatrixWorld(true);
+      for (const m of meshes) m.skeleton.update();
+      for (const m of meshes) {
+        const idx = m.geometry.getIndex();
+        const triCount = idx ? idx.count / 3 : m.geometry.getAttribute('position').count / 3;
+        const cache = [];
+        const getV = (vi) => {
+          if (!cache[vi]) {
+            const v = new THREE.Vector3();
+            m.getVertexPosition(vi, v);
+            cache[vi] = v;
+          }
+          return cache[vi];
+        };
+        for (let t = 0; t < triCount; t += 1) {
+          const a = idx ? idx.getX(t * 3) : t * 3, b = idx ? idx.getX(t * 3 + 1) : t * 3 + 1, c = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+          const va = getV(a), vb = getV(b), vc = getV(c);
+          maxEdge = Math.max(maxEdge, va.distanceTo(vb), vb.distanceTo(vc), vc.distanceTo(va));
+        }
+      }
+    }
+    assert.ok(maxEdge < 0.36, `${name} 蒙皮后最大三角形边长 ${maxEdge.toFixed(3)}m 异常（疑似蒙皮尖刺爆炸）`);
+  }
+});
+
+test('球衣袖口为自然围臂余量尺寸（不退化为大喇叭硬筒）且短裤裆桥位于生理会阴高度（无裙裤分叉露底）', () => {
+  const glb = readGlb();
+  // Shorts crotch bridge lowest surface along x=0 ray must sit near perineum height (~0.843m), not old low 0.80m:
+  const shortsIdx = glb.json.nodes.findIndex((n) => n.name === 'Shorts_Pants');
+  const shortsPrim = glb.json.meshes[glb.json.nodes[shortsIdx].mesh].primitives[0];
+  const pos = readAccessor(glb, shortsPrim.attributes.POSITION).data;
+  const ind = readAccessor(glb, shortsPrim.indices).data;
+  for (const zc of [-0.06, -0.03, 0, 0.03, 0.06]) {
+    let bestY = Infinity;
+    for (let t = 0; t < ind.length; t += 3) {
+      const i0 = ind[t] * 3, i1 = ind[t + 1] * 3, i2 = ind[t + 2] * 3;
+      const x1 = pos[i1] - pos[i0], z1 = pos[i1 + 2] - pos[i0 + 2];
+      const x2 = pos[i2] - pos[i0], z2 = pos[i2 + 2] - pos[i0 + 2];
+      const det = x1 * z2 - x2 * z1;
+      if (Math.abs(det) < 1e-10) continue;
+      const dx = 0 - pos[i0], dz = zc - pos[i0 + 2];
+      const u = (dx * z2 - x2 * dz) / det, v = (x1 * dz - dx * z1) / det;
+      if (u >= -1e-5 && v >= -1e-5 && u + v <= 1 + 1e-5) {
+        const y = pos[i0 + 1] + u * (pos[i1 + 1] - pos[i0 + 1]) + v * (pos[i2 + 1] - pos[i0 + 1]);
+        if (y < bestY) bestY = y;
+      }
+    }
+    assert.ok(Number.isFinite(bestY) && bestY >= 0.838 && bestY <= 0.866, `裆桥 x=0,z=${zc} 最低面 Y=${bestY.toFixed(4)} 超出 0.838–0.866m 生理裆位区间`);
+  }
+
+  // Cuff boundary rings from open boundary loops: find loop vertices by connected boundary chains on Jersey_Top:
+  const jerseyIdx = glb.json.nodes.findIndex((n) => n.name === 'Jersey_Top');
+  const jPrim = glb.json.meshes[glb.json.nodes[jerseyIdx].mesh].primitives[0];
+  const jPos = readAccessor(glb, jPrim.attributes.POSITION).data;
+  const jInd = readAccessor(glb, jPrim.indices).data;
+  // Walk boundary edges via edge incidence map to collect distinct loops:
+  const edgeMap = new Map();
+  const key = (a, b) => (a < b ? `${a}_${b}` : `${b}_${a}`);
+  const addE = (a, b) => { const k = key(a, b); edgeMap.set(k, (edgeMap.get(k) || 0) + 1); };
+  for (let t = 0; t < jInd.length; t += 3) {
+    const a = jInd[t], b = jInd[t + 1], c = jInd[t + 2];
+    addE(a, b); addE(b, c); addE(c, a);
+  }
+  const adj = new Map();
+  for (const [k, cnt] of edgeMap.entries()) {
+    if (cnt !== 1) continue;
+    const [a, b] = k.split('_').map(Number);
+    if (!adj.has(a)) adj.set(a, []);
+    if (!adj.has(b)) adj.set(b, []);
+    adj.get(a).push(b); adj.get(b).push(a);
+  }
+  const visited = new Set(), loops = [];
+  for (const start of adj.keys()) {
+    if (visited.has(start)) continue;
+    const comp = [];
+    const stack = [start];
+    visited.add(start);
+    while (stack.length) {
+      const cur = stack.pop(); comp.push(cur);
+      for (const nb of adj.get(cur)) if (!visited.has(nb)) { visited.add(nb); stack.push(nb); }
+    }
+    loops.push(comp);
+  }
+  assert.equal(loops.length, 4, '上衣应有 4 个边界环（领口、衣摆、左袖口、右袖口）');
+  for (const ring of loops) {
+    const cx = ring.reduce((s, i) => s + jPos[i * 3], 0) / ring.length;
+    if (Math.abs(cx) < 0.3) continue; // skip collar and hem
+    // Cuff opening circumference radius via perimeter / (2π):
+    let perimeter = 0;
+    for (const i of ring) {
+      for (const nb of adj.get(i)) if (nb > i) perimeter += Math.hypot(jPos[i * 3] - jPos[nb * 3], jPos[i * 3 + 1] - jPos[nb * 3 + 1], jPos[i * 3 + 2] - jPos[nb * 3 + 2]);
+    }
+    const rMean = perimeter / (2 * Math.PI);
+    assert.ok(rMean >= 0.054 && rMean <= 0.082, `袖口等效开口半径 ${rMean.toFixed(4)}m 超出自然围臂余量范围 0.054–0.082m（过大像硬喇叭筒或过紧）`);
+  }
+});
+
+test('步态来源许可证精确归属与离线脚本隔离：Walk=100STYLE CC BY 4.0，Jog/Sprint=CMU，Walk 恢复脚本绝不改动跑步片段', () => {
+  for (const rel of [
+    'scripts/bake-cmu-run.mjs',
+    'scripts/bake-walk-100style.mjs',
+    'scripts/mocap-retarget-core.mjs',
+    'scripts/data/locomotion-cmu-run-cycles.json',
+    'scripts/data/locomotion-walk-100style-track.json',
+    'public/models/players/LICENSE-100STYLE-CC-BY-4.0.txt',
+  ]) {
+    assert.ok(existsSync(path.join(root, rel)), `missing provenance/baker artifact ${rel}`);
+  }
+  assert.ok(!existsSync(path.join(root, 'scripts/bake-locomotion-clean.mjs')), '过期的 bake-locomotion-clean.mjs 会覆盖 CMU 轨道，必须移除');
+
+  // Embedded texture bufferViews must keep their exact binary image headers (never corrupted by bufferView reindexing):
+  {
+    const glb = readGlb();
+    assert.ok((glb.json.images || []).length >= 1, 'GLB should keep its embedded player textures');
+    for (const [i, im] of glb.json.images.entries()) {
+      const bv = glb.json.bufferViews[im.bufferView];
+      const off = bv.byteOffset || 0;
+      const head = glb.bin.subarray(off, off + 12);
+      if (im.mimeType === 'image/webp') {
+        assert.ok(head.subarray(0, 4).toString('ascii') === 'RIFF' && head.subarray(8, 12).toString('ascii') === 'WEBP', `image[${i}] bufferView does not point to WebP bytes`);
+      } else if (im.mimeType === 'image/png') {
+        assert.ok(head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47, `image[${i}] is not PNG bytes`);
+      } else {
+        assert.ok(head[0] === 0xff && head[1] === 0xd8, `image[${i}] is not JPEG bytes`);
+      }
+    }
+  }
+
+  const walkScript = readFileSync(path.join(root, 'scripts/bake-walk-100style.mjs'), 'utf8');
+  assert.ok(walkScript.includes("a.name === 'Walk_Loop'"), 'bake-walk-100style.mjs 应仅定位 Walk_Loop');
+  assert.ok(!walkScript.includes("a.name === 'Jog_Fwd_Loop'") && !walkScript.includes("a.name === 'Sprint_Loop'"), 'bake-walk-100style.mjs 绝不写入 Jog/Sprint 轨道');
+  assert.ok(!walkScript.includes('json.bufferViews ='), 'bake-walk-100style.mjs 不得重排 bufferViews 索引（会连带弄坏 images.bufferView 贴图引用）');
+
+  const license = readFileSync(path.join(root, 'public/models/players/LICENSE.txt'), 'utf8');
+  for (const token of ['mocap.cs.cmu.edu', 'This data is free for use in research and commercial projects worldwide', 'NSF EIA-0196217', '35_17', '35_24', 'Bruce Hahne', 'CC BY 4.0', 'Neutral_FW.bvh', 'LICENSE-100STYLE-CC-BY-4.0.txt']) {
+    assert.ok(license.includes(token), `LICENSE.txt 缺少来源或许可证标识 ${token}`);
+  }
+  const ccby = readFileSync(path.join(root, 'public/models/players/LICENSE-100STYLE-CC-BY-4.0.txt'), 'utf8');
+  assert.ok(ccby.includes('Walk_Loop only') && ccby.includes('Creative Commons Attribution 4.0 International') && ccby.includes('Ian Mason'));
+  assert.ok(!ccby.includes('Source files used: bvh/Neutral_FW.bvh (Walk_Loop), bvh/Neutral_FR.bvh'), '100STYLE 许可文件不得继续把已改用 CMU 的 Jog/Sprint 归属给 100STYLE');
 });

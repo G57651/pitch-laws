@@ -21,24 +21,23 @@ function smoothstep(edge0: number, edge1: number, value: number): number {
 }
 
 /**
- * 已烘焙进 player-athlete.glb 的 UAL 动捕片段步态锚点（本地归一化相位）。
- * 三个动态片段的左脚触地均落在片段起点 u≈0、右脚触地约 u≈0.5；
- * relativeRightTouchdown = 0.5 使 mapGaitPhaseToClip 为严格线性映射（半周期内无折线拐点）。
+ * 已烘焙进 player-athlete.glb 的 100STYLE 真人动捕步态锚点（由烘焙后的目标骨架支撑前掌高度与后移速度离线实测）。
+ * leftTouchdown 对齐左脚触地本地相位；rightTouchdown 约为半周期后；stanceDuration 为该片段实测支撑相占空比。
  */
 export const LOCOMOTION_ANCHORS = {
-  walk: { leftTouchdown: 0, relativeRightTouchdown: 0.5, stanceDuration: 0.62 },
-  jog: { leftTouchdown: 0, relativeRightTouchdown: 0.5, stanceDuration: 0.17 },
-  sprint: { leftTouchdown: 0, relativeRightTouchdown: 0.5, stanceDuration: 0.19 },
+  walk: { leftTouchdown: 0.05, relativeRightTouchdown: 0.525, stanceDuration: 0.65 },
+  jog: { leftTouchdown: 0.25, relativeRightTouchdown: 0.5, stanceDuration: 0.42 },
+  sprint: { leftTouchdown: 0.28, relativeRightTouchdown: 0.5, stanceDuration: 0.38 },
 } as const;
 
 /**
  * 实测动捕片段在原生播放速率下、一个完整左右周期对应的地面距离（模型米）：
- * 由 GLB 中支撑脚接触地面期间的水平后移速度乘以片段时长测得（walk≈1.10m/s、jog≈5.60m/s、sprint≈5.80m/s）。
+ * 由目标骨架支撑前掌在支撑相内相对骨盆的平均后移速度乘以片段时长离线实测（walk≈0.81m/s、jog≈1.73m/s、sprint≈3.54m/s）。
  */
 export const LOCOMOTION_NATIVE_STRIDE = {
-  walk: 1.47,
-  jog: 5.13,
-  sprint: 3.87,
+  walk: 1.063,
+  jog: 2.06,
+  sprint: 2.28,
 } as const;
 
 export interface LocomotionWeights {
@@ -108,14 +107,14 @@ export function locomotionWeightsForSpeed(speed: number, tokenScale = 1): Locomo
     const t = smoothstep(0.06, 1.05, bodySpeed);
     return { idle: 1 - t, walk: t, jog: 0, sprint: 0 };
   }
-  if (bodySpeed < 1.45) return { idle: 0, walk: 1, jog: 0, sprint: 0 };
-  if (bodySpeed < 2.65) {
-    const t = smoothstep(1.45, 2.65, bodySpeed);
+  if (bodySpeed < 1.15) return { idle: 0, walk: 1, jog: 0, sprint: 0 };
+  if (bodySpeed < 3.2) {
+    const t = smoothstep(1.15, 3.2, bodySpeed);
     return { idle: 0, walk: 1 - t, jog: t, sprint: 0 };
   }
-  if (bodySpeed < 3.3) return { idle: 0, walk: 0, jog: 1, sprint: 0 };
-  if (bodySpeed < 4.6) {
-    const t = smoothstep(3.3, 4.6, bodySpeed);
+  if (bodySpeed < 3.45) return { idle: 0, walk: 0, jog: 1, sprint: 0 };
+  if (bodySpeed < 4.7) {
+    const t = smoothstep(3.45, 4.7, bodySpeed);
     return { idle: 0, walk: 0, jog: 1 - t, sprint: t };
   }
   return { idle: 0, walk: 0, jog: 0, sprint: 1 };

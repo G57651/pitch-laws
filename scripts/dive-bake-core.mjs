@@ -65,7 +65,7 @@ function basisQuat(hAxis, shaftDir) {
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
 }
 
-function solveTwoBoneIKPole(ctx, rootName, midName, endName, targetPos, poleDir, l1, l2, slack = 0.014) {
+function solveTwoBoneIKPole(ctx, rootName, midName, _endName, targetPos, poleDir, l1, l2, slack = 0.014) {
   const { root, bones } = ctx;
   root.updateMatrixWorld(true);
   const rootBone = bones.get(rootName).obj;
